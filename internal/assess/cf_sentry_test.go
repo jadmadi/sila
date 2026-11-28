@@ -57,28 +57,16 @@ index 0000000..1111111
 +}`
 
 	violations := ScanCFWorkerDiff(diffWith500Masking)
-	if len(violations) < 2 {
-		t.Fatalf("expected at least 2 violations for secret 500 masking, got %d", len(violations))
+	if len(violations) != 1 {
+		t.Fatalf("expected only the 500 return to be flagged, got %d: %+v", len(violations), violations)
 	}
-
-	hasReturn500 := false
-	hasThrowError := false
+	if violations[0].LineNumber != 4 {
+		t.Fatalf("expected the 500 return on line 4, got line %d", violations[0].LineNumber)
+	}
 	for _, v := range violations {
-		if v.RuleID == "cf-secret-500-masking" {
-			if v.LineNumber == 4 {
-				hasReturn500 = true
-			}
-			if v.LineNumber == 7 {
-				hasThrowError = true
-			}
+		if v.LineNumber == 7 {
+			t.Fatalf("plain throw new Error(\"unauthorized\") must not be a 500-mask violation")
 		}
-	}
-
-	if !hasReturn500 {
-		t.Errorf("expected return 500 on missing secret to be flagged on line 4")
-	}
-	if !hasThrowError {
-		t.Errorf("expected throw new Error on invalid secret to be flagged on line 7")
 	}
 }
 
@@ -146,10 +134,10 @@ func TestRunCFWorkerSentry(t *testing.T) {
 	// 2. Add wrangler manifest
 	_ = os.WriteFile(filepath.Join(tmpDir, "wrangler.json"), []byte(`{}`), 0644)
 
-	// 3. Run with clean diff
+	// 3. A clean tree has no subject: skip, never walk the workspace.
 	resClean := RunCFWorkerSentry(tmpDir, "")
-	if resClean.Skipped || !resClean.Clean {
-		t.Fatalf("expected clean result for empty worker dir")
+	if !resClean.Skipped {
+		t.Fatalf("expected empty diff to skip, got %+v", resClean)
 	}
 
 	// 4. Run with bad diff
@@ -167,5 +155,66 @@ new file mode 100644
 	}
 	if len(resBad.Violations) != 1 {
 		t.Fatalf("expected 1 violation, got %d", len(resBad.Violations))
+	}
+}
+
+func TestRunCFWorkerSentryForPathsIgnoresSafePatterns(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "wrangler.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "src", "api", "auth"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `export function getAuth(c) {
+  const token = c.req.header("authorization");
+  if (!token) {
+    throw new Error("unauthorized");
+  }
+  return token;
+}
+
+export async function passwordVerify(password, secret) {
+  return verify(password, secret, 500);
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "src", "api", "auth", "index.ts"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := RunCFWorkerSentryForPaths(dir, []string{"src/api/auth/index.ts"})
+	if res.Skipped || !res.Clean || res.FilesScanned != 1 {
+		t.Fatalf("safe patterns must be clean: %+v", res)
+	}
+}
+
+func TestRunCFWorkerSentryForPathsFlagsHTTP500(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "wrangler.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "export function guard(c) {\n" +
+		"  if (!c.env.SECRET) { return c.text(\"Unauthorized\", 500); }\n" +
+		"  throw new HTTPException(500, { message: \"unauthorized\" });\n" +
+		"}\n"
+	if err := os.WriteFile(filepath.Join(dir, "src", "guard.ts"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := RunCFWorkerSentryForPaths(dir, []string{"src/guard.ts"})
+	if res.Clean || len(res.Violations) != 2 {
+		t.Fatalf("expected two 500-mask violations, got %+v", res)
+	}
+}
+
+func TestRunCFWorkerSentryForPathsSkipsWithoutWorkerSources(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "wrangler.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := RunCFWorkerSentryForPaths(dir, []string{"README.md"})
+	if !res.Skipped || res.FilesScanned != 0 {
+		t.Fatalf("expected skip without worker sources: %+v", res)
 	}
 }

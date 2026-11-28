@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -826,25 +825,18 @@ func projectPathExists(projectRoot, relPath string) bool {
 }
 
 func handoffIsBehindHEAD(projectRoot, currentHEAD string, h *store.Handoff) (bool, string) {
-	if h == nil || strings.TrimSpace(currentHEAD) == "" {
+	if h == nil {
 		return false, ""
 	}
-	head := strings.TrimSpace(currentHEAD)
-	if m := handoffSummaryHEADRE.FindStringSubmatch(h.Summary); len(m) == 2 {
-		refSHA := m[1]
-		if !strings.HasPrefix(head, refSHA) && !strings.HasPrefix(refSHA, head) {
-			return true, fmt.Sprintf("handoff HEAD %s is behind current HEAD %s", refSHA, head)
-		}
+	if stale, reason := store.CheckHandoffFreshness(h, projectRoot, currentHEAD, time.Now().UTC()); stale {
+		return true, reason
 	}
-	if strings.TrimSpace(projectRoot) != "" && strings.TrimSpace(h.CreatedAt) != "" {
-		if handoffTime, err := time.Parse(time.RFC3339, strings.TrimSpace(h.CreatedAt)); err == nil {
-			out, err := exec.Command("git", "-C", projectRoot, "log", "-1", "--format=%cI", "HEAD").Output()
-			if err == nil {
-				if headTime, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err == nil {
-					if headTime.After(handoffTime.Add(time.Second)) {
-						return true, fmt.Sprintf("behind current HEAD %s", head)
-					}
-				}
+	head := strings.TrimSpace(currentHEAD)
+	if head != "" {
+		if m := handoffSummaryHEADRE.FindStringSubmatch(h.Summary); len(m) == 2 {
+			refSHA := m[1]
+			if !strings.HasPrefix(head, refSHA) && !strings.HasPrefix(refSHA, head) {
+				return true, fmt.Sprintf("handoff HEAD %s is behind current HEAD %s", refSHA, head)
 			}
 		}
 	}

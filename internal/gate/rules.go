@@ -88,7 +88,18 @@ func AuditRuleBudget(repoRoot string) RuleBudgetResult {
 	geminiAudit := auditSingleFile(geminiPath, "GEMINI.md", repoRoot)
 	res.Files = append(res.Files, geminiAudit)
 
-	if !geminiAudit.Exists {
+	sameRuleFile := false
+	if geminiAudit.Exists && geminiAudit.IsSymlink && !geminiAudit.BrokenLink && agentsAudit.Exists {
+		if ai, errA := os.Stat(agentsPath); errA == nil {
+			if gi, errG := os.Stat(geminiPath); errG == nil && os.SameFile(ai, gi) {
+				sameRuleFile = true
+			}
+		}
+	}
+	if sameRuleFile {
+		// GEMINI.md is the same physical file as AGENTS.md; reporting both
+		// would double-count one rule budget.
+	} else if !geminiAudit.Exists {
 		res.Warnings = append(res.Warnings, "GEMINI.md not found; run `sila install` or `sila agents sync` to provision GEMINI.md -> AGENTS.md symlink")
 	} else if geminiAudit.BrokenLink {
 		res.Clean = false
@@ -222,40 +233,49 @@ func auditIncludes(path, repoRoot string, res *RuleBudgetResult) {
 	}
 }
 
-// RepairRuleBudget repairs broken or missing GEMINI.md / CLAUDE.md symlinks
-// pointing to canonical AGENTS.md in repoRoot.
+// RepairRuleBudget restores single-source rule files: AGENTS.md and CLAUDE.md
+// become one regular file plus a relative symlink in either direction, and an
+// existing GEMINI.md keeps pointing at the canonical rule file.
 func RepairRuleBudget(repoRoot string) ([]string, error) {
 	var repaired []string
 
 	agentsPath := filepath.Join(repoRoot, "AGENTS.md")
-	if _, err := os.Stat(agentsPath); os.IsNotExist(err) {
-		return nil, fmt.Errorf("cannot repair symlinks: AGENTS.md not found in %s", repoRoot)
+	_, agentsErr := os.Lstat(agentsPath)
+	_, claudeErr := os.Lstat(filepath.Join(repoRoot, "CLAUDE.md"))
+	if os.IsNotExist(agentsErr) && os.IsNotExist(claudeErr) {
+		return nil, fmt.Errorf("cannot repair symlinks: neither AGENTS.md nor CLAUDE.md exists in %s", repoRoot)
 	}
 
-	targets := []string{"GEMINI.md", "CLAUDE.md"}
-	for _, target := range targets {
-		p := filepath.Join(repoRoot, target)
-		fi, err := os.Lstat(p)
-		if os.IsNotExist(err) {
-			if target == "GEMINI.md" && !agents.HasGeminiIntegration(repoRoot) {
-				continue
-			}
-			if target == "CLAUDE.md" && !agents.HasClaudeIntegration(repoRoot) {
-				continue
-			}
-			if err := os.Symlink("AGENTS.md", p); err == nil {
-				repaired = append(repaired, fmt.Sprintf("created %s -> AGENTS.md symlink", target))
-			}
-			continue
+	// Only manufacture a CLAUDE.md link when Claude is present or already
+	// intended; otherwise a repair request must not create new rule files.
+	if claudeErr == nil || agents.HasClaudeIntegration(repoRoot) {
+		_, link, err := agents.EnsureRuleFileSymlinkParity(repoRoot, false)
+		if err != nil {
+			return nil, fmt.Errorf("repair rule-file parity: %w", err)
 		}
+		if link != "" {
+			repaired = append(repaired, "created "+link+" symlink")
+		}
+	}
 
-		if (fi.Mode() & os.ModeSymlink) != 0 {
-			// Check if broken
-			if _, err := os.Stat(p); os.IsNotExist(err) {
-				_ = os.Remove(p)
-				if err := os.Symlink("AGENTS.md", p); err == nil {
-					repaired = append(repaired, fmt.Sprintf("repaired broken %s -> AGENTS.md symlink", target))
-				}
+	p := filepath.Join(repoRoot, "GEMINI.md")
+	fi, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		if !agents.HasGeminiIntegration(repoRoot) {
+			return repaired, nil
+		}
+		if err := os.Symlink("AGENTS.md", p); err == nil {
+			repaired = append(repaired, "created GEMINI.md -> AGENTS.md symlink")
+		}
+		return repaired, nil
+	}
+
+	if (fi.Mode() & os.ModeSymlink) != 0 {
+		// Check if broken
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			_ = os.Remove(p)
+			if err := os.Symlink("AGENTS.md", p); err == nil {
+				repaired = append(repaired, "repaired broken GEMINI.md -> AGENTS.md symlink")
 			}
 		}
 	}

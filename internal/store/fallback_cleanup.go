@@ -201,18 +201,11 @@ func (s *Store) SweepWorkspaceRubbish(opts RubbishSweepOptions) (RubbishSweepRep
 				}
 			}
 		}
-		for _, sidecar := range []string{dbPath + "-wal", dbPath + "-shm", dbPath + ".sync.flock"} {
-			if info, statErr := os.Stat(sidecar); statErr == nil {
-				if opts.DryRun {
-					report.ReclaimedBytes += info.Size()
-					continue
-				}
-				if os.Remove(sidecar) == nil {
-					report.OrphanSidecarsRemoved++
-					report.ReclaimedBytes += info.Size()
-				}
-			}
+		removedSidecars, reclaimed := sweepOrphanSidecars(dbPath, opts.DryRun)
+		if !opts.DryRun {
+			report.OrphanSidecarsRemoved += removedSidecars
 		}
+		report.ReclaimedBytes += reclaimed
 		if !opts.DryRun {
 			cleaned, removed := sweepSilaState(silaDir, now)
 			report.StaleLocksRemoved += cleaned
@@ -249,6 +242,46 @@ func (s *Store) SweepWorkspaceRubbish(opts RubbishSweepOptions) (RubbishSweepRep
 		}
 	}
 	return report, nil
+}
+
+// sweepOrphanSidecars removes WAL, SHM, and flock files only when the
+// database itself is gone. A flock file is removed only after acquiring an
+// exclusive non-blocking lock, so a live owner is never disturbed.
+func sweepOrphanSidecars(dbPath string, dryRun bool) (removed int, reclaimed int64) {
+	if _, err := os.Stat(dbPath); err == nil {
+		return 0, 0
+	}
+	for _, sidecar := range []string{dbPath + "-wal", dbPath + "-shm", dbPath + ".sync.flock"} {
+		info, statErr := os.Stat(sidecar)
+		if statErr != nil {
+			continue
+		}
+		if dryRun {
+			reclaimed += info.Size()
+			continue
+		}
+		removedSidecar := false
+		if strings.HasSuffix(sidecar, ".sync.flock") {
+			file, openErr := os.OpenFile(sidecar, os.O_RDWR, 0o600)
+			if openErr != nil {
+				continue
+			}
+			if tryFlockExclusive(file) != nil {
+				file.Close()
+				continue
+			}
+			removedSidecar = os.Remove(sidecar) == nil
+			_ = unlockFlock(file)
+			file.Close()
+		} else {
+			removedSidecar = os.Remove(sidecar) == nil
+		}
+		if removedSidecar {
+			removed++
+			reclaimed += info.Size()
+		}
+	}
+	return removed, reclaimed
 }
 
 func sweepSilaState(silaDir string, now time.Time) (staleLocks, nonRepoState int) {

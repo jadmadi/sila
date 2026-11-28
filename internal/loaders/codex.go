@@ -53,13 +53,50 @@ func (c *codexFlexTime) UnmarshalJSON(b []byte) error {
 // cwd metadata and importing assistant response_item messages with their real
 // session id, timestamp, and working directory.
 func scanCodexRollouts(sessionsRoot string) codexRolloutScan {
+	return scanCodexRolloutsSince(sessionsRoot, 0)
+}
+
+func scanCodexRolloutsSince(sessionsRoot string, threshold float64) codexRolloutScan {
 	out := codexRolloutScan{cwdBySession: map[string]string{}}
+	var wmTime time.Time
+	if threshold > 1_577_836_800 {
+		wmTime = time.Unix(int64(threshold), 0)
+	}
 	if werr := filepath.WalkDir(sessionsRoot, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d == nil {
 			return err
 		}
 		if d.IsDir() || filepath.Ext(p) != ".jsonl" {
 			return nil
+		}
+		modNano, size, mtime, statOK := fileStatSignature(p)
+		if statOK && threshold > 0 {
+			key := statCacheKey("codex-rollout", p, nil)
+			fileStatMu.RLock()
+			entry, found := fileStatCache[key]
+			fileStatMu.RUnlock()
+			if found && entry.modTimeNano == modNano && entry.size == size && threshold > entry.maxFloat {
+				if entry.sessionID != "" {
+					out.cwdBySession[entry.sessionID] = entry.cwd
+				}
+				return nil
+			}
+			if !wmTime.IsZero() && mtime.Add(24*time.Hour).Before(wmTime) {
+				sid, cwd := codexPeekSessionMeta(p)
+				if sid != "" {
+					out.cwdBySession[sid] = cwd
+				}
+				fileStatMu.Lock()
+				fileStatCache[key] = fileStatEntry{
+					modTimeNano: modNano,
+					size:        size,
+					maxFloat:    float64(mtime.Unix()),
+					sessionID:   sid,
+					cwd:         cwd,
+				}
+				fileStatMu.Unlock()
+				return nil
+			}
 		}
 		type rolloutMessage struct {
 			Type      string        `json:"type"`
@@ -77,6 +114,7 @@ func scanCodexRollouts(sessionsRoot string) codexRolloutScan {
 			} `json:"payload"`
 		}
 		var curSession, curCwd string
+		var fileMaxTS float64
 		if serr := ScanJSONLStream[rolloutMessage](p, func(m rolloutMessage) error {
 			switch m.Type {
 			case "session_meta":
@@ -98,6 +136,13 @@ func scanCodexRollouts(sessionsRoot string) codexRolloutScan {
 				if text == "" || m.Timestamp.T.IsZero() {
 					return nil
 				}
+				tsFloat := float64(m.Timestamp.T.UnixNano()) / 1e9
+				if tsFloat > fileMaxTS {
+					fileMaxTS = tsFloat
+				}
+				if threshold > 0 && tsFloat < threshold {
+					return nil
+				}
 				out.messages = append(out.messages, Message{
 					Tool:           "codex",
 					SessionID:      curSession,
@@ -112,6 +157,17 @@ func scanCodexRollouts(sessionsRoot string) codexRolloutScan {
 			return nil
 		}); serr != nil && out.err == nil {
 			out.err = fmt.Errorf("scan %s: %w", p, serr)
+		} else if statOK {
+			key := statCacheKey("codex-rollout", p, nil)
+			fileStatMu.Lock()
+			fileStatCache[key] = fileStatEntry{
+				modTimeNano: modNano,
+				size:        size,
+				maxFloat:    fileMaxTS,
+				sessionID:   curSession,
+				cwd:         curCwd,
+			}
+			fileStatMu.Unlock()
 		}
 		return nil
 	}); werr != nil && !os.IsNotExist(werr) && out.err == nil {
@@ -170,7 +226,7 @@ func loadCodex(path string, watermark string) ([]Message, string, error) {
 	// duplicates downstream.
 	historyThreshold := math.Floor(threshold)
 	rolloutRoot := filepath.Join(filepath.Dir(path), "sessions")
-	scan := scanCodexRollouts(rolloutRoot)
+	scan := scanCodexRolloutsSince(rolloutRoot, threshold)
 	if scan.err != nil {
 		// An incomplete scan must not look like a complete one: report it and
 		// leave the cursor where it was.

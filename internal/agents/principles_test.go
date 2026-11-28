@@ -117,8 +117,14 @@ func TestPrinciplesPackRenderAndDelimiters(t *testing.T) {
 	if !strings.Contains(md, "Radical Simplicity") {
 		t.Fatal("rendered markdown missing Layer 1")
 	}
-	if !strings.Contains(md, "Pure-Go CGO-Free Portability") {
-		t.Fatal("rendered markdown missing Go-specific rules")
+	if strings.Contains(md, "Stack-Specific Invariants") {
+		t.Fatal("stack rules must not render in the principles pack")
+	}
+	custom := DefaultPrinciplesPack("go")
+	custom.CustomRules = []string{"custom only rule"}
+	customMD := custom.RenderMarkdown()
+	if !strings.Contains(customMD, "Project-Specific Invariants") || !strings.Contains(customMD, "custom only rule") {
+		t.Fatalf("custom rules must still render: %s", customMD)
 	}
 
 	delimited := pack.RenderDelimited()
@@ -167,8 +173,8 @@ func TestInjectPrinciplesNonDestructive(t *testing.T) {
 	if !strings.Contains(updated, "# My Project") {
 		t.Fatal("user header lost on update")
 	}
-	if !strings.Contains(updated, "Pure-Go CGO-Free Portability") {
-		t.Fatal("updated rules missing in replaced block")
+	if !strings.Contains(updated, "## Active 9-Verb Memory & Knowledge Protocol") {
+		t.Fatal("updated principles body missing in replaced block")
 	}
 	if strings.Count(updated, PrinciplesBlockBegin) != 1 {
 		t.Fatalf("expected exactly 1 begin marker, got %d", strings.Count(updated, PrinciplesBlockBegin))
@@ -220,7 +226,6 @@ func TestDeployTargetsWithPrinciplesMultiHarness(t *testing.T) {
 
 	principlesTargets := []string{
 		"AGENTS.md",
-		"CLAUDE.md",
 		filepath.Join(".cursor", "rules", "000-sila-principles.mdc"),
 		".windsurfrules",
 		filepath.Join(".github", "copilot-instructions.md"),
@@ -242,8 +247,8 @@ func TestDeployTargetsWithPrinciplesMultiHarness(t *testing.T) {
 		if !strings.Contains(content, "Radical Simplicity") {
 			t.Fatalf("target %s missing Layer 1 principles", rel)
 		}
-		if !strings.Contains(content, "Pure-Go CGO-Free Portability") {
-			t.Fatalf("target %s missing Go stack invariants", rel)
+		if !strings.Contains(content, "Radical Simplicity") {
+			t.Fatalf("target %s missing universal principles", rel)
 		}
 	}
 
@@ -255,6 +260,9 @@ func TestDeployTargetsWithPrinciplesMultiHarness(t *testing.T) {
 	if !strings.Contains(string(coreMdcData), OwnedBlockBegin) {
 		t.Fatalf("000-sila-core.mdc missing OwnedBlockBegin: %s", string(coreMdcData))
 	}
+	if !strings.Contains(string(coreMdcData), "Pure-Go CGO-Free Portability") {
+		t.Fatal("000-sila-core.mdc missing Go stack rules")
+	}
 
 	// Verify custom user content was preserved in AGENTS.md, CLAUDE.md, and .windsurfrules
 	agentsData, _ := os.ReadFile(filepath.Join(tmp, "AGENTS.md"))
@@ -265,6 +273,9 @@ func TestDeployTargetsWithPrinciplesMultiHarness(t *testing.T) {
 	claudeData, _ := os.ReadFile(filepath.Join(tmp, "CLAUDE.md"))
 	if !strings.Contains(string(claudeData), "Prefer concise table-driven tests.") {
 		t.Fatal("user content in CLAUDE.md destroyed")
+	}
+	if strings.Contains(string(claudeData), PrinciplesBlockBegin) {
+		t.Fatal("separate regular CLAUDE.md received a diverging principles block")
 	}
 
 	wsData, _ := os.ReadFile(filepath.Join(tmp, ".windsurfrules"))
@@ -322,9 +333,12 @@ func TestDeployTargetsPrinciplesPreview(t *testing.T) {
 	for _, p := range res.Plan {
 		if strings.Contains(p.Path, "000-sila-principles.mdc") {
 			foundPrinciplesMdc = true
-			if !strings.Contains(p.Diff, "D1 Query Batching") {
-				t.Errorf("000-sila-principles.mdc diff missing Cloudflare rules: %s", p.Diff)
+			if !strings.Contains(p.Diff, "Radical Simplicity") {
+				t.Errorf("000-sila-principles.mdc diff missing universal principles: %s", p.Diff)
 			}
+		}
+		if strings.Contains(p.Path, "000-sila-core.mdc") && !strings.Contains(p.Diff, "D1 Query Batching") {
+			t.Errorf("000-sila-core.mdc diff missing Cloudflare rules: %s", p.Diff)
 		}
 		if p.Path == ".windsurfrules" {
 			foundWindsurf = true

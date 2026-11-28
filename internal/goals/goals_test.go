@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -3839,5 +3840,36 @@ func TestScanGoalsRecertWithOlderAuditReceiptAndRetroDep(t *testing.T) {
 	blockers, err := GoalDependencyBlockers(dir, "audit-release-trust-config")
 	if err != nil || len(blockers) != 0 {
 		t.Fatalf("expected 0 dependency blockers when prerequisite has retrospective.json, got %v (err=%v)", blockers, err)
+	}
+}
+
+func TestUpdateGoalDependentRequiresDependency(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "goals", "dependent-guard")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# Goal: Dependent Guard\n\n## Dependencies & Execution Order\n- **Mode**: Independent\n- **Depends On**: none\n- **Sequence**: 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "goal.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := false
+	if _, err := UpdateGoal(UpdateGoalParams{RootDir: root, Slug: "dependent-guard", Independent: &f}); !errors.Is(err, ErrDependentNeedsDependency) {
+		t.Fatalf("expected ErrDependentNeedsDependency, got %v", err)
+	}
+	g, err := UpdateGoal(UpdateGoalParams{RootDir: root, Slug: "dependent-guard", Independent: &f, AddDeps: []string{"prereq-goal"}})
+	if err != nil {
+		t.Fatalf("dependent with a dependency must succeed: %v", err)
+	}
+	if g.Independent || len(g.DependsOn) != 1 || g.DependsOn[0] != "prereq-goal" {
+		t.Fatalf("write returned %+v", g)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "goal.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, indep, deps, _, _, _, _, _, _ := parseGoalMetadataFull(string(data))
+	if indep || len(deps) != 1 || deps[0] != "prereq-goal" {
+		t.Fatalf("readback independent=%v deps=%v, want false and [prereq-goal]", indep, deps)
 	}
 }

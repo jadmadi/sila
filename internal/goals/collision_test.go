@@ -220,3 +220,176 @@ func TestGoalCollision_ClaimAndContestedQueue(t *testing.T) {
 		t.Errorf("expected ReadyCount == 2, got %d", auditAfter.ReadyCount)
 	}
 }
+
+func TestIsSharedDocPath(t *testing.T) {
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{"CHANGELOG.md", true},
+		{"internal/release/CHANGELOG.md", true},
+		{"README.md", true},
+		{"goals/README.md", true},
+		{"docs/guide.md", true},
+		{"docs/nested/decisions.mdx", true},
+		{"html-docs/index.html.md", true},
+		{"docs/notes.txt", true},
+		{"docs/history.rst", true},
+		{"history.rst", false},
+		{"LICENSE", true},
+		{"testdata/LICENSE.md", true},
+		{"./CHANGELOG.md", true},
+		{"cli/CHANGELOG.md", true},
+		{"AGENTS.md", false},
+		{"CLAUDE.md", false},
+		{"GEMINI.md", false},
+		{"internal/foo.go", false},
+		{"cmd/sila/goals.go", false},
+		{"go.mod", false},
+		{"wrangler.jsonc", false},
+		{"goals/other-goal/plan.md", false},
+		{"goals/other-goal/goal.md", false},
+		{"docs/logo.png", false},
+		{"", false},
+	}
+	for _, tc := range tests {
+		if got := IsSharedDocPath(tc.path); got != tc.want {
+			t.Errorf("IsSharedDocPath(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestPartitionOverlaps(t *testing.T) {
+	a := []string{"cmd/a.go", "CHANGELOG.md", "goals/README.md", "docs/guide.md", "AGENTS.md"}
+	b := []string{"CHANGELOG.md", "goals/README.md", "docs/guide.md", "AGENTS.md", "internal/release/CHANGELOG.md"}
+	blocking, shared := PartitionOverlaps(a, b)
+	if !reflect.DeepEqual(blocking, []string{"AGENTS.md"}) {
+		t.Fatalf("blocking = %v, want [AGENTS.md]", blocking)
+	}
+	if !reflect.DeepEqual(shared, []string{"CHANGELOG.md", "goals/README.md", "docs/guide.md"}) {
+		t.Fatalf("shared = %v", shared)
+	}
+
+	blocking, shared = PartitionOverlaps([]string{"cmd/a.go"}, []string{"cmd/b.go"})
+	if len(blocking) != 0 || len(shared) != 0 {
+		t.Fatalf("disjoint sets: blocking=%v shared=%v", blocking, shared)
+	}
+}
+
+func TestGoalCollision_SharedDocAllowed(t *testing.T) {
+	tmp := t.TempDir()
+	shared := []string{"CHANGELOG.md", "goals/README.md", "README.md", "docs/guide.md"}
+	goalA, err := CreateGoal(CreateGoalParams{
+		RootDir:      tmp,
+		Slug:         "goal-a",
+		Title:        "Goal A",
+		FilesToTouch: append([]string{"cmd/a.go"}, shared...),
+	})
+	if err != nil {
+		t.Fatalf("create goal-a: %v", err)
+	}
+	if len(goalA.FilesToTouch) != 5 {
+		t.Fatalf("goal-a files = %v", goalA.FilesToTouch)
+	}
+	if _, err := CreateGoal(CreateGoalParams{
+		RootDir:      tmp,
+		Slug:         "goal-b",
+		Title:        "Goal B",
+		FilesToTouch: append([]string{"cmd/b.go"}, shared...),
+	}); err != nil {
+		t.Fatalf("create goal-b: %v", err)
+	}
+
+	if _, err := ClaimGoal(tmp, "goal-a", "agent-alpha", "starting work", false); err != nil {
+		t.Fatalf("claim goal-a: %v", err)
+	}
+	audit, err := ScanGoals(tmp)
+	if err != nil {
+		t.Fatalf("scan goals: %v", err)
+	}
+	if audit.ContestedCount != 0 {
+		t.Fatalf("ContestedCount = %d, want 0 for shared docs (%+v)", audit.ContestedCount, audit.Goals)
+	}
+	claimB, err := ClaimGoal(tmp, "goal-b", "agent-beta", "parallel code work", false)
+	if err != nil {
+		t.Fatalf("claim goal-b with only shared docs must succeed: %v", err)
+	}
+	if claimB.Agent != "agent-beta" {
+		t.Fatalf("claimB agent = %q", claimB.Agent)
+	}
+
+	advisories := SharedDocAdvisories(tmp, "goal-b")
+	want := []string{"CHANGELOG.md", "README.md", "docs/guide.md", "goals/README.md"}
+	if !reflect.DeepEqual(advisories, want) {
+		t.Fatalf("advisories = %v, want %v", advisories, want)
+	}
+}
+
+func TestGoalCollision_CodeFileStillBlocks(t *testing.T) {
+	tmp := t.TempDir()
+	for _, slug := range []string{"goal-a", "goal-b"} {
+		if _, err := CreateGoal(CreateGoalParams{
+			RootDir:      tmp,
+			Slug:         slug,
+			Title:        slug,
+			FilesToTouch: []string{"internal/foo.go", "CHANGELOG.md"},
+		}); err != nil {
+			t.Fatalf("create %s: %v", slug, err)
+		}
+	}
+	if _, err := ClaimGoal(tmp, "goal-a", "agent-alpha", "starting work", false); err != nil {
+		t.Fatalf("claim goal-a: %v", err)
+	}
+	audit, err := ScanGoals(tmp)
+	if err != nil {
+		t.Fatalf("scan goals: %v", err)
+	}
+	if audit.ContestedCount != 1 {
+		t.Fatalf("ContestedCount = %d, want 1 for code overlap", audit.ContestedCount)
+	}
+	if _, err := ClaimGoal(tmp, "goal-b", "agent-beta", "conflicting code", false); err == nil {
+		t.Fatal("claim goal-b must fail on internal/foo.go overlap")
+	} else if !strings.Contains(err.Error(), "internal/foo.go") {
+		t.Fatalf("conflict error must name the code file, got %v", err)
+	}
+}
+
+func TestGoalCollision_AgentsMdStillBlocks(t *testing.T) {
+	tmp := t.TempDir()
+	for _, slug := range []string{"goal-a", "goal-b"} {
+		if _, err := CreateGoal(CreateGoalParams{
+			RootDir:      tmp,
+			Slug:         slug,
+			Title:        slug,
+			FilesToTouch: []string{"AGENTS.md", "CHANGELOG.md"},
+		}); err != nil {
+			t.Fatalf("create %s: %v", slug, err)
+		}
+	}
+	if _, err := ClaimGoal(tmp, "goal-a", "agent-alpha", "starting work", false); err != nil {
+		t.Fatalf("claim goal-a: %v", err)
+	}
+	audit, err := ScanGoals(tmp)
+	if err != nil {
+		t.Fatalf("scan goals: %v", err)
+	}
+	if audit.ContestedCount != 1 {
+		t.Fatalf("ContestedCount = %d, want 1 for AGENTS.md overlap", audit.ContestedCount)
+	}
+	if _, err := ClaimGoal(tmp, "goal-b", "agent-beta", "conflicting rules file", false); err == nil {
+		t.Fatal("claim goal-b must fail on AGENTS.md overlap")
+	}
+}
+
+func TestIsSharedLedgerFileCoversSharedDocs(t *testing.T) {
+	for _, p := range []string{"CHANGELOG.md", "goals/README.md", "internal/release/CHANGELOG.md", "docs/guide.md", "README.md"} {
+		if !IsSharedLedgerFile(p) {
+			t.Errorf("IsSharedLedgerFile(%q) = false, want true", p)
+		}
+	}
+	for _, p := range []string{"internal/foo.go", "AGENTS.md", "CLAUDE.md", "go.mod", "goals/other-goal/plan.md"} {
+		if IsSharedLedgerFile(p) {
+			t.Errorf("IsSharedLedgerFile(%q) = true, want false", p)
+		}
+	}
+}

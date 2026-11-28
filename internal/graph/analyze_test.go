@@ -238,3 +238,44 @@ func TestGraphStatsAndDoctor(t *testing.T) {
 		t.Fatalf("missing doctor = %+v", missingReport)
 	}
 }
+
+func TestAnalyzeGraphDoesNotMutateInput(t *testing.T) {
+	g := plantedGraph()
+	before := make([]int, len(g.Nodes))
+	for i := range g.Nodes {
+		before[i] = g.Nodes[i].Community
+	}
+	report := AnalyzeGraph(g)
+	if len(report.Communities) == 0 {
+		t.Fatal("expected communities")
+	}
+	for i := range g.Nodes {
+		if g.Nodes[i].Community != before[i] {
+			t.Fatalf("input node %d community mutated: %d -> %d", i, before[i], g.Nodes[i].Community)
+		}
+	}
+	clone := g.Clone()
+	clone.Nodes[0].Community = 99
+	if g.Nodes[0].Community == 99 {
+		t.Fatal("Clone shares the node slice")
+	}
+}
+
+func TestAnalyzeGraphConcurrentReadOnly(t *testing.T) {
+	g := plantedGraph()
+	done := make(chan struct{}, 8)
+	for i := 0; i < 8; i++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			_ = AnalyzeGraph(g)
+		}()
+	}
+	for i := 0; i < 8; i++ {
+		<-done
+	}
+	for _, node := range g.Nodes {
+		if node.Community != 0 {
+			t.Fatalf("concurrent analysis mutated the cached graph: %+v", node)
+		}
+	}
+}

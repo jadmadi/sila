@@ -215,3 +215,52 @@ func TestInstallWorkspaceShim(t *testing.T) {
 		t.Errorf("expected exactly 1 instance of .bin/ in .gitignore, got %d", count)
 	}
 }
+
+func TestInstallMuseOptInPreview(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".config", "muse"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ui := render.New(os.Stdout, true)
+
+	type planEntry struct {
+		Path   string `json:"path"`
+		Detail string `json:"detail"`
+	}
+	plan := func(tools string, trustHooks bool) []planEntry {
+		out := captureStdout(t, func() {
+			runInstallWithOptions(ui, "muse-test", tools, "", false, false, false, true, false, true, trustHooks)
+		})
+		var parsed struct {
+			Plan []planEntry `json:"plan"`
+		}
+		if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+			t.Fatalf("dry-run JSON: %v\n%s", err, out)
+		}
+		return parsed.Plan
+	}
+	hasMuse := func(entries []planEntry) bool {
+		for _, e := range entries {
+			if strings.HasSuffix(filepath.ToSlash(e.Path), ".config/muse/settings.json") {
+				if !strings.Contains(e.Detail, "SILA_AGENT=muse") {
+					t.Fatalf("muse entry lacks the agent env: %+v", e)
+				}
+				return true
+			}
+		}
+		return false
+	}
+
+	if hasMuse(plan("all", false)) {
+		t.Fatal("--tools=all must not write muse")
+	}
+	if !hasMuse(plan("muse", false)) {
+		t.Fatal("--tools=muse must write muse")
+	}
+	if !hasMuse(plan("all", true)) {
+		t.Fatal("--trust-hooks must opt into muse")
+	}
+}

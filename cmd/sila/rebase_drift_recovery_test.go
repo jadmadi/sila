@@ -330,43 +330,70 @@ func TestGateRebaseDriftErrorsFailClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Now introduce semantic code change (drift)
+		// Advance main and rebase feat/test-drift onto main, then introduce semantic code change (true trunk rebase drift)
+		gitRun("checkout", "main")
+		if err := os.WriteFile(filepath.Join(dir, "trunk.txt"), []byte("trunk update\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		gitRun("add", "trunk.txt")
+		gitRun("commit", "-m", "chore: advance trunk")
+		gitRun("checkout", "feat/test-drift")
+		gitRun("rebase", "main")
+
 		if err := os.WriteFile(f, []byte("package main\n\nfunc Run() int { return 20 }\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
 		gitRun("add", "feature.go")
-		gitRun("commit", "-m", "feat: drift commit")
+		gitRun("commit", "-m", "feat: drift commit after trunk rebase")
 
-		// Make baseline file read-only so StoreBaselinePatch fails
+		// Make baseline file read-only so read-write StoreBaselinePatch fails closed
 		baselinePath := assess.BaselinePatchPath(dir, slug)
 		if err := os.Chmod(baselinePath, 0400); err != nil {
 			t.Fatalf("chmod baseline file: %v", err)
 		}
 		defer func() { _ = os.Chmod(baselinePath, 0644) }()
 
-		// 1. Direct unit check assertion
+		// 1. Read-write CheckRebaseDrift MUST fail closed when baseline.json is unwritable
+		_, rwErr := assess.CheckRebaseDrift(context.Background(), dir, slug, "main", nil)
+		if rwErr == nil {
+			t.Fatalf("expected CheckRebaseDrift to fail closed on unwritable baseline target, got nil")
+		}
+		if !strings.Contains(rwErr.Error(), "store baseline patch") {
+			t.Errorf("expected error to mention store baseline patch, got: %v", rwErr)
+		}
+
+		// 2. Read-only gateRebaseDriftSentry passes when trunk-rebase re-test passes without mutating baseline.json
+		passCheck := gateRebaseDriftSentry(dir)
+		if passCheck.Status != "pass" {
+			t.Fatalf("expected read-only gateRebaseDriftSentry to pass when trunk-rebase re-test succeeds, got %s: %s", passCheck.Status, passCheck.Detail)
+		}
+
+		// 3. When the trunk-rebase re-test fails, both gateRebaseDriftSentry and gate CLI MUST fail closed
+		if err := os.WriteFile(testFile, []byte("package main\n\nimport \"testing\"\n\nfunc TestRun(t *testing.T) { t.Fatal(\"rebase regression\") }\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		gitRun("add", "feature_test.go")
+		gitRun("commit", "-m", "test: inject rebase regression")
+
 		check := gateRebaseDriftSentry(dir)
 		if check.Status != "fail" {
-			t.Fatalf("expected fail status on unwritable baseline target, got: %s", check.Status)
+			t.Fatalf("expected fail status on failing trunk-rebase re-test, got: %s (%s)", check.Status, check.Detail)
 		}
 		if !strings.Contains(check.Detail, slug) {
 			t.Errorf("expected failure detail to name goal slug %q, got: %s", slug, check.Detail)
 		}
-		if !strings.Contains(check.Detail, "store baseline patch") {
-			t.Errorf("expected failure detail to mention store baseline patch, got: %s", check.Detail)
-		}
 
-		// 2. Subprocess CLI gate execution
+		// 4. Subprocess CLI gate execution must also fail closed
 		stdout, _, exitCode := runGateCLI(t, dir, true, true)
 		if exitCode == 0 {
-			t.Fatalf("expected nonzero exit code from gate CLI on unwritable baseline target, got %d", exitCode)
+			t.Fatalf("expected nonzero exit code from gate CLI on failing trunk-rebase re-test, got %d", exitCode)
 		}
 		var rep gateReport
 		if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
 			t.Fatalf("failed to parse JSON gate output: %v\nOutput: %s", err, stdout)
 		}
 		if rep.Clean {
-			t.Fatalf("expected gate clean=false on unwritable baseline target")
+			t.Fatalf("expected gate clean=false on failing trunk-rebase re-test")
 		}
 	})
 }

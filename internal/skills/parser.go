@@ -276,11 +276,27 @@ func unquoteScalarWithComment(s string) (string, bool) {
 		var b strings.Builder
 		for i := 1; i < len(s); i++ {
 			if s[i] == '\\' && i+1 < len(s) {
-				b.WriteByte(s[i+1])
+				switch s[i+1] {
+				case 'n':
+					b.WriteByte('\n')
+				case 't':
+					b.WriteByte('\t')
+				case 'r':
+					b.WriteByte('\r')
+				case '\\':
+					b.WriteByte('\\')
+				case '"':
+					b.WriteByte('"')
+				default:
+					b.WriteByte(s[i+1])
+				}
 				i++
 				continue
 			}
 			if s[i] == '"' {
+				if u, err := strconv.Unquote(s[:i+1]); err == nil {
+					return u, true
+				}
 				return b.String(), true
 			}
 			b.WriteByte(s[i])

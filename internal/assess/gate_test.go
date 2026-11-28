@@ -67,6 +67,22 @@ func TestBaselinePatchPersistence(t *testing.T) {
 	if loaded == nil || loaded.PatchID != "patch-hash-12345" {
 		t.Fatalf("loaded record mismatch: %+v", loaded)
 	}
+
+	// 4. Store baseline with MergeBase and verify round-trip
+	storedMB, err := StoreBaselinePatchWithMergeBase(tmp, slug, "patch-hash-67890", "main", "abc123def456", "@antigravity")
+	if err != nil {
+		t.Fatalf("StoreBaselinePatchWithMergeBase failed: %v", err)
+	}
+	if storedMB.MergeBase != "abc123def456" {
+		t.Fatalf("expected MergeBase abc123def456, got %q", storedMB.MergeBase)
+	}
+	loadedMB, err := LoadBaselinePatch(tmp, slug)
+	if err != nil {
+		t.Fatalf("LoadBaselinePatch after MergeBase store failed: %v", err)
+	}
+	if loadedMB == nil || loadedMB.PatchID != "patch-hash-67890" || loadedMB.MergeBase != "abc123def456" {
+		t.Fatalf("loaded MergeBase record mismatch: %+v", loadedMB)
+	}
 }
 
 func TestCheckRebaseDrift_Lifecycle(t *testing.T) {
@@ -97,10 +113,11 @@ func TestCheckRebaseDrift_Lifecycle(t *testing.T) {
 	if rep1.DriftDetected {
 		t.Errorf("expected DriftDetected: false on initial recording")
 	}
-	if rep1.BaselinePatch == "" {
-		t.Errorf("expected non-empty BaselinePatch")
+	if rep1.BaselinePatch == "" || rep1.BaselineMergeBase == "" {
+		t.Errorf("expected non-empty BaselinePatch and BaselineMergeBase, got %+v", rep1)
 	}
 	initialPatch := rep1.BaselinePatch
+	initialMergeBase := rep1.BaselineMergeBase
 
 	// 2. Unchanged state: matches baseline
 	rep2, err := CheckRebaseDrift(ctx, dir, slug, "main", nil)
@@ -114,12 +131,21 @@ func TestCheckRebaseDrift_Lifecycle(t *testing.T) {
 		t.Errorf("patch mismatch: baseline=%s current=%s", rep2.BaselinePatch, rep2.CurrentPatch)
 	}
 
-	// 3. Semantic code change (divergence) with passing test runner
+	// 3. True trunk rebase (advance main, rebase feat/my-goal) + semantic code change with passing test runner
+	run("checkout", "main")
+	if err := os.WriteFile(filepath.Join(dir, "trunk1.txt"), []byte("trunk update 1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "trunk1.txt")
+	run("commit", "-m", "chore: advance trunk 1")
+	run("checkout", "feat/my-goal")
+	run("rebase", "main")
+
 	if err := os.WriteFile(f, []byte("package main\n\nfunc Foo() int { return 2 }\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	run("add", "feature.go")
-	run("commit", "-m", "feat: modified logic")
+	run("commit", "-m", "feat: modified logic after rebase 1")
 
 	mockRunnerCalled := false
 	mockPassRunner := func(ctx context.Context, rootDir string) (bool, string, error) {
@@ -132,10 +158,10 @@ func TestCheckRebaseDrift_Lifecycle(t *testing.T) {
 		t.Fatalf("CheckRebaseDrift drift run failed: %v", err)
 	}
 	if !mockRunnerCalled {
-		t.Errorf("expected testRunner to be invoked upon drift")
+		t.Errorf("expected testRunner to be invoked upon trunk rebase drift")
 	}
 	if !rep3.DriftDetected {
-		t.Errorf("expected DriftDetected: true on code change")
+		t.Errorf("expected DriftDetected: true on trunk rebase + code change")
 	}
 	if !rep3.ReTestPassed {
 		t.Errorf("expected ReTestPassed: true")
@@ -143,19 +169,31 @@ func TestCheckRebaseDrift_Lifecycle(t *testing.T) {
 	if rep3.CurrentPatch == initialPatch {
 		t.Errorf("expected CurrentPatch to differ from initialPatch")
 	}
-
-	// Baseline should now be updated to rep3.CurrentPatch
-	loaded, _ := LoadBaselinePatch(dir, slug)
-	if loaded == nil || loaded.PatchID != rep3.CurrentPatch {
-		t.Errorf("expected baseline to be updated to %s, got %+v", rep3.CurrentPatch, loaded)
+	if rep3.CurrentMergeBase == initialMergeBase {
+		t.Errorf("expected CurrentMergeBase to differ from initialMergeBase after rebase")
 	}
 
-	// 4. Another change with failing test runner
+	// Baseline should now be updated to rep3.CurrentPatch and rep3.CurrentMergeBase
+	loaded, _ := LoadBaselinePatch(dir, slug)
+	if loaded == nil || loaded.PatchID != rep3.CurrentPatch || loaded.MergeBase != rep3.CurrentMergeBase {
+		t.Errorf("expected baseline to be updated to patch=%s mb=%s, got %+v", rep3.CurrentPatch, rep3.CurrentMergeBase, loaded)
+	}
+
+	// 4. Second trunk rebase + breaking change with failing test runner
+	run("checkout", "main")
+	if err := os.WriteFile(filepath.Join(dir, "trunk2.txt"), []byte("trunk update 2\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "trunk2.txt")
+	run("commit", "-m", "chore: advance trunk 2")
+	run("checkout", "feat/my-goal")
+	run("rebase", "main")
+
 	if err := os.WriteFile(f, []byte("package main\n\nfunc Foo() int { return 3 }\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	run("add", "feature.go")
-	run("commit", "-m", "feat: breaking change")
+	run("commit", "-m", "feat: breaking change after rebase 2")
 
 	mockFailRunner := func(ctx context.Context, rootDir string) (bool, string, error) {
 		return false, "tests failed", errors.New("assertion failed")
@@ -170,6 +208,100 @@ func TestCheckRebaseDrift_Lifecycle(t *testing.T) {
 	}
 	if rep4.ReTestPassed {
 		t.Errorf("expected ReTestPassed: false for failing test runner")
+	}
+}
+
+func TestCheckRebaseDrift_SameMergeBaseLocalEditSkipsRetest(t *testing.T) {
+	dir := initGateTestRepo(t)
+	ctx := context.Background()
+	slug := "local-iter-goal"
+
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\nOutput: %s", args, err, string(out))
+		}
+	}
+
+	f := filepath.Join(dir, "feature.go")
+	if err := os.WriteFile(f, []byte("package main\n\nfunc Local() int { return 1 }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "feature.go")
+	run("commit", "-m", "feat: initial")
+
+	repInit, err := CheckRebaseDrift(ctx, dir, slug, "main", nil)
+	if err != nil {
+		t.Fatalf("initial CheckRebaseDrift failed: %v", err)
+	}
+	if repInit.BaselineMergeBase == "" {
+		t.Fatalf("expected initial BaselineMergeBase to be recorded")
+	}
+	baselinePath := BaselinePatchPath(dir, slug)
+	initialBytes, err := os.ReadFile(baselinePath)
+	if err != nil {
+		t.Fatalf("read initial baseline: %v", err)
+	}
+
+	// Modify feature.go locally WITHOUT advancing main (unchanged MergeBase)
+	if err := os.WriteFile(f, []byte("package main\n\nfunc Local() int { return 2 }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	forbiddenRunner := func(ctx context.Context, rootDir string) (bool, string, error) {
+		t.Fatal("testRunner must NOT be invoked for local edits on an unchanged merge-base")
+		return false, "", nil
+	}
+
+	// ReadOnly mode: must NOT call testRunner and must NOT modify baseline.json
+	repRO, err := CheckRebaseDriftWithOptions(ctx, dir, slug, "main", forbiddenRunner, RebaseDriftOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("CheckRebaseDriftWithOptions(ReadOnly) failed: %v", err)
+	}
+	if repRO.DriftDetected || repRO.ReTestRequired {
+		t.Fatalf("expected no drift/retest on same MergeBase, got %+v", repRO)
+	}
+	if repRO.BaselineMergeBase != repRO.CurrentMergeBase {
+		t.Fatalf("expected identical merge-base, got %s vs %s", repRO.BaselineMergeBase, repRO.CurrentMergeBase)
+	}
+	bytesAfterRO, err := os.ReadFile(baselinePath)
+	if err != nil {
+		t.Fatalf("read baseline after ReadOnly: %v", err)
+	}
+	if string(bytesAfterRO) != string(initialBytes) {
+		t.Fatalf("ReadOnly check must not mutate baseline.json")
+	}
+
+	// Read-write mode: must still skip testRunner and refresh baseline.json to the new local patch
+	repRW, err := CheckRebaseDrift(ctx, dir, slug, "main", forbiddenRunner)
+	if err != nil {
+		t.Fatalf("CheckRebaseDrift same merge-base failed: %v", err)
+	}
+	if repRW.DriftDetected || repRW.ReTestRequired {
+		t.Fatalf("expected no drift/retest on same MergeBase, got %+v", repRW)
+	}
+	loaded, err := LoadBaselinePatch(dir, slug)
+	if err != nil {
+		t.Fatalf("LoadBaselinePatch failed: %v", err)
+	}
+	if loaded == nil || loaded.PatchID != repRW.CurrentPatch || loaded.MergeBase != repInit.BaselineMergeBase {
+		t.Fatalf("expected updated local-iteration baseline with preserved MergeBase, got %+v", loaded)
+	}
+
+	// Legacy baseline without MergeBase still conservatively triggers testRunner when PatchID differs
+	if _, err := StoreBaselinePatch(dir, slug, "legacy-old-patch", "main", "legacy"); err != nil {
+		t.Fatalf("store legacy baseline: %v", err)
+	}
+	legacyCalled := false
+	repLegacy, err := CheckRebaseDrift(ctx, dir, slug, "main", func(ctx context.Context, rootDir string) (bool, string, error) {
+		legacyCalled = true
+		return true, "ok", nil
+	})
+	if err != nil {
+		t.Fatalf("legacy CheckRebaseDrift failed: %v", err)
+	}
+	if !legacyCalled || !repLegacy.DriftDetected || !repLegacy.ReTestPassed {
+		t.Fatalf("expected legacy empty-MergeBase baseline to trigger retest, got called=%v rep=%+v", legacyCalled, repLegacy)
 	}
 }
 
@@ -209,7 +341,16 @@ func TestRebaseDriftFailurePreservesBaseline(t *testing.T) {
 		t.Fatalf("read baseline file: %v", err)
 	}
 
-	// 2. Introduce semantic code change causing drift
+	// 2. Advance main and rebase feat/my-goal, then introduce semantic code change causing true rebase drift
+	run("checkout", "main")
+	if err := os.WriteFile(filepath.Join(dir, "trunk.txt"), []byte("trunk advance\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "trunk.txt")
+	run("commit", "-m", "chore: advance trunk")
+	run("checkout", "feat/my-goal")
+	run("rebase", "main")
+
 	if err := os.WriteFile(f, []byte("package main\n\nfunc Value() int { return 20 }\n"), 0644); err != nil {
 		t.Fatal(err)
 	}

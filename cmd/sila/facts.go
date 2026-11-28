@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -83,6 +84,14 @@ func runFacts(ui render.UI, dbPath, project string, jsonOut, toonOut, verbose bo
 		}
 	case "rebaseline":
 		runFactsRebaseline(ui, st, jsonOut, reasonFlag, args)
+	case "recheck-refs", "recheck":
+		runFactsRecheckRefs(ui, st, project, jsonOut, args)
+	case "liveness":
+		runFactsLiveness(ui, st, project, jsonOut, args)
+	case "retire":
+		runFactsRetire(ui, st, project, jsonOut, reasonFlag, args)
+	case "quarantine":
+		runFactsQuarantine(ui, st, project, jsonOut, args)
 	case "hygiene", "stale":
 		runFactsHygiene(ui, st, project, jsonOut, args)
 	case "show":
@@ -117,12 +126,15 @@ func shortHash(h string) string {
 func runFactsVerify(ui render.UI, st *store.Store, project string, jsonOut, verbose bool, args []string) {
 	projSel := project
 	explain := false
+	all := false
 	limit := 0
 	var cleanArgs []string
 	for _, a := range args {
 		switch {
 		case a == "--explain":
 			explain = true
+		case a == "--all" || a == "-a":
+			all = true
 		case strings.HasPrefix(a, "--limit="):
 			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--limit=")); err == nil && n > 0 {
 				limit = n
@@ -136,6 +148,21 @@ func runFactsVerify(ui render.UI, st *store.Store, project string, jsonOut, verb
 	args = cleanArgs
 	if projSel == "" && len(args) > 0 {
 		projSel = args[0]
+	}
+	if all {
+		projSel = ""
+	}
+	if projSel == "" && !all {
+		// Default to the registered project that owns the current directory so
+		// one project's legacy corruption cannot fail another project's checks.
+		if cwd, wdErr := os.Getwd(); wdErr == nil {
+			if p, ok, pErr := st.ProjectForDir(cwd); pErr == nil && ok && p.ID != "" {
+				projSel = p.ID
+				if !jsonOut {
+					fmt.Fprintf(os.Stdout, "Scope: %s (pass --all for global ledger)\n", projSel)
+				}
+			}
+		}
 	}
 
 	var res *store.ChainAuditResult
@@ -372,6 +399,58 @@ func runFactsRepair(ui render.UI, st *store.Store, jsonOut bool, args []string) 
 		fmt.Fprintln(os.Stdout, "    "+ui.Bold("sila facts rebaseline --reason=\"<explanation>\""))
 		os.Exit(1)
 	}
+}
+
+// runFactsQuarantine marks one project's corrupt ledger blocks, records
+// forensic incidents, and re-seals the global chain forward.
+func runFactsQuarantine(ui render.UI, st *store.Store, project string, jsonOut bool, args []string) {
+	projSel := project
+	dryRun := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--dry-run" || a == "-n":
+			dryRun = true
+		case strings.HasPrefix(a, "--project="):
+			projSel = strings.TrimPrefix(a, "--project=")
+		case a == "--project" || a == "-p":
+			if i+1 < len(args) {
+				projSel = args[i+1]
+				i++
+			}
+		case !strings.HasPrefix(a, "-") && projSel == "":
+			projSel = a
+		}
+	}
+	if strings.TrimSpace(projSel) == "" {
+		fmt.Fprintln(os.Stderr, "Usage: sila facts quarantine --project=<id> [--dry-run] [--json]")
+		os.Exit(2)
+	}
+	rep, err := st.QuarantineCorruptFacts(projSel, dryRun)
+	if err != nil {
+		if jsonOut {
+			emitJSON(map[string]any{"error": err.Error(), "project": projSel, "quarantined": false})
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stderr, "sila facts quarantine: %v\n", err)
+		os.Exit(1)
+	}
+	if jsonOut {
+		emitJSON(rep)
+		return
+	}
+	mode := ""
+	if dryRun {
+		mode = ui.Dim(" (dry run; nothing written)")
+	}
+	fmt.Fprintf(os.Stdout, "%s sila · facts quarantine %s%s\n", ui.Cyan("·"), ui.Bold(rep.ProjectID), mode)
+	if rep.QuarantinedCount == 0 {
+		fmt.Fprintf(os.Stdout, "  %s no corrupt blocks found\n", ui.Green("✔"))
+		return
+	}
+	fmt.Fprintf(os.Stdout, "  %s quarantined %d block(s): %s\n", ui.Yellow("▲"), rep.QuarantinedCount, strings.Join(rep.QuarantinedIDs, ", "))
+	fmt.Fprintf(os.Stdout, "  Re-sealed:  %d block(s)\n", rep.ResealedBlocks)
+	fmt.Fprintf(os.Stdout, "  New tip:    %s\n", ui.Bold(rep.NewTipHash))
 }
 
 func runFactsRebaseline(ui render.UI, st *store.Store, jsonOut bool, reasonFlag string, args []string) {
@@ -626,4 +705,113 @@ func runFactsHygiene(ui render.UI, st *store.Store, project string, jsonOut bool
 	if res.After > 0 || len(res.Errors) > 0 {
 		os.Exit(1)
 	}
+}
+
+// runFactsRecheckRefs recomputes file references without deleting memory.
+func runFactsRecheckRefs(ui render.UI, st *store.Store, project string, jsonOut bool, args []string) {
+	dryRun := false
+	for _, a := range args {
+		switch {
+		case a == "--dry-run":
+			dryRun = true
+		case strings.HasPrefix(a, "--project="):
+			project = strings.TrimPrefix(a, "--project=")
+		}
+	}
+	res, err := st.RecheckFileRefs(project, dryRun)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila facts recheck-refs: %v\n", err)
+		os.Exit(1)
+	}
+	if jsonOut {
+		emitJSON(res)
+		return
+	}
+	mode := "applied"
+	if dryRun {
+		mode = "dry-run"
+	}
+	fmt.Fprintf(os.Stdout, "%s File references rechecked (%s)\n", ui.Green("✔"), mode)
+	fmt.Fprintf(os.Stdout, "  Checked:   %d\n", res.Checked)
+	fmt.Fprintf(os.Stdout, "  Grounded:  %d\n", res.Grounded)
+	fmt.Fprintf(os.Stdout, "  Missing:   %d\n", res.Missing)
+	fmt.Fprintf(os.Stdout, "  Recovered: %d\n", res.Recovered)
+	fmt.Fprintf(os.Stdout, "  New stale: %d\n", res.NewlyStale)
+	if dryRun {
+		fmt.Fprintf(os.Stdout, "  Run without --dry-run to persist the flags.\n")
+	}
+}
+
+// runFactsLiveness lists the negative-signal cohort with a suggested action.
+func runFactsLiveness(ui render.UI, st *store.Store, project string, jsonOut bool, args []string) {
+	for _, a := range args {
+		if strings.HasPrefix(a, "--project=") {
+			project = strings.TrimPrefix(a, "--project=")
+		}
+	}
+	cwd, _ := os.Getwd()
+	proj, err := st.ResolveScope(project, cwd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila facts liveness: %v\n", err)
+		os.Exit(1)
+	}
+	report, err := st.DetectNegativeSignalReport(context.Background(), proj.ID, 7*24*time.Hour)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila facts liveness: %v\n", err)
+		os.Exit(1)
+	}
+	if jsonOut {
+		emitJSON(map[string]any{
+			"project":          proj.ID,
+			"durable_exempted": report.DurableExempted,
+			"signals":          report.Signals,
+		})
+		return
+	}
+	fmt.Fprintf(os.Stdout, "%s %d live signal(s), %d durable memories exempted\n", ui.Bold("sila · facts liveness"), len(report.Signals), report.DurableExempted)
+	for _, s := range report.Signals {
+		action := "assert"
+		if s.DaysSinceAssertion >= 30 {
+			action = "retire or assert"
+		}
+		fmt.Fprintf(os.Stdout, "  %-18s %-14s %5.1fd  refs=%d  %s\n", s.RuleID, s.Status, s.DaysSinceAssertion, len(s.RepoFiles), action)
+		fmt.Fprintf(os.Stdout, "    %s\n", truncateLiveness(s.RuleText, 100))
+	}
+}
+
+// runFactsRetire archives a fact with an audit trail.
+func runFactsRetire(ui render.UI, st *store.Store, project string, jsonOut bool, reasonFlag string, args []string) {
+	id := ""
+	reason := reasonFlag
+	for _, a := range args {
+		switch {
+		case strings.HasPrefix(a, "--reason="):
+			reason = strings.TrimPrefix(a, "--reason=")
+		case strings.HasPrefix(a, "--note="):
+			reason = strings.TrimPrefix(a, "--note=")
+		case !strings.HasPrefix(a, "-") && id == "":
+			id = a
+		}
+	}
+	if id == "" {
+		fmt.Fprintln(os.Stderr, "Usage: sila facts retire <fact-id> --reason=\"<why this rule is retired>\"")
+		os.Exit(2)
+	}
+	if err := st.RetireInvariant(id, reason, "cli"); err != nil {
+		fmt.Fprintf(os.Stderr, "sila facts retire: %v\n", err)
+		os.Exit(1)
+	}
+	if jsonOut {
+		emitJSON(map[string]any{"fact": id, "retired": true, "reason": reason})
+		return
+	}
+	fmt.Fprintf(os.Stdout, "%s Retired %s\n", ui.Green("✔"), ui.Bold(id))
+	fmt.Fprintf(os.Stdout, "  Reason: %s\n", reason)
+}
+
+func truncateLiveness(text string, max int) string {
+	if len(text) <= max {
+		return text
+	}
+	return text[:max] + "..."
 }

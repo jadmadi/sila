@@ -112,6 +112,8 @@ func applyCCLIDispatch(osArgs []string) []string {
 
 	if firstPosIdx >= 0 {
 		switch rest[firstPosIdx] {
+		case "hook":
+			return osArgs
 		case "do":
 			var doArgs []string
 			for i := 0; i < firstPosIdx; i++ {

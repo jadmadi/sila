@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jadmadi/sila/internal/assist"
+	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/render"
 	"github.com/jadmadi/sila/internal/store"
 )
@@ -918,33 +919,143 @@ func TestGateSmokeAB_NonMutatingStoreInvariant(t *testing.T) {
 }
 
 func TestGateTestArgs(t *testing.T) {
-	t.Setenv("SILA_GATE_TIMEOUT", "")
-	args := gateTestArgs("coverage.out")
-	expected := []string{"test", "-race", "-timeout=20m", "-coverprofile=coverage.out", "./..."}
-	if !slices.Equal(args, expected) {
-		t.Fatalf("gateTestArgs default = %v, want %v", args, expected)
-	}
+	t.Run("defaults", func(t *testing.T) {
+		t.Setenv("SILA_GATE_PARALLEL", "")
+		t.Setenv("SILA_GATE_TIMEOUT", "")
 
-	t.Setenv("SILA_GATE_TIMEOUT", "45m")
-	argsOverride := gateTestArgs("cov.out")
-	expectedOverride := []string{"test", "-race", "-timeout=45m", "-coverprofile=cov.out", "./..."}
-	if !slices.Equal(argsOverride, expectedOverride) {
-		t.Fatalf("gateTestArgs override = %v, want %v", argsOverride, expectedOverride)
-	}
+		if p := gateTestParallel(); p != "1" {
+			t.Fatalf("gateTestParallel default = %q, want %q", p, "1")
+		}
+		if to := gateTestTimeout(); to != "45m" {
+			t.Fatalf("gateTestTimeout default = %q, want %q", to, "45m")
+		}
 
-	t.Setenv("SILA_GATE_TIMEOUT", "15m")
-	if to := gateTestTimeout(); to != "15m" {
-		t.Fatalf("gateTestTimeout = %q, want %q", to, "15m")
-	}
-	t.Setenv("SILA_GATE_TIMEOUT", "")
-	if to := gateTestTimeout(); to != "20m" {
-		t.Fatalf("gateTestTimeout default = %q, want %q", to, "20m")
-	}
-	argsNoCov := gateTestArgs("")
-	expectedNoCov := []string{"test", "-race", "-timeout=20m", "./..."}
-	if !slices.Equal(argsNoCov, expectedNoCov) {
-		t.Fatalf("gateTestArgs without coverage = %v, want %v", argsNoCov, expectedNoCov)
-	}
+		args := gateTestArgs("coverage.out")
+		expected := []string{"test", "-race", "-p=1", "-timeout=45m", "-coverprofile=coverage.out", "./..."}
+		if !slices.Equal(args, expected) {
+			t.Fatalf("gateTestArgs default = %v, want %v", args, expected)
+		}
+
+		argsNoCov := gateTestArgs("")
+		expectedNoCov := []string{"test", "-race", "-p=1", "-timeout=45m", "./..."}
+		if !slices.Equal(argsNoCov, expectedNoCov) {
+			t.Fatalf("gateTestArgs without coverage = %v, want %v", argsNoCov, expectedNoCov)
+		}
+	})
+
+	t.Run("valid_overrides", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			parallel string
+			timeout  string
+			covPath  string
+			want     []string
+		}{
+			{
+				name:     "parallel_4_timeout_30m_no_cov",
+				parallel: "4",
+				timeout:  "30m",
+				covPath:  "",
+				want:     []string{"test", "-race", "-p=4", "-timeout=30m", "./..."},
+			},
+			{
+				name:     "parallel_trimmed_2_timeout_15m_with_cov",
+				parallel: " 2 ",
+				timeout:  " 15m ",
+				covPath:  "cov.out",
+				want:     []string{"test", "-race", "-p=2", "-timeout=15m", "-coverprofile=cov.out", "./..."},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("SILA_GATE_PARALLEL", tc.parallel)
+				t.Setenv("SILA_GATE_TIMEOUT", tc.timeout)
+				got := gateTestArgs(tc.covPath)
+				if !slices.Equal(got, tc.want) {
+					t.Fatalf("gateTestArgs(%q) = %v, want %v", tc.covPath, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid_parallel_falls_back_to_1", func(t *testing.T) {
+		invalidValues := []struct {
+			name string
+			val  string
+		}{
+			{name: "empty", val: ""},
+			{name: "whitespace", val: "   "},
+			{name: "zero", val: "0"},
+			{name: "negative_one", val: "-1"},
+			{name: "negative_two", val: "-2"},
+			{name: "alpha", val: "abc"},
+			{name: "bogus", val: "bogus"},
+			{name: "float", val: "1.5"},
+		}
+		for _, tc := range invalidValues {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("SILA_GATE_PARALLEL", tc.val)
+				t.Setenv("SILA_GATE_TIMEOUT", "")
+				if got := gateTestParallel(); got != "1" {
+					t.Fatalf("gateTestParallel(%q) = %q, want %q", tc.val, got, "1")
+				}
+				gotArgs := gateTestArgs("")
+				wantArgs := []string{"test", "-race", "-p=1", "-timeout=45m", "./..."}
+				if !slices.Equal(gotArgs, wantArgs) {
+					t.Fatalf("gateTestArgs with SILA_GATE_PARALLEL=%q = %v, want %v", tc.val, gotArgs, wantArgs)
+				}
+			})
+		}
+	})
+
+	t.Run("pre_commit_test_args", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			parallel string
+			pkgs     []string
+			want     []string
+		}{
+			{
+				name:     "single_package_no_parallel_flag",
+				parallel: "",
+				pkgs:     []string{"./cmd/sila"},
+				want:     []string{"test", "./cmd/sila"},
+			},
+			{
+				name:     "wildcard_default_serialized",
+				parallel: "",
+				pkgs:     []string{"./..."},
+				want:     []string{"test", "-p=1", "./..."},
+			},
+			{
+				name:     "multi_package_default_serialized",
+				parallel: "",
+				pkgs:     []string{"./cmd/sila", "./internal/store"},
+				want:     []string{"test", "-p=1", "./cmd/sila", "./internal/store"},
+			},
+			{
+				name:     "wildcard_parallel_override",
+				parallel: "4",
+				pkgs:     []string{"./..."},
+				want:     []string{"test", "-p=4", "./..."},
+			},
+			{
+				name:     "wildcard_invalid_parallel_fallback",
+				parallel: "bogus",
+				pkgs:     []string{"./..."},
+				want:     []string{"test", "-p=1", "./..."},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("SILA_GATE_PARALLEL", tc.parallel)
+				got := gatePreCommitTestArgs(tc.pkgs)
+				if !slices.Equal(got, tc.want) {
+					t.Fatalf("gatePreCommitTestArgs(%v) = %v, want %v", tc.pkgs, got, tc.want)
+				}
+			})
+		}
+	})
 }
 
 func TestGateEmitHeartbeats_CleanStoreDatabase(t *testing.T) {
@@ -1055,4 +1166,340 @@ func TestGateSilenceSentryIntegration(t *testing.T) {
 	if checkFail.Status != "fail" {
 		t.Fatalf("expected fail on missing store, got %+v", checkFail)
 	}
+}
+
+func TestChangedWorkerPathsStagedAndCommitted(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.test")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "README.md")
+	run("commit", "-qm", "base")
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "src", "worker.ts"), []byte("export const x = 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "src/worker.ts")
+	staged := changedWorkerPaths(dir)
+	if !slices.Contains(staged, "src/worker.ts") {
+		t.Fatalf("staged paths = %v, want src/worker.ts", staged)
+	}
+	run("commit", "-qm", "add worker")
+	committed := changedWorkerPaths(dir)
+	if !slices.Contains(committed, "src/worker.ts") {
+		t.Fatalf("committed paths = %v, want src/worker.ts", committed)
+	}
+	if len(staged) != len(committed) || staged[0] != committed[0] {
+		t.Fatalf("staged %v and committed %v differ, the verdict would flip", staged, committed)
+	}
+}
+
+func TestGateClassifyDependencyOnlyDiff(t *testing.T) {
+	cases := []struct {
+		name        string
+		lines       []string
+		wantDepOnly bool
+		wantPkgs    []string
+	}{
+		{
+			name:        "go_mod_only",
+			lines:       []string{"M  go.mod"},
+			wantDepOnly: true,
+			wantPkgs:    nil,
+		},
+		{
+			name:        "go_mod_sum_docs_and_goals",
+			lines:       []string{"M  go.mod", "M  go.sum", "M  CHANGELOG.md", "M  docs/reference.md", "?? goals/dep-refresh/plan.md"},
+			wantDepOnly: true,
+			wantPkgs:    nil,
+		},
+		{
+			name:        "go_mod_and_go_source",
+			lines:       []string{"M  go.mod", "M  internal/store/db.go"},
+			wantDepOnly: false,
+			wantPkgs:    []string{"./internal/store"},
+		},
+		{
+			name:        "go_mod_and_build_sh",
+			lines:       []string{"M  go.mod", "M  build.sh"},
+			wantDepOnly: false,
+			wantPkgs:    nil,
+		},
+		{
+			name:        "go_mod_and_other_script",
+			lines:       []string{"M  go.mod", "M  scripts/ci.sh"},
+			wantDepOnly: false,
+			wantPkgs:    nil,
+		},
+		{
+			name:        "go_source_only",
+			lines:       []string{"M  cmd/sila/gate.go", "M  main.go"},
+			wantDepOnly: false,
+			wantPkgs:    []string{".", "./cmd/sila"},
+		},
+		{
+			name:        "docs_only",
+			lines:       []string{"M  README.md"},
+			wantDepOnly: false,
+			wantPkgs:    nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			depOnly, pkgs := classifyDependencyOnlyDiff(tc.lines)
+			if depOnly != tc.wantDepOnly {
+				t.Fatalf("classifyDependencyOnlyDiff(%v) depOnly = %v, want %v", tc.lines, depOnly, tc.wantDepOnly)
+			}
+			if !slices.Equal(pkgs, tc.wantPkgs) {
+				t.Fatalf("classifyDependencyOnlyDiff(%v) pkgs = %v, want %v", tc.lines, pkgs, tc.wantPkgs)
+			}
+		})
+	}
+}
+
+func TestGateDependencyAffectedPackagesFilter(t *testing.T) {
+	diff := `diff --git a/go.mod b/go.mod
+--- a/go.mod
++++ b/go.mod
+@@ -4,2 +4,3 @@ require (
+-	golang.org/x/sys v0.27.0
++	golang.org/x/sys v0.28.0
++	modernc.org/sqlite v1.34.5 // indirect
+ )
+`
+	mods := parseChangedGoModModules(diff)
+	wantMods := []string{"golang.org/x/sys", "modernc.org/sqlite"}
+	if !slices.Equal(mods, wantMods) {
+		t.Fatalf("parseChangedGoModModules = %v, want %v", mods, wantMods)
+	}
+
+	goList := strings.Join([]string{
+		"example.com/app/internal/store fmt modernc.org/sqlite/lib",
+		"example.com/app/internal/lock golang.org/x/sys/unix",
+		"example.com/app/internal/unrelated strings",
+		"example.com/app/test/e2e/skillgovernor golang.org/x/sys/unix modernc.org/sqlite",
+	}, "\n")
+	affected := filterDependencyAffectedPackages("example.com/app", goList, mods)
+	wantAffected := []string{"./internal/lock", "./internal/store"}
+	if !slices.Equal(affected, wantAffected) {
+		t.Fatalf("filterDependencyAffectedPackages = %v, want %v", affected, wantAffected)
+	}
+}
+
+func TestGateTestsPreCommit_GoalContractAndDependencyScope(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain not found on PATH")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not found on PATH")
+	}
+
+	initRepo := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		runGit := func(args ...string) {
+			t.Helper()
+			cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+			cmd.Env = append(os.Environ(),
+				"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.test",
+				"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.test")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			}
+		}
+		runGit("init", "-q")
+
+		write := func(rel, content string) {
+			t.Helper()
+			full := filepath.Join(dir, rel)
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", rel, err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+				t.Fatalf("write %s: %v", rel, err)
+			}
+		}
+
+		write("go.mod", "module example.com/gatetest\n\ngo 1.22\n")
+		write("internal/app/app.go", "package app\n\nfunc Value() int { return 1 }\n")
+		write("internal/app/app_test.go", "package app\n\nimport \"testing\"\n\nfunc TestValue(t *testing.T) { if Value() != 1 { t.Fatal(\"bad\") } }\n")
+		write("internal/other/other.go", "package other\n\nfunc Other() int { return 2 }\n")
+		write("internal/other/other_test.go", "package other\n\nimport \"testing\"\n\nfunc TestOther(t *testing.T) { t.Fatal(\"unrelated package should not run\") }\n")
+		write("test/e2e/e2e_test.go", "package e2e\n\nimport \"testing\"\n\nfunc TestSlowE2E(t *testing.T) { t.Fatal(\"unrelated e2e should not run\") }\n")
+
+		runGit("add", "-A")
+		runGit("commit", "-qm", "initial")
+		return dir
+	}
+
+	t.Run("active_goal_valid_contract_executes_authoritative_command", func(t *testing.T) {
+		dir := initRepo(t)
+		slug := "authoritative-goal"
+		t.Setenv("SILA_ACTIVE_GOAL", slug)
+		t.Setenv("SILA_NO_GATE_CACHE", "1")
+
+		goalDir := filepath.Join(dir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0o755); err != nil {
+			t.Fatalf("mkdir goalDir: %v", err)
+		}
+		marker := filepath.Join(dir, ".contract_ran")
+		c, err := goals.CreateVerificationContract(dir, "echo ran > .contract_ran && go test ./internal/app", 60, 3, 0, nil)
+		if err != nil {
+			t.Fatalf("CreateVerificationContract: %v", err)
+		}
+		if err := goals.SaveContract(dir, slug, c); err != nil {
+			t.Fatalf("SaveContract: %v", err)
+		}
+
+		// Modify go.mod so diff is non-docs (would otherwise run default tests).
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/gatetest\n\ngo 1.22\n// touch\n"), 0o644); err != nil {
+			t.Fatalf("modify go.mod: %v", err)
+		}
+
+		chk := gateTestsPreCommitInDir(dir)
+		if chk.Status != "pass" {
+			t.Fatalf("gateTestsPreCommitInDir = %+v, want pass", chk)
+		}
+		if !strings.Contains(chk.Detail, slug) {
+			t.Fatalf("expected detail to name goal %q, got %q", slug, chk.Detail)
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatalf("expected authoritative contract command to create %s: %v", marker, err)
+		}
+	})
+
+	t.Run("tampered_contract_hash_fails_closed", func(t *testing.T) {
+		dir := initRepo(t)
+		slug := "tampered-goal"
+		t.Setenv("SILA_ACTIVE_GOAL", slug)
+		t.Setenv("SILA_NO_GATE_CACHE", "1")
+
+		if err := os.MkdirAll(filepath.Join(dir, "goals", slug), 0o755); err != nil {
+			t.Fatalf("mkdir goalDir: %v", err)
+		}
+		c, err := goals.CreateVerificationContract(dir, "go test ./internal/app", 60, 3, 0, nil)
+		if err != nil {
+			t.Fatalf("CreateVerificationContract: %v", err)
+		}
+		c.ContractHash = "0000000000000000000000000000000000000000000000000000000000000000"
+		if err := goals.SaveContract(dir, slug, c); err != nil {
+			t.Fatalf("SaveContract: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "app", "app.go"), []byte("package app\n\nfunc Value() int { return 1 }\n// edit\n"), 0o644); err != nil {
+			t.Fatalf("modify app.go: %v", err)
+		}
+
+		chk := gateTestsPreCommitInDir(dir)
+		if chk.Status != "fail" {
+			t.Fatalf("tampered contract gateTestsPreCommitInDir = %+v, want fail", chk)
+		}
+		if !strings.Contains(chk.Detail, "integrity") {
+			t.Fatalf("expected integrity error detail, got %q", chk.Detail)
+		}
+	})
+
+	t.Run("failing_contract_command_blocks_gate", func(t *testing.T) {
+		dir := initRepo(t)
+		slug := "failing-contract-goal"
+		t.Setenv("SILA_ACTIVE_GOAL", slug)
+		t.Setenv("SILA_NO_GATE_CACHE", "1")
+
+		if err := os.MkdirAll(filepath.Join(dir, "goals", slug), 0o755); err != nil {
+			t.Fatalf("mkdir goalDir: %v", err)
+		}
+		c, err := goals.CreateVerificationContract(dir, "echo contract-boom && exit 1", 60, 3, 0, nil)
+		if err != nil {
+			t.Fatalf("CreateVerificationContract: %v", err)
+		}
+		if err := goals.SaveContract(dir, slug, c); err != nil {
+			t.Fatalf("SaveContract: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "app", "app.go"), []byte("package app\n\nfunc Value() int { return 1 }\n// edit\n"), 0o644); err != nil {
+			t.Fatalf("modify app.go: %v", err)
+		}
+
+		chk := gateTestsPreCommitInDir(dir)
+		if chk.Status != "fail" {
+			t.Fatalf("failing contract gateTestsPreCommitInDir = %+v, want fail", chk)
+		}
+		if !strings.Contains(chk.Detail, "contract-boom") && !strings.Contains(chk.Detail, "exited with code 1") {
+			t.Fatalf("expected failing command details, got %q", chk.Detail)
+		}
+	})
+
+	t.Run("go_mod_only_diff_skips_unrelated_e2e_and_builds", func(t *testing.T) {
+		dir := initRepo(t)
+		t.Setenv("SILA_ACTIVE_GOAL", "")
+		t.Setenv("SILA_NO_GATE_CACHE", "1")
+
+		// Make internal/other pass so fallback ./internal/... passes while test/e2e still fails.
+		otherTest := filepath.Join(dir, "internal", "other", "other_test.go")
+		if err := os.WriteFile(otherTest, []byte("package other\n\nimport \"testing\"\n\nfunc TestOther(t *testing.T) {}\n"), 0o644); err != nil {
+			t.Fatalf("write other_test.go: %v", err)
+		}
+		cmdAdd := exec.Command("git", "-C", dir, "add", "internal/other/other_test.go")
+		_ = cmdAdd.Run()
+		cmdCommit := exec.Command("git", "-C", dir, "commit", "-qm", "pass other")
+		cmdCommit.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.test",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.test")
+		if out, err := cmdCommit.CombinedOutput(); err != nil {
+			t.Fatalf("commit other_test.go: %v\n%s", err, string(out))
+		}
+
+		// Modify go.mod only; test/e2e/e2e_test.go still fails if ./... were executed.
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/gatetest\n\ngo 1.22\n// dep bump\n"), 0o644); err != nil {
+			t.Fatalf("modify go.mod: %v", err)
+		}
+
+		chk := gateTestsPreCommitInDir(dir)
+		if chk.Status != "pass" {
+			t.Fatalf("go.mod-only gateTestsPreCommitInDir = %+v, want pass (must exclude test/e2e/...)", chk)
+		}
+		if !strings.Contains(chk.Detail, "go build ./...") {
+			t.Fatalf("expected dependency-scoped check to report go build ./..., got %q", chk.Detail)
+		}
+		if strings.Contains(chk.Detail, "test/e2e") {
+			t.Fatalf("expected dependency-scoped check not to run test/e2e, got %q", chk.Detail)
+		}
+	})
+
+	t.Run("go_mod_plus_go_file_tests_changed_package_only", func(t *testing.T) {
+		dir := initRepo(t)
+		t.Setenv("SILA_ACTIVE_GOAL", "")
+		t.Setenv("SILA_NO_GATE_CACHE", "1")
+
+		// Modify both go.mod and internal/app/app.go; internal/other and test/e2e both fail if run.
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/gatetest\n\ngo 1.22\n// dep bump\n"), 0o644); err != nil {
+			t.Fatalf("modify go.mod: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "app", "app.go"), []byte("package app\n\nfunc Value() int { return 1 }\n// touch\n"), 0o644); err != nil {
+			t.Fatalf("modify app.go: %v", err)
+		}
+
+		chk := gateTestsPreCommitInDir(dir)
+		if chk.Status != "pass" {
+			t.Fatalf("go.mod + .go gateTestsPreCommitInDir = %+v, want pass on changed package ./internal/app", chk)
+		}
+		if !strings.Contains(chk.Detail, "./internal/app") || !strings.Contains(chk.Detail, "go build ./...") {
+			t.Fatalf("expected go build ./... and ./internal/app in detail, got %q", chk.Detail)
+		}
+	})
 }

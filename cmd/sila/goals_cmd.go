@@ -91,6 +91,7 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 	clearPersonasOpt := false
 	selectionFile := ""
 	autoRun := false
+	sharedOnly := false
 	checkTasksOpt := false
 	limitOpt := 0
 	limitSet := false
@@ -181,6 +182,8 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 			selectionFile = after
 		} else if a == "--clear-personas" || a == "--clear-squad" {
 			clearPersonasOpt = true
+		} else if a == "--shared-only" || a == "-shared-only" {
+			sharedOnly = true
 		}
 	}
 
@@ -249,6 +252,7 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 		selectionFile:    selectionFile,
 		autoRun:          autoRun,
 		noMemory:         noMemoryMode,
+		sharedOnly:       sharedOnly,
 		limitOpt:         limitOpt,
 		limitSet:         limitSet,
 	}
@@ -415,6 +419,9 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 			}
 			gc.handleCreate(targetDir, args[1])
 			return
+		case "archive":
+			gc.handleArchive(targetDir, args)
+			return
 		case "reopen":
 			gc.handleReopen(targetDir, args)
 			return
@@ -424,6 +431,9 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 		case "claim", "lock":
 			gc.handleClaim(targetDir, args, true)
 			return
+		case "adopt":
+			gc.handleAdopt(targetDir, args)
+			return
 		case "contract":
 			gc.handleContract(targetDir, args)
 			return
@@ -431,7 +441,16 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 			gc.handleCharter(targetDir, args, true)
 			return
 		case "commit":
-			runGoalsCommit(ui, targetDir, args, commitMsg, noBuild, checkTasksOpt, jsonOut, toonOut)
+			runGoalsCommit(ui, targetDir, args, commitMsg, goalsCommitOptions{
+				NoBuild:      noBuild,
+				CheckTasks:   checkTasksOpt,
+				EvidenceFile: evidenceOpt,
+				Agent:        agent,
+				Note:         note,
+				NoMemory:     noMemoryMode,
+				Reason:       reason,
+				SessionID:    sessionID,
+			}, jsonOut, toonOut)
 			return
 		case "attribute":
 			runGoalsAttribute(ui, targetDir, args, commitMsg, jsonOut, toonOut)
@@ -576,6 +595,9 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 					case "claim", "lock":
 						gc.handleClaim(targetDir, args, false)
 						return
+					case "adopt":
+						gc.handleAdopt(targetDir, args)
+						return
 					case "charter":
 						gc.handleCharter(targetDir, args, false)
 						return
@@ -583,10 +605,22 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 						gc.handleView(targetDir, args)
 						return
 					case "commit":
-						runGoalsCommit(ui, targetDir, args[1:], commitMsg, noBuild, checkTasksOpt, jsonOut, toonOut)
+						runGoalsCommit(ui, targetDir, args, commitMsg, goalsCommitOptions{
+							NoBuild:      noBuild,
+							CheckTasks:   checkTasksOpt,
+							EvidenceFile: evidenceOpt,
+							Agent:        agent,
+							Note:         note,
+							NoMemory:     noMemoryMode,
+							Reason:       reason,
+							SessionID:    sessionID,
+						}, jsonOut, toonOut)
 						return
 					case "attribute":
 						runGoalsAttribute(ui, targetDir, args[1:], commitMsg, jsonOut, toonOut)
+						return
+					case "archive":
+						gc.handleArchive(targetDir, args)
 						return
 					case "focus":
 						gc.handleFocus(targetDir, args)
@@ -662,6 +696,7 @@ func isKnownGoalsInlineFlag(a string) bool {
 		"--claims", "--dry-run", "--force", "--independent", "--dependent",
 		"--stage", "--no-sync", "--no-build", "--check-tasks", "--skip-canary",
 		"--strict-memory", "--no-memory", "--line", "--full", "--live",
+		"--shared-only", "-shared-only",
 		"--stale", "--all", "-g", "--global", "--json", "--toon", "--ascii":
 		return true
 	}
@@ -674,7 +709,8 @@ func isKnownGoalsInlineFlag(a string) bool {
 		"--selection=", "-selection=", "--charter=", "--allow=", "--deny=",
 		"--duration=", "--agent=", "--session=", "--goal=", "--commit=",
 		"--evidence=", "--by=", "--note=", "--reason=", "--status=",
-		"--title=", "--desc=", "--depends-on=", "--touch=", "--invariants=",
+		"--title=", "--desc=", "--depends-on=", "--touch=", "--files=", "-files=",
+		"--slug=", "-slug=", "--invariants=",
 		"--tasks=", "--shape=", "--add=", "--remove=", "--interval=", "--older-than=",
 	} {
 		if strings.HasPrefix(a, p) {

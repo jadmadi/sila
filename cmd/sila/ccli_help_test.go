@@ -297,10 +297,13 @@ func TestCCLICompletionsCatalogDerivedBoundedAndDeduped(t *testing.T) {
 			t.Fatalf("autoFirst leaked slot placeholder %q", kw)
 		}
 	}
-	for _, want := range []string{"save", "remember", "say", "show", "list", "refresh", "run", "check", "record", "create"} {
+	for _, want := range []string{"save", "remember", "say", "show", "list", "refresh", "run", "get", "record", "create"} {
 		if !autoSet[want] {
 			t.Fatalf("autoFirst missing expected keyword %q (got %v)", want, autoFirst)
 		}
+	}
+	if autoSet["check"] || !strings.Contains(canonicalCompletionCmds, "check") {
+		t.Fatalf("canonical command \"check\" should be completed via canonicalCompletionCmds without duplicating in autoFirst")
 	}
 
 	// phrase-only-via-do keywords must be absent from autoFirst and present in doFirst

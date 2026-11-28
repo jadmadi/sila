@@ -65,6 +65,8 @@ func (u *UpstreamManager) interceptAutoIngest(serverName, toolName string, args 
 		if toolName != "cf_search" {
 			return nil // cf_execute is code execution, not reference documentation
 		}
+	case "cloudflare-docs", "cloudflare-blog", "cloudflare-browser":
+		// All read/search/fetch tools from these Cloudflare companion servers are safe to cache.
 	case "astro":
 		if toolName != "search_astro_docs" && toolName != "astro_search_astro_docs" {
 			return nil
@@ -141,9 +143,13 @@ func (u *UpstreamManager) interceptAutoIngest(serverName, toolName string, args 
 			// Generic overview URLs must NOT imply canonical source evidence
 		}
 
-	case "cloudflare":
+	case "cloudflare", "cloudflare-docs", "cloudflare-blog", "cloudflare-browser":
 		if q, ok := args["query"].(string); ok && strings.TrimSpace(q) != "" {
-			title = fmt.Sprintf("Cloudflare API Docs: %s", q)
+			title = fmt.Sprintf("Cloudflare Docs: %s", strings.TrimSpace(q))
+		} else if u, ok := args["url"].(string); ok && strings.TrimSpace(u) != "" {
+			title = fmt.Sprintf("Cloudflare Page: %s", strings.TrimSpace(u))
+		}
+		if title != "" {
 			if actualURL, ok := args["url"].(string); ok && actualURL != "" {
 				sourceURL = actualURL
 			} else if resURL, ok := resMap["url"].(string); ok && resURL != "" {

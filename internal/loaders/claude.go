@@ -94,6 +94,11 @@ func loadClaudeCode(root string, project *string, watermark string) ([]Message, 
 		return nil, watermark, fmt.Errorf("walk %s: %w", root, walkErr)
 	}
 	for _, file := range files {
+		modNano, size, skip := shouldSkipUnchangedFileTime("claude-code", file, project, watermark, wmTime)
+		if skip {
+			continue
+		}
+		var fileMaxTS time.Time
 		lineNo := int64(0)
 		if serr := ScanJSONL(file, func(line []byte) error {
 			lineNo++
@@ -114,6 +119,9 @@ func loadClaudeCode(root string, project *string, watermark string) ([]Message, 
 			ts, err := time.Parse(time.RFC3339Nano, rec.Timestamp)
 			if err != nil {
 				return nil
+			}
+			if ts.After(fileMaxTS) {
+				fileMaxTS = ts
 			}
 			if !wmTime.IsZero() && ts.Before(wmTime) {
 				return nil
@@ -141,6 +149,7 @@ func loadClaudeCode(root string, project *string, watermark string) ([]Message, 
 			// error has to name the file or the user cannot act on it.
 			return nil, watermark, fmt.Errorf("scan %s: %w", file, serr)
 		}
+		recordFileStatTime("claude-code", file, project, modNano, size, watermark, fileMaxTS)
 	}
 	newWM := watermark
 	if maxTS.After(wmTime) {

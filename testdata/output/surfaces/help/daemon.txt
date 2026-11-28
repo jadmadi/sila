@@ -6,4 +6,4 @@
 sila daemon  -  Run the local Unix-socket daemon with one store and a proxied MCP path
 
 Usage
-  sila daemon start|stop|status [--foreground] [--socket=<path>]
+  sila daemon start|stop|restart|status [--foreground] [--socket=<path>]

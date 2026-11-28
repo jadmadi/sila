@@ -3,7 +3,6 @@ package gate
 import (
 	"bufio"
 	"bytes"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +38,7 @@ type CFCleanResult struct {
 	Clean        bool               `json:"clean"`
 	Skipped      bool               `json:"skipped"`
 	SkipReason   string             `json:"skip_reason,omitempty"`
+	SmudgeActive bool               `json:"smudge_active,omitempty"`
 	Violations   []CFCleanViolation `json:"violations,omitempty"`
 	FilesScanned int                `json:"files_scanned"`
 }
@@ -204,70 +204,30 @@ func AuditCFClean(repoRoot string, stagedFiles []StagedFile) CFCleanResult {
 
 	res.FilesScanned = len(filesToScan)
 
-	// If cfclean binary is present on PATH, also run cfclean check
-	if len(filesToScan) > 0 {
-		if _, err := exec.LookPath("cfclean"); err == nil {
-			args := append([]string{"check"}, filesToScan...)
-			cmdCheck := exec.Command("cfclean", args...)
-			cmdCheck.Dir = repoRoot
-			out, err := cmdCheck.CombinedOutput()
-			if err != nil && len(out) > 0 {
-				// Parse any violations from cfclean check output if not already captured
-				scanner := bufio.NewScanner(bytes.NewReader(out))
-				for scanner.Scan() {
-					l := strings.TrimSpace(scanner.Text())
-					if strings.HasPrefix(l, "[") && strings.Contains(l, "]") {
-						// format: [path:line] Kind: line
-						parts := strings.SplitN(l, "] ", 2)
-						if len(parts) == 2 {
-							loc := strings.TrimPrefix(parts[0], "[")
-							locParts := strings.Split(loc, ":")
-							fName := locParts[0]
-							lNum := 0
-							if len(locParts) > 1 {
-								_, _ = fmt.Sscanf(locParts[1], "%d", &lNum)
-							}
-							kindMsg := parts[1]
-							kind := "Unmasked Cloudflare Credential"
-							lineContent := kindMsg
-							if kmParts := strings.SplitN(kindMsg, ": ", 2); len(kmParts) == 2 {
-								kind = kmParts[0]
-								lineContent = kmParts[1]
-							}
-							res.Violations = append(res.Violations, CFCleanViolation{
-								File:       fName,
-								LineNumber: lNum,
-								Kind:       kind,
-								Line:       lineContent,
-							})
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// Internal pure-Go scanner to guarantee hermetic execution
+	// Pure-Go scanner over the content a commit would actually contain. The Git
+	// index is preferred so a cfclean clean filter can keep real identifiers in
+	// the working tree while only placeholders reach the repository.
+	smudgeHydrates := cfcleanSmudgeHydrates(repoRoot)
 	for _, relPath := range filesToScan {
-		fullPath := filepath.Join(repoRoot, relPath)
-		data, err := os.ReadFile(fullPath)
-		if err != nil {
+		data, ok := committedContent(repoRoot, relPath)
+		if !ok {
 			continue
 		}
-		violations := ScanFileForCFCredentials(relPath, data, knownAccountID, knownDatabaseID)
-		// Avoid duplicate violation reporting
-		for _, v := range violations {
-			exists := false
-			for _, ev := range res.Violations {
-				if ev.File == v.File && ev.LineNumber == v.LineNumber {
-					exists = true
-					break
-				}
-			}
-			if !exists {
-				res.Violations = append(res.Violations, v)
+		if _, fromIndex := indexContent(repoRoot, relPath); fromIndex {
+			if smudgeHydrates {
+				res.SmudgeActive = true
 			}
 		}
+		violations := ScanFileForCFCredentials(relPath, data, knownAccountID, knownDatabaseID)
+		if len(violations) == 0 {
+			continue
+		}
+		if smudgeHydrates && isTrackedFile(repoRoot, relPath) {
+			// The index blob could not be read, so the working-tree IDs may be
+			// smudge hydration. Still fail closed: unproven bytes are not clean.
+			res.SmudgeActive = true
+		}
+		res.Violations = append(res.Violations, violations...)
 	}
 
 	if len(res.Violations) > 0 {
@@ -275,4 +235,69 @@ func AuditCFClean(repoRoot string, stagedFiles []StagedFile) CFCleanResult {
 	}
 
 	return res
+}
+
+// cfcleanSmudgeHydrates reports whether the repository asks cfclean to
+// re-hydrate working-tree identifiers on checkout.
+func cfcleanSmudgeHydrates(repoRoot string) bool {
+	cmd := exec.Command("git", "-C", repoRoot, "config", "filter.cfclean.smudge")
+	out, err := cmd.Output()
+	return err == nil && strings.TrimSpace(string(out)) == "cfclean smudge"
+}
+
+// indexContent returns the staged bytes for relPath when the owning Git index
+// can produce them.
+func indexContent(repoRoot, relPath string) ([]byte, bool) {
+	if owner, ownerRel, ok := owningGitRepo(filepath.Join(repoRoot, relPath)); ok {
+		cmd := exec.Command("git", "-C", owner, "show", ":"+ownerRel)
+		if out, err := cmd.Output(); err == nil {
+			return out, true
+		}
+	}
+	return nil, false
+}
+
+// isTrackedFile reports whether Git tracks relPath in its owning repository.
+func isTrackedFile(repoRoot, relPath string) bool {
+	owner, ownerRel, ok := owningGitRepo(filepath.Join(repoRoot, relPath))
+	if !ok {
+		return false
+	}
+	return exec.Command("git", "-C", owner, "ls-files", "--error-unmatch", "--", ownerRel).Run() == nil
+}
+
+// committedContent returns the content the next commit would contain for
+// relPath. It prefers the Git index blob of the repository that owns the file,
+// so a cfclean clean filter can keep real identifiers in the working tree while
+// only placeholders reach the repository. Untracked files, and files outside
+// Git, fall back to their working-tree bytes.
+func committedContent(repoRoot, relPath string) ([]byte, bool) {
+	if data, ok := indexContent(repoRoot, relPath); ok {
+		return data, true
+	}
+	data, err := os.ReadFile(filepath.Join(repoRoot, relPath))
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+// owningGitRepo walks up from path until it finds a .git entry and returns the
+// repository root plus the path relative to it.
+func owningGitRepo(path string) (string, string, bool) {
+	dir := filepath.Dir(path)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			rel, err := filepath.Rel(dir, path)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return "", "", false
+			}
+			return dir, filepath.ToSlash(rel), true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", "", false
+		}
+		dir = parent
+	}
 }

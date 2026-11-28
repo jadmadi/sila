@@ -167,17 +167,19 @@ func (s *Store) SaveHandoffChecked(ctx context.Context, h Handoff, expected stri
 		refsExist = 1
 	}
 	if _, err := conn.ExecContext(ctx, `
-		INSERT INTO handoffs(id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO handoffs(id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			agent=excluded.agent, branch=excluded.branch, summary=excluded.summary,
 			open_items=excluded.open_items, decisions=excluded.decisions,
 			repo_files=excluded.repo_files, file_refs_exist=excluded.file_refs_exist,
 			status=excluded.status, claimed_by=excluded.claimed_by,
-			claimed_at=excluded.claimed_at, session_id=excluded.session_id`,
+			claimed_at=excluded.claimed_at, session_id=excluded.session_id,
+			head_sha=excluded.head_sha, ttl_seconds=excluded.ttl_seconds`,
 		normalized.ID, normalized.ProjectID, normalized.Agent, normalized.Branch, normalized.Summary,
 		string(openJSON), string(decJSON), string(filesJSON), refsExist, normalized.CreatedAt,
-		normalized.Status, normalized.ClaimedBy, normalized.ClaimedAt, normalized.SessionID); err != nil {
+		normalized.Status, normalized.ClaimedBy, normalized.ClaimedAt, normalized.SessionID,
+		normalized.HeadSHA, normalized.TTLSeconds); err != nil {
 		return "", false, err
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
@@ -200,6 +202,9 @@ func normalizeHandoffForWrite(h Handoff) (Handoff, error) {
 	if h.Status == "" {
 		h.Status = string(HandoffPending)
 	}
+	if h.TTLSeconds == 0 {
+		h.TTLSeconds = int64(DefaultHandoffTTL.Seconds())
+	}
 	if h.Agent == "" {
 		if h.ToolName != "" {
 			h.Agent = h.ToolName
@@ -217,9 +222,9 @@ func handoffByID(ctx context.Context, conn *sql.Conn, id string) (*Handoff, erro
 	var refsExist int
 	var claimedBy, claimedAt, sessionID sql.NullString
 	err := conn.QueryRowContext(ctx, `SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files,
-		file_refs_exist, created_at, status, claimed_by, claimed_at, session_id FROM handoffs WHERE id = ?`, id).Scan(
+		file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds FROM handoffs WHERE id = ?`, id).Scan(
 		&h.ID, &h.ProjectID, &h.Agent, &h.Branch, &h.Summary, &openJSON, &decJSON, &filesJSON,
-		&refsExist, &created, &h.Status, &claimedBy, &claimedAt, &sessionID)
+		&refsExist, &created, &h.Status, &claimedBy, &claimedAt, &sessionID, &h.HeadSHA, &h.TTLSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

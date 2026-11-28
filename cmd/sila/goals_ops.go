@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,7 +14,9 @@ import (
 	"github.com/jadmadi/sila/internal/audit"
 	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/harness/contract"
+	"github.com/jadmadi/sila/internal/onboard"
 	"github.com/jadmadi/sila/internal/render"
+	"github.com/jadmadi/sila/internal/session"
 	"github.com/jadmadi/sila/internal/store"
 )
 
@@ -151,11 +154,22 @@ func (gc *goalsContext) handleClaim(targetDir string, args []string, isDirect bo
 		}
 	}
 	missingTouch := false
-	if paths, err := goals.DeclaredTouchPaths(targetDir, slug); err == nil && len(paths) == 0 {
-		missingTouch = true
+	internalSubjectOnly := false
+	if paths, err := goals.DeclaredTouchPaths(targetDir, slug); err == nil {
+		if len(paths) == 0 {
+			if internalPaths, ierr := goals.GoalPackageSubjectPaths(targetDir, slug); ierr == nil && len(internalPaths) > 0 {
+				internalSubjectOnly = true
+			} else {
+				missingTouch = true
+			}
+		}
 	}
+	sharedDocs := goals.SharedDocAdvisories(targetDir, slug)
 	if jsonOut {
-		res := map[string]any{"slug": slug, "claimed": true, "claim": claim, "files_to_touch_missing": missingTouch}
+		res := map[string]any{"slug": slug, "claimed": true, "claim": claim, "files_to_touch_missing": missingTouch, "internal_subject_only": internalSubjectOnly}
+		if len(sharedDocs) > 0 {
+			res["shared_doc_advisories"] = sharedDocs
+		}
 		if charter != nil {
 			res["charter"] = charter
 		}
@@ -175,6 +189,11 @@ func (gc *goalsContext) handleClaim(targetDir string, args []string, isDirect bo
 	}
 	if missingTouch {
 		fmt.Fprintf(os.Stdout, "  %s goal declares no Files To Touch; verification cannot bind content. Add one before certifying.\n", ui.Yellow("⚠"))
+	} else if internalSubjectOnly {
+		fmt.Fprintf(os.Stdout, "  %s goal declares only internal goal paths; verification binds the goal package.\n", ui.Dim("•"))
+	}
+	if len(sharedDocs) > 0 {
+		fmt.Fprintf(os.Stdout, "  %s shared docs %v are also touched by another active goal; implement code in parallel, then serialize doc edits, the commit, and certification.\n", ui.Yellow("⚠"), sharedDocs)
 	}
 	fmt.Fprintln(os.Stdout, ui.Dim("  Run `/goal goals/"+slug+"/goal.md` to begin execution."))
 	return
@@ -620,6 +639,9 @@ func extractEvidenceErrorCode(err error) string {
 			}
 		}
 	}
+	if strings.Contains(msg, "NO_IMPLEMENTATION_COMMIT") {
+		return "NO_IMPLEMENTATION_COMMIT"
+	}
 	if strings.Contains(msg, "active non-overrulable reviewer veto") {
 		return "REVIEWER_VETO_ACTIVE"
 	}
@@ -636,7 +658,7 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 	note := gc.note
 	jsonOut := gc.jsonOut
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "Usage: sila goals certify <slug> [--auto-run | --evidence=<file>] [--agent=<name>] [--note=\"...\"]")
+		fmt.Fprintln(os.Stderr, "Usage: sila goals certify <slug> [--auto-run | --evidence=<file>] [--allow-uncommitted] [--agent=<name>] [--note=\"...\"]")
 		os.Exit(1)
 	}
 	slug := args[1]
@@ -647,12 +669,15 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 	noMemory := gc.noMemory
 	memoryReason := gc.reason
 	sessionID := gc.sessionID
+	allowUncommitted := false
 	certWaiver := ""
 	for _, a := range args[2:] {
 		if a == "--auto-run" || a == "-auto-run" {
 			autoRun = true
 		} else if a == "--no-memory" || a == "-no-memory" {
 			noMemory = true
+		} else if a == "--allow-uncommitted" || a == "-allow-uncommitted" || a == "--allow-uncommitted=true" {
+			allowUncommitted = true
 		} else if after, ok := strings.CutPrefix(a, "--evidence="); ok {
 			evidenceFile = after
 		} else if after, ok := strings.CutPrefix(a, "--agent="); ok {
@@ -706,7 +731,12 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 	if !autoRun && contractCertifyBlocked(targetDir, slug, evidenceFile, certWaiver, jsonOut) {
 		os.Exit(1)
 	}
-	cert, err := goals.CertifyGoalWithOptions(targetDir, slug, evidenceFile, certAgent, certNote, goals.CertifyOptions{NoMemory: noMemory, Reason: memoryReason, SessionID: sessionID})
+	cert, err := goals.CertifyGoalWithOptions(targetDir, slug, evidenceFile, certAgent, certNote, goals.CertifyOptions{
+		NoMemory:         noMemory,
+		Reason:           memoryReason,
+		SessionID:        sessionID,
+		AllowUncommitted: allowUncommitted,
+	})
 	if err != nil {
 		exitCode := 1
 		if strings.Contains(err.Error(), "MEMORY_WAIVER_REASON_REQUIRED") {
@@ -1522,4 +1552,215 @@ func (gc *goalsContext) handleReconcileTree(targetDir string, args []string) {
 		fmt.Fprintf(os.Stdout, "%s attributed %s to %s (implemented, not verified)\n", gc.ui.Green("✔"), gc.ui.Bold(c.Slug), c.Head)
 	}
 	fmt.Fprintf(os.Stdout, "\n%d goal(s) attributed by tree-reconcile; certification is unchanged.\n", len(report.Applied))
+}
+
+func (gc *goalsContext) handleAdopt(targetDir string, args []string) {
+	if targetDir == "" {
+		targetDir, _ = goals.ResolveProjectDir(gc.st, "")
+	}
+	var titleParts []string
+	slug := ""
+	filesCSV := gc.touch
+	agent := gc.agent
+	note := gc.note
+	sessionID := strings.TrimSpace(gc.sessionID)
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(gc.session)
+	}
+	jsonOut := gc.jsonOut
+	fromPath := ""
+	var deferSurfaces []string
+
+	for _, a := range args[1:] {
+		switch {
+		case strings.HasPrefix(a, "--from="):
+			fromPath = strings.TrimSpace(strings.TrimPrefix(a, "--from="))
+		case strings.HasPrefix(a, "--defer="):
+			if v := strings.TrimSpace(strings.TrimPrefix(a, "--defer=")); v != "" {
+				deferSurfaces = append(deferSurfaces, v)
+			}
+		case strings.HasPrefix(a, "--slug="):
+			slug = strings.TrimPrefix(a, "--slug=")
+		case strings.HasPrefix(a, "--files="):
+			if filesCSV != "" {
+				filesCSV += "," + strings.TrimPrefix(a, "--files=")
+			} else {
+				filesCSV = strings.TrimPrefix(a, "--files=")
+			}
+		case strings.HasPrefix(a, "--touch="):
+			if filesCSV != "" {
+				filesCSV += "," + strings.TrimPrefix(a, "--touch=")
+			} else {
+				filesCSV = strings.TrimPrefix(a, "--touch=")
+			}
+		case strings.HasPrefix(a, "--session="):
+			sessionID = strings.TrimSpace(strings.TrimPrefix(a, "--session="))
+		case strings.HasPrefix(a, "--agent="):
+			agent = strings.TrimPrefix(a, "--agent=")
+		case strings.HasPrefix(a, "--note="):
+			note = strings.TrimPrefix(a, "--note=")
+		case a == "--json" || a == "-json":
+			jsonOut = true
+		case strings.HasPrefix(a, "-"):
+			// ignore parsed root flags forwarded through args
+		default:
+			titleParts = append(titleParts, a)
+		}
+	}
+	if sessionID == "" {
+		if id, err := session.ResolveIdentity("", "", targetDir); err == nil && id.SessionID != "" {
+			sessionID = id.SessionID
+		}
+	}
+	var files []string
+	for _, f := range strings.Split(filesCSV, ",") {
+		if trimmed := strings.TrimSpace(f); trimmed != "" {
+			files = append(files, trimmed)
+		}
+	}
+	title := strings.TrimSpace(strings.Join(titleParts, " "))
+	if title == "" {
+		title = strings.TrimSpace(gc.title)
+	}
+	var planSource string
+	var sourceCheckboxes []string
+	if fromPath != "" {
+		absSource := fromPath
+		if !filepath.IsAbs(absSource) {
+			absSource = filepath.Join(targetDir, filepath.FromSlash(fromPath))
+		}
+		data, readErr := os.ReadFile(absSource)
+		if readErr != nil {
+			fmt.Fprintf(os.Stderr, "sila goals adopt error: read --from %s: %v\n", fromPath, readErr)
+			os.Exit(1)
+		}
+		planSource = filepath.ToSlash(fromPath)
+		sourceCheckboxes = planCheckboxLines(string(data))
+		if title == "" {
+			title = planTitle(string(data))
+		}
+		if slug == "" {
+			base := strings.TrimSuffix(filepath.Base(absSource), filepath.Ext(absSource))
+			slug = base
+		}
+		if title == "" {
+			title = slugToTitleFallback(slug)
+		}
+		if !slices.Contains(files, planSource) {
+			files = append(files, planSource)
+		}
+	}
+	res, err := goals.AdoptSessionGoal(goals.AdoptGoalParams{
+		RootDir:      targetDir,
+		Title:        title,
+		Slug:         slug,
+		FilesToTouch: files,
+		Agent:        agent,
+		SessionID:    sessionID,
+		Note:         note,
+	})
+	if err != nil {
+		if jsonOut {
+			emitJSON(map[string]any{"error": err.Error(), "adopted": false})
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stderr, "sila goals adopt error: %v\n", err)
+		os.Exit(1)
+	}
+	if fromPath != "" && len(sourceCheckboxes) > 0 {
+		planBody := buildAdoptedPlan(title, planSource, sourceCheckboxes, deferSurfaces)
+		planPath := filepath.Join(targetDir, "goals", res.Slug, "plan.md")
+		if writeErr := os.WriteFile(planPath, []byte(planBody), 0o644); writeErr != nil {
+			fmt.Fprintf(os.Stderr, "sila goals adopt error: write plan: %v\n", writeErr)
+			os.Exit(1)
+		}
+	}
+	for _, surface := range deferSurfaces {
+		if _, derr := onboard.SaveDeferral(targetDir, surface, "excluded by "+planSource, agent); derr != nil {
+			fmt.Fprintf(os.Stderr, "sila goals adopt: defer %s: %v\n", surface, derr)
+		}
+	}
+	if gc.st != nil && sessionID != "" {
+		if sess, err := gc.st.GetAgentSession(sessionID); err == nil && sess != nil {
+			sess.ActiveGoal = res.Slug
+			_ = gc.st.UpsertAgentSession(*sess)
+		}
+	}
+	if jsonOut {
+		emitJSON(map[string]any{
+			"adopted":    true,
+			"slug":       res.Slug,
+			"title":      res.Title,
+			"goal_dir":   res.GoalDir,
+			"session_id": sessionID,
+			"claim":      res.Claim,
+		})
+		return
+	}
+	fmt.Fprintf(os.Stdout, "%s Adopted and claimed goal %s\n", gc.ui.Green("✔"), gc.ui.Bold(res.Slug))
+	fmt.Fprintf(os.Stdout, "  Title:   %s\n", res.Title)
+	if sessionID != "" {
+		fmt.Fprintf(os.Stdout, "  Session: %s\n", uiDimIfEmpty(sessionID))
+	}
+	fmt.Fprintf(os.Stdout, "  Commit:  ... (goals/%s/goal.md)\n", res.Slug)
+	fmt.Fprintf(os.Stdout, "  Close:   write goals/%s/evidence.md (Verdict: PASS) then run sila goals certify %s --evidence=goals/%s/evidence.md\n", res.Slug, res.Slug, res.Slug)
+}
+
+func uiDimIfEmpty(s string) string {
+	return s
+}
+
+// planTitle returns the first level-one heading, else an empty string.
+func planTitle(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "# ") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "# "))
+		}
+	}
+	return ""
+}
+
+// planCheckboxLines keeps task checkbox lines from a planning document.
+func planCheckboxLines(content string) []string {
+	var out []string
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "- [ ]") || strings.HasPrefix(trimmed, "- [x]") ||
+			strings.HasPrefix(trimmed, "- [X]") || strings.HasPrefix(trimmed, "* [ ]") ||
+			strings.HasPrefix(trimmed, "* [x]") || strings.HasPrefix(trimmed, "* [X]") {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// buildAdoptedPlan preserves the source checkboxes and records excluded items.
+func buildAdoptedPlan(title, source string, checkboxes, excluded []string) string {
+	var b strings.Builder
+	b.WriteString("# Plan: " + title + "\n\n")
+	b.WriteString("Source: `" + source + "`\n\n")
+	b.WriteString("## Tasks\n\n")
+	for _, c := range checkboxes {
+		b.WriteString(c + "\n")
+	}
+	if len(excluded) > 0 {
+		b.WriteString("\n## Excluded\n\n")
+		for _, e := range excluded {
+			b.WriteString("- " + e + "\n")
+		}
+	}
+	return b.String()
+}
+
+// slugToTitleFallback humanizes a slug for a goal title.
+func slugToTitleFallback(slug string) string {
+	words := strings.Fields(strings.ReplaceAll(slug, "-", " "))
+	for i, w := range words {
+		if w == "" {
+			continue
+		}
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	return strings.Join(words, " ")
 }

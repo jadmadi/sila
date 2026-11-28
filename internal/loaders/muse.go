@@ -75,7 +75,7 @@ func museSessionFiles(root string) ([]string, error) {
 		if d.IsDir() {
 			// The materialized view holds the same content in a binary framing
 			// that this loader does not read.
-			if d.Name() == ".msp-view-v1" {
+			if strings.HasPrefix(d.Name(), ".msp-view-") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -122,6 +122,10 @@ func loadMuse(root string, project *string, watermark string) ([]Message, string
 		return nil, watermark, fmt.Errorf("walk %s: %w", root, walkErr)
 	}
 	for _, file := range files {
+		modNano, size, skip := shouldSkipUnchangedFileMicro("muse", file, project, watermark, threshold)
+		if skip {
+			continue
+		}
 		sessionID := filepath.Base(filepath.Dir(file))
 		workspace, msgsFromFile, err := museWorkspaceAndMessages(file, threshold, sessionID)
 		if err != nil {
@@ -134,12 +138,18 @@ func loadMuse(root string, project *string, watermark string) ([]Message, string
 				}
 			}
 		}
+		var fileMaxTS int64
 		for _, m := range msgsFromFile {
-			if ts := m.TS.UnixNano() / 1000; ts > maxTS {
+			ts := m.TS.UnixNano() / 1000
+			if ts > maxTS {
 				maxTS = ts
+			}
+			if ts > fileMaxTS {
+				fileMaxTS = ts
 			}
 			msgs = append(msgs, m)
 		}
+		recordFileStatMicro("muse", file, project, modNano, size, watermark, fileMaxTS)
 	}
 
 	newWM := watermark

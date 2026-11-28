@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCertifyGoal(t *testing.T) {
@@ -42,13 +43,13 @@ func TestCertifyGoal(t *testing.T) {
 	if len(res.Goals) != 1 || res.Goals[0].Status != "implemented" {
 		t.Fatalf("expected goal status implemented via evidence certification, got %q", res.Goals[0].Status)
 	}
-	// The goal declares no Files To Touch, so the evidence certification
-	// cannot bind content and must stay unbound rather than look verified.
-	if res.Goals[0].VerificationStatus != StateUnbound {
-		t.Fatalf("expected unbound verification without content binding, got %q", res.Goals[0].VerificationStatus)
+	// The goal declares only internal files, so the certification binds the
+	// goal package (goal.md, facts.md, plan.md) as its subject.
+	if res.Goals[0].VerificationStatus != StateVerified {
+		t.Fatalf("expected verified verification after binding the goal package, got %q", res.Goals[0].VerificationStatus)
 	}
-	if res.Goals[0].Certified {
-		t.Fatalf("expected goal.Certified false without content binding")
+	if !res.Goals[0].Certified {
+		t.Fatalf("expected goal.Certified true after content binding")
 	}
 	if res.Goals[0].Certification == nil {
 		t.Fatalf("expected the certification record to remain readable")
@@ -236,10 +237,24 @@ func TestCertifyGoal_RetainsClaimLockUntilCommitClosure(t *testing.T) {
 	evFile := filepath.Join(dir, "evidence.json")
 	_ = os.WriteFile(evFile, []byte(`{"facts":[{"id":"f1","passed":true}]}`), 0644)
 
-	// Certify goal before commit closure
-	_, err := CertifyGoal(dir, "claim-retention", evFile, "@agent", "all passed")
+	// Default certification before commit closure must fail closed without writing receipts
+	if _, err := CertifyGoal(dir, "claim-retention", evFile, "@agent", "all passed"); err == nil || !strings.Contains(err.Error(), "NO_IMPLEMENTATION_COMMIT") {
+		t.Fatalf("expected NO_IMPLEMENTATION_COMMIT before commit closure, got: %v", err)
+	}
+	if fileExists(filepath.Join(goalDir, "certification.json")) {
+		t.Fatalf("expected no certification.json after NO_IMPLEMENTATION_COMMIT rejection")
+	}
+
+	// Explicit opt-in stages certification with commit_sha="pending" while retaining claim.json and charter
+	cert, err := CertifyGoalWithOptions(dir, "claim-retention", evFile, "@agent", "all passed", CertifyOptions{AllowUncommitted: true})
 	if err != nil {
-		t.Fatalf("CertifyGoal failed: %v", err)
+		t.Fatalf("CertifyGoalWithOptions(AllowUncommitted) failed: %v", err)
+	}
+	if cert.CommitSHA != "pending" {
+		t.Fatalf("expected CommitSHA=\"pending\" under AllowUncommitted, got %q", cert.CommitSHA)
+	}
+	if HasVerifiedCommitClosure(dir, "claim-retention") {
+		t.Fatalf("commit_sha=\"pending\" must not satisfy HasVerifiedCommitClosure")
 	}
 
 	// Verify claim.json and charter are retained, while .claim.lock is removed
@@ -344,5 +359,262 @@ func TestCertifyGoalRejectsSameSessionAgentSpoofing(t *testing.T) {
 	}
 	if !cert.Verified {
 		t.Fatalf("expected cert.Verified=true")
+	}
+}
+
+func TestCertifyGoalAttributedCommitResolution(t *testing.T) {
+	prev := markdownEvidenceVerifier
+	t.Cleanup(func() { SetMarkdownEvidenceVerifier(prev) })
+	SetMarkdownEvidenceVerifier(func(rootDir, slug, evidencePath string, data []byte) error {
+		if !strings.Contains(string(data), "Verdict: PASS") {
+			return errors.New("EVIDENCE_VERDICT_REQUIRED: missing verdict")
+		}
+		return nil
+	})
+
+	setupRepo := func(t *testing.T, slug string) (string, string, string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		goalDir := filepath.Join(dir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte("# Goal: "+slug+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(goalDir, "plan.md"), []byte("# Plan\n- [x] Done\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte("# Facts\n"), 0o644)
+		jsonEv := filepath.Join(goalDir, "evidence.json")
+		_ = os.WriteFile(jsonEv, []byte(`{"facts":[{"id":"f1","passed":true,"verified":true}]}`), 0o644)
+		mdEv := filepath.Join(goalDir, "evidence.md")
+		_ = os.WriteFile(mdEv, []byte("# Evidence\n\nVerdict: PASS\n"), 0o644)
+
+		git(t, dir, "init", "-q")
+		git(t, dir, "config", "user.email", "test@test.com")
+		git(t, dir, "config", "user.name", "Tester")
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-qm", "docs(goals): register "+slug+" (goals/"+slug+"/goal.md)")
+		return dir, goalDir, jsonEv, mdEv
+	}
+
+	t.Run("AllowUncommittedWritesPendingOnLegacyAndMarkdown", func(t *testing.T) {
+		for _, kind := range []string{"legacy-json", "markdown"} {
+			t.Run(kind, func(t *testing.T) {
+				slug := "pending-" + kind
+				dir, goalDir, jsonEv, mdEv := setupRepo(t, slug)
+				evPath := jsonEv
+				if kind == "markdown" {
+					evPath = mdEv
+				}
+
+				cert, err := CertifyGoalWithOptions(dir, slug, evPath, "auditor", "staged before commit", CertifyOptions{AllowUncommitted: true})
+				if err != nil {
+					t.Fatalf("CertifyGoalWithOptions(AllowUncommitted) failed: %v", err)
+				}
+				if cert.CommitSHA != "pending" {
+					t.Fatalf("CommitSHA = %q, want \"pending\"", cert.CommitSHA)
+				}
+				stored, err := GetActiveCertification(dir, slug)
+				if err != nil || stored == nil {
+					t.Fatalf("GetActiveCertification failed: %v", err)
+				}
+				if stored.CommitSHA != "pending" {
+					t.Fatalf("stored certification.json commit_sha = %q, want \"pending\"", stored.CommitSHA)
+				}
+				if HasVerifiedCommitClosure(dir, slug) {
+					t.Fatalf("pending certification must not satisfy HasVerifiedCommitClosure")
+				}
+				if !fileExists(filepath.Join(goalDir, "certification.json")) {
+					t.Fatalf("expected certification.json to be written")
+				}
+			})
+		}
+	})
+
+	t.Run("StampsAttributedCommitSHANotLaterUnrelatedHEAD", func(t *testing.T) {
+		for _, kind := range []string{"legacy-json", "markdown"} {
+			t.Run(kind, func(t *testing.T) {
+				slug := "attributed-" + kind
+				dir, _, jsonEv, mdEv := setupRepo(t, slug)
+
+				// Land the real implementation commit attributing the goal.
+				_ = os.WriteFile(filepath.Join(dir, "impl.txt"), []byte("implemented\n"), 0o644)
+				git(t, dir, "add", "impl.txt")
+				git(t, dir, "commit", "-qm", "feat: implement "+slug+" (goals/"+slug+"/goal.md)")
+				attributedOut, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				attributedSHA := strings.TrimSpace(string(attributedOut))
+
+				// Land a later unrelated commit on HEAD so HEAD != attributedSHA.
+				_ = os.WriteFile(filepath.Join(dir, "unrelated.txt"), []byte("noise\n"), 0o644)
+				git(t, dir, "add", "unrelated.txt")
+				git(t, dir, "commit", "-qm", "chore: unrelated follow-up")
+				headOut, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				unrelatedHEAD := strings.TrimSpace(string(headOut))
+				if unrelatedHEAD == attributedSHA {
+					t.Fatalf("test fixture invalid: unrelated HEAD equals attributed SHA")
+				}
+
+				evPath := jsonEv
+				if kind == "markdown" {
+					evPath = mdEv
+				}
+				cert, err := CertifyGoalWithOptions(dir, slug, evPath, "auditor", "verified", CertifyOptions{})
+				if err != nil {
+					t.Fatalf("CertifyGoalWithOptions failed: %v", err)
+				}
+				if cert.CommitSHA != attributedSHA {
+					t.Fatalf("CommitSHA = %q, want attributed SHA %q (not unrelated HEAD %q)", cert.CommitSHA, attributedSHA, unrelatedHEAD)
+				}
+			})
+		}
+	})
+
+	t.Run("StructuredAcceptanceCommitGuardAndAllowUncommitted", func(t *testing.T) {
+		slug := "structured-commit-guard"
+		dir := setupGitRepoForGoal(t)
+		goalDir := filepath.Join(dir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		wp := &WorkPackage{
+			SchemaVersion: WorkPackageSchemaVersion,
+			GoalSlug:      slug,
+			Revision:      1,
+			Purpose:       "Verify structured acceptance commit guard",
+			Constraints:   []string{"pure-go"},
+			NonGoals:      []string{"external"},
+			Tasks: []TaskContract{
+				{
+					ID:            "T-001",
+					Title:         "Task 1",
+					Context:       "C1",
+					Why:           "W1",
+					Files:         TaskFiles{Read: []string{"README.md"}, Edit: []string{"README.md"}},
+					AcceptanceIDs: []string{"AC-001"},
+					Checks: []Check{
+						{ID: "C-001", Executable: "go", Args: []string{"test"}, Cwd: ".", TimeoutSeconds: 30, ExpectedExitCode: 0, Scope: ScopeUnit, Capability: CapabilityLocal},
+					},
+					StopConditions: []string{"failure"},
+					ReturnFormat:   "sila/task-result/v1",
+				},
+			},
+			Acceptance: []AcceptanceCase{
+				{ID: "AC-001", Requirement: "Req 1", Given: "ready", Action: "test", Expected: "pass", RequiredScope: ScopeUnit, Mandatory: true, CheckIDs: []string{"C-001"}},
+			},
+			DependencyConditions: []DependencyCondition{},
+			UnresolvedDecisions:  []string{},
+		}
+		if err := SaveWorkPackage(dir, slug, wp); err != nil {
+			t.Fatalf("SaveWorkPackage: %v", err)
+		}
+		_ = os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte("# Goal: "+slug+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(goalDir, "plan.md"), []byte("# Plan\n- [x] T-001\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte("# Facts\n"), 0o644)
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-qm", "docs(goals): register "+slug+" (goals/"+slug+"/goal.md)")
+
+		specDigest, err := WorkPackageDigest(wp)
+		if err != nil {
+			t.Fatalf("WorkPackageDigest: %v", err)
+		}
+		cand, err := CaptureTaskCandidate(dir, slug)
+		if err != nil {
+			t.Fatalf("CaptureTaskCandidate: %v", err)
+		}
+		now := time.Now().UTC()
+		rPath := createReceipt(t, dir, slug, "T-001", "att-001", "AC-001", OutcomePass, now, *cand, nil, specDigest)
+		sel := ReceiptSelection{
+			SchemaVersion:   ReceiptSelectionSchemaVersion,
+			GoalSlug:        slug,
+			TaskID:          "T-001",
+			SpecDigest:      specDigest,
+			CandidateDigest: cand.ContentDigest,
+			ReceiptPaths:    []string{rPath},
+		}
+		rev := AcceptanceReview{
+			SchemaVersion:   AcceptanceReviewSchemaVersion,
+			Reviewer:        "reviewer",
+			Producer:        "producer",
+			CandidateDigest: cand.ContentDigest,
+			SpecDigest:      specDigest,
+			Disposition:     "accept",
+			ReviewedAt:      now.Add(time.Minute).Format(time.RFC3339),
+		}
+		taskRes, err := EvaluateTaskAcceptance(dir, slug, "T-001", sel, rev)
+		if err != nil || !taskRes.Accepted {
+			t.Fatalf("EvaluateTaskAcceptance: %v", err)
+		}
+		if err := SaveTaskAcceptance(dir, slug, "T-001", taskRes, &sel, &rev); err != nil {
+			t.Fatalf("SaveTaskAcceptance: %v", err)
+		}
+
+		// Without an attributed commit, structured certification must fail closed without writing receipts.
+		if _, err := CertifyGoalWithOptions(dir, slug, "", "auditor", "unattributed", CertifyOptions{}); err == nil || !strings.Contains(err.Error(), "NO_IMPLEMENTATION_COMMIT:") {
+			t.Fatalf("expected NO_IMPLEMENTATION_COMMIT on structured goal, got: %v", err)
+		}
+		if fileExists(filepath.Join(goalDir, "certification.json")) || fileExists(filepath.Join(goalDir, "verification.json")) {
+			t.Fatalf("structured rejection must not write certification.json or verification.json")
+		}
+
+		// With AllowUncommitted, structured certification writes commit_sha="pending".
+		cert, err := CertifyGoalWithOptions(dir, slug, "", "auditor", "staged", CertifyOptions{AllowUncommitted: true})
+		if err != nil {
+			t.Fatalf("structured AllowUncommitted failed: %v", err)
+		}
+		if cert.CommitSHA != "pending" || cert.EvidenceKind != "structured_acceptance" {
+			t.Fatalf("unexpected structured pending cert: %+v", cert)
+		}
+	})
+
+	t.Run("NonGitDirectorySkipsGitLookup", func(t *testing.T) {
+		dir := t.TempDir()
+		slug := "non-git-goal"
+		goalDir := filepath.Join(dir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte("# Goal: Non Git\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(goalDir, "plan.md"), []byte("# Plan\n- [x] Done\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte("# Facts\n"), 0o644)
+		mdEv := filepath.Join(goalDir, "evidence.md")
+		_ = os.WriteFile(mdEv, []byte("# Evidence\n\nVerdict: PASS\n"), 0o644)
+
+		cert, err := CertifyGoalWithOptions(dir, slug, mdEv, "auditor", "non-git", CertifyOptions{})
+		if err != nil {
+			t.Fatalf("CertifyGoalWithOptions in non-git dir failed: %v", err)
+		}
+		if cert.CommitSHA != "" {
+			t.Fatalf("expected empty CommitSHA in non-git dir, got %q", cert.CommitSHA)
+		}
+	})
+}
+
+func TestCheckProducerSessionIndependence(t *testing.T) {
+	dir := t.TempDir()
+	slug := "preflight-independence"
+	goalDir := filepath.Join(dir, "goals", slug)
+	if err := os.MkdirAll(goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte("# Goal: Preflight\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	claimJSON := `{"agent":"impl-worker","claimed_by":"impl-worker","session_id":"sess-1","claimed_at":"2026-11-03T08:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(goalDir, "claim.json"), []byte(claimJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckProducerSessionIndependence(dir, slug, "impl-worker", "sess-2", "certify"); err == nil || !strings.Contains(err.Error(), "self-audit prohibited") {
+		t.Fatalf("expected same-producer rejection, got: %v", err)
+	}
+	if err := CheckProducerSessionIndependence(dir, slug, "fake-reviewer", "sess-1", "certify"); err == nil || !strings.Contains(err.Error(), "self-audit prohibited") {
+		t.Fatalf("expected same-session alias rejection, got: %v", err)
+	}
+	if err := CheckProducerSessionIndependence(dir, slug, "verifier", "sess-2", "certify"); err != nil {
+		t.Fatalf("expected independent reviewer to pass, got: %v", err)
 	}
 }

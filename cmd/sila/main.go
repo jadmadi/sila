@@ -241,6 +241,13 @@ func isReadOnlyCLIInvocation(sub string, args []string) bool {
 		default:
 			return false
 		}
+	case "check":
+		for _, a := range args {
+			if a == "--no-sync" {
+				return true
+			}
+		}
+		return false
 	}
 
 	if spec, ok := cli.Lookup(cmd); ok && !spec.Mutating {
@@ -269,6 +276,18 @@ func firstNonFlagArg(args []string) string {
 		return strings.ToLower(a)
 	}
 	return ""
+}
+
+// cliToolEventSource labels statusline polls so adoption can exclude them.
+func cliToolEventSource() string {
+	source := strings.TrimSpace(os.Getenv("SILA_TOOL_SOURCE"))
+	if source == "" {
+		source = "cli"
+	}
+	if os.Getenv("SILA_STATUSLINE") == "1" {
+		source = "statusline"
+	}
+	return source
 }
 
 // recordCLIAdoption logs a best-effort CLI invocation into the tool_events
@@ -305,8 +324,9 @@ func recordCLIAdoption(dbPath, command string, args []string, start time.Time) {
 		agent = "cli"
 	}
 	session := os.Getenv("SILA_SESSION_ID")
+	source := cliToolEventSource()
 	_ = st.RecordToolEvent(store.ToolEvent{
-		ProjectID: project, SessionID: session, Agent: agent, Source: "cli",
+		ProjectID: project, SessionID: session, Agent: agent, Source: source,
 		ToolName: command, Category: "cli", Outcome: "ok",
 		DurationMS: time.Since(start).Milliseconds(), CreatedAt: time.Now().UTC(),
 	})

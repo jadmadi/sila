@@ -492,3 +492,39 @@ func TestConsolidateFactsRecordsSupersededBase(t *testing.T) {
 		t.Fatalf("chain broken by consolidation: %v, %+v", err, audit)
 	}
 }
+
+func TestIsDirectiveRejectsHarnessAndMarkdownNoise(t *testing.T) {
+	noise := []string{
+		"Stop hook blocked termination: [board] new messages arrived; read_board before waiting again",
+		"Stop as soon as you have these facts.",
+		"Do NOT submit real orders or mutate any data; read-only inspection only.",
+		"NEVER use bold (**)** anywhere in your response.",
+		"Policy:** MEGA S4 includes free data download (egress) up to **5 times (5x) your",
+		"SYSTEM_MESSAGE: you are a helpful assistant with tools and context",
+		"Tool_result: the command exited with code 0 and produced a long log",
+		"Rule: use **bold labels in documentation only",
+	}
+	for _, line := range noise {
+		if got, ok := isDirective(line); ok {
+			t.Errorf("isDirective accepted noise %q as %q", line, got)
+		}
+	}
+}
+
+func TestIsDirectiveKeepsTechnicalInvariants(t *testing.T) {
+	keep := []string{
+		"Rule: Always local commit your work before handing off",
+		"Invariant: Keep zero-value RecallOptions cross-project and side-effect free",
+		"Never write into another tool's database or mutate external session stores.",
+		"Do not lend a negative grace buffer. Keep the wallet strictly pre-paid (hard stop at <= 0.00 JD).",
+		"- **Decision:** recommend example.org as the primary domain due to brand alignment",
+		"Stop using global mutable state in the scheduler; inject the clock instead.",
+		"Policy: every external call carries an idempotency key and a bounded timeout",
+	}
+	for _, line := range keep {
+		got, ok := isDirective(line)
+		if !ok || got == "" {
+			t.Errorf("isDirective dropped technical directive %q", line)
+		}
+	}
+}

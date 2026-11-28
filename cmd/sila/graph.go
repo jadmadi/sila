@@ -195,6 +195,7 @@ func runGraph(ui render.UI, dbPath, project string, jsonOut, dryRun, force, ifSt
 		if affectedErr != nil {
 			graphFail(jsonOut, affectedErr)
 		}
+		result.TotalImpacted = len(result.Impacted)
 		if top > 0 && len(result.Impacted) > top {
 			result.Impacted = result.Impacted[:top]
 		}
@@ -205,7 +206,11 @@ func runGraph(ui render.UI, dbPath, project string, jsonOut, dryRun, force, ifSt
 			emitJSON(result)
 			return
 		}
-		fmt.Fprintf(os.Stdout, "%s Blast radius for %s: %d impacted\n", ui.Cyan("·"), ui.Bold(result.Target), len(result.Impacted))
+		total := result.TotalImpacted
+		if total == 0 {
+			total = len(result.Impacted)
+		}
+		fmt.Fprintf(os.Stdout, "%s Blast radius for %s: %d impacted\n", ui.Cyan("·"), ui.Bold(result.Target), total)
 		limit := len(result.Impacted)
 		if top > 0 && top < limit {
 			limit = top

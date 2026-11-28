@@ -113,11 +113,108 @@ func saveGateGreenReceipt(dir, cmdKey, detail string) {
 
 	receiptPath := filepath.Join(receiptDir, treeHash[:16]+".json")
 	_ = os.WriteFile(receiptPath, payload, 0o600)
+	_ = pruneExpiredGateReceipts(receiptDir, time.Now().UTC())
+}
+
+// isExcludedGateReceiptPath returns true strictly for goals/<slug>/baseline.json
+// runtime baselines so writing or updating a baseline never invalidates a green receipt.
+func isExcludedGateReceiptPath(rel string) bool {
+	norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel))), "./")
+	return strings.HasPrefix(norm, "goals/") &&
+		strings.HasSuffix(norm, "/baseline.json") &&
+		strings.Count(norm, "/") == 2
+}
+
+// isCustomGitIndexFile reports whether GIT_INDEX_FILE points to a non-default
+// index file (for example during `git commit --only <file>`).
+func isCustomGitIndexFile(gitDir string) bool {
+	idxEnv := strings.TrimSpace(os.Getenv("GIT_INDEX_FILE"))
+	if idxEnv == "" {
+		return false
+	}
+	absIdx := idxEnv
+	if !filepath.IsAbs(absIdx) {
+		if wd, err := os.Getwd(); err == nil {
+			absIdx = filepath.Join(wd, absIdx)
+		}
+	}
+	absIdx = filepath.Clean(absIdx)
+	defaultIdx := filepath.Clean(filepath.Join(gitDir, "index"))
+	if resolvedIdx, err := filepath.EvalSymlinks(absIdx); err == nil {
+		if resolvedDef, err2 := filepath.EvalSymlinks(defaultIdx); err2 == nil {
+			absIdx = filepath.Clean(resolvedIdx)
+			defaultIdx = filepath.Clean(resolvedDef)
+		}
+	}
+	return absIdx != defaultIdx
+}
+
+// hasUnstagedSourceChanges reports whether any unstaged tracked file is a Go
+// source, module manifest, or build script whose unstaged delta must isolate
+// partial-index commits from full-worktree receipts.
+func hasUnstagedSourceChanges(workChangedNames []string) bool {
+	for _, raw := range workChangedNames {
+		p := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw))), "./")
+		if p == "" || p == "." {
+			continue
+		}
+		base := filepath.Base(p)
+		if strings.HasSuffix(p, ".go") ||
+			p == "go.mod" || p == "go.sum" ||
+			p == "go.work" || p == "go.work.sum" ||
+			p == "build.sh" ||
+			base == "go.mod" || base == "go.sum" {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneExpiredGateReceipts removes regular .json files older than gateReceiptMaxAge
+// from receiptDir while ignoring subdirectories, symlinks, and non-.json files.
+func pruneExpiredGateReceipts(receiptDir string, now time.Time) int {
+	entries, err := os.ReadDir(receiptDir)
+	if err != nil {
+		return 0
+	}
+	pruned := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		full := filepath.Join(receiptDir, name)
+		fi, statErr := os.Lstat(full)
+		if statErr != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		raw, readErr := os.ReadFile(full)
+		if readErr != nil {
+			continue
+		}
+		expired := false
+		var rec gateGreenReceipt
+		if err := json.Unmarshal(raw, &rec); err == nil {
+			if createdAt, parseErr := time.Parse(time.RFC3339, rec.CreatedAt); parseErr == nil {
+				if now.Sub(createdAt) > gateReceiptMaxAge {
+					expired = true
+				}
+			} else if now.Sub(fi.ModTime()) > gateReceiptMaxAge {
+				expired = true
+			}
+		} else if now.Sub(fi.ModTime()) > gateReceiptMaxAge {
+			expired = true
+		}
+		if expired && os.Remove(full) == nil {
+			pruned++
+		}
+	}
+	return pruned
 }
 
 // gateTreeStateHash computes a deterministic SHA-256 digest of the command,
-// HEAD's root tree object, staged diff, unstaged diff, and all non-ignored
-// untracked files in dir.
+// HEAD's root tree object, working-tree or partial-index diff (excluding
+// goals/*/baseline.json), and all non-ignored untracked files in dir.
 func gateTreeStateHash(dir, cmdKey string) (treeHash, headSHA, gitDir string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gateReceiptGitTimeout)
 	defer cancel()
@@ -150,14 +247,20 @@ func gateTreeStateHash(dir, cmdKey string) (treeHash, headSHA, gitDir string, er
 	}
 	headTree := strings.TrimSpace(string(treeOut))
 
-	stagedDiff, err := runGitBytes(ctx, dir, "diff", "--cached", "--binary", "HEAD")
+	stagedDiff, err := runGitBytes(ctx, dir, "diff", "--cached", "--binary", "HEAD", "--", ":(exclude)goals/*/baseline.json")
 	if err != nil {
 		return "", "", "", fmt.Errorf("diff cached: %w", err)
 	}
 
-	workDiff, err := runGitBytes(ctx, dir, "diff", "--binary")
+	workNamesOut, err := runGitBytes(ctx, dir, "diff", "--name-only", "--", ":(exclude)goals/*/baseline.json")
 	if err != nil {
-		return "", "", "", fmt.Errorf("diff worktree: %w", err)
+		return "", "", "", fmt.Errorf("diff worktree names: %w", err)
+	}
+	var workNames []string
+	for _, line := range strings.Split(string(workNamesOut), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			workNames = append(workNames, trimmed)
+		}
 	}
 
 	untrackedOut, err := runGitBytes(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
@@ -165,19 +268,37 @@ func gateTreeStateHash(dir, cmdKey string) (treeHash, headSHA, gitDir string, er
 		return "", "", "", fmt.Errorf("list untracked: %w", err)
 	}
 
+	partialIndex := isCustomGitIndexFile(gitDir) || (len(stagedDiff) > 0 && hasUnstagedSourceChanges(workNames))
+
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "cmd:%s\ntree:%s\n", cmdKey, headTree)
-	_, _ = fmt.Fprintf(h, "staged:%d\n", len(stagedDiff))
-	_, _ = h.Write(stagedDiff)
-	_, _ = fmt.Fprintf(h, "\nwork:%d\n", len(workDiff))
-	_, _ = h.Write(workDiff)
+	if !partialIndex {
+		combinedDiff, diffErr := runGitBytes(ctx, dir, "diff", "--binary", "HEAD", "--", ":(exclude)goals/*/baseline.json")
+		if diffErr != nil {
+			return "", "", "", fmt.Errorf("diff combined: %w", diffErr)
+		}
+		_, _ = fmt.Fprintf(h, "cmd:%s\ntree:%s\nmode:worktree\ndiff:%d\n", cmdKey, headTree, len(combinedDiff))
+		_, _ = h.Write(combinedDiff)
+	} else {
+		workDiff, diffErr := runGitBytes(ctx, dir, "diff", "--binary", "--", ":(exclude)goals/*/baseline.json")
+		if diffErr != nil {
+			return "", "", "", fmt.Errorf("diff worktree: %w", diffErr)
+		}
+		_, _ = fmt.Fprintf(h, "cmd:%s\ntree:%s\nmode:partial\nstaged:%d\n", cmdKey, headTree, len(stagedDiff))
+		_, _ = h.Write(stagedDiff)
+		_, _ = fmt.Fprintf(h, "\nwork:%d\n", len(workDiff))
+		_, _ = h.Write(workDiff)
+	}
 
 	if len(untrackedOut) > 0 {
 		rawPaths := bytes.Split(untrackedOut, []byte{0})
 		paths := make([]string, 0, len(rawPaths))
 		for _, p := range rawPaths {
 			if len(p) > 0 {
-				paths = append(paths, string(p))
+				rel := string(p)
+				if isExcludedGateReceiptPath(rel) {
+					continue
+				}
+				paths = append(paths, rel)
 			}
 		}
 		sort.Strings(paths)

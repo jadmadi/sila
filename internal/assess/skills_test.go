@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,5 +144,19 @@ func TestAuditSkillBloat(t *testing.T) {
 	}
 	if !foundUnusedRec || len(audit.Recommendations) == 0 {
 		t.Errorf("expected recommendations for dormant servers, got %v", audit.Recommendations)
+	}
+}
+
+func TestExternalServerSuggestion(t *testing.T) {
+	if got := ExternalServerSuggestion("sila", "builtin/sila"); got != "" {
+		t.Fatalf("builtin sila must have no suggestion: %q", got)
+	}
+	gopls := ExternalServerSuggestion("gopls", "/home/u/.claude.json")
+	if !strings.Contains(gopls, "scope it to Go projects") || strings.Contains(gopls, "jq") {
+		t.Fatalf("gopls suggestion = %q", gopls)
+	}
+	remove := ExternalServerSuggestion("react-grab-mcp", "/home/u/.claude.json")
+	if !strings.Contains(remove, "jq") || !strings.Contains(remove, "react-grab-mcp") || !strings.Contains(remove, "/home/u/.claude.json") {
+		t.Fatalf("remove suggestion = %q", remove)
 	}
 }

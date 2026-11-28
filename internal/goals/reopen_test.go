@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,5 +139,71 @@ func TestReopenArchivesVerificationArtifacts(t *testing.T) {
 	}
 	if len(entries) != 2 {
 		t.Errorf("expected 2 archived verification artifacts, got %d", len(entries))
+	}
+}
+
+func TestResolveReopenWithReason(t *testing.T) {
+	dir := t.TempDir()
+	slug := "resolve-reopen-goal"
+	writeClaimHygieneGoal(t, dir, slug)
+	git(t, dir, "init", "-q")
+	git(t, dir, "config", "user.email", "test@test.com")
+	git(t, dir, "config", "user.name", "Tester")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-qm", "feat: implement ("+filepath.ToSlash(filepath.Join("goals", slug, "goal.md"))+")")
+
+	if _, _, err := ReopenGoal(dir, slug, "auditor", "harness false positive", false); err != nil {
+		t.Fatalf("ReopenGoal: %v", err)
+	}
+	if err := ResolveReopenWithReason(dir, slug, "", "harness bwrap false positive"); err != nil {
+		t.Fatalf("ResolveReopenWithReason: %v", err)
+	}
+	rec, err := GetActiveReopen(dir, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec != nil {
+		t.Fatalf("expected no active reopen, got %+v", rec)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "goals", slug, "reopen.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored ReopenRecord
+	if err := json.Unmarshal(data, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Active || stored.ResolutionNote != "harness bwrap false positive" {
+		t.Fatalf("record = %+v", stored)
+	}
+}
+
+func TestCertifyDoesNotClearActiveReopen(t *testing.T) {
+	dir := t.TempDir()
+	slug := "recert-reopen-goal"
+	writeClaimHygieneGoal(t, dir, slug)
+	git(t, dir, "init", "-q")
+	git(t, dir, "config", "user.email", "test@test.com")
+	git(t, dir, "config", "user.name", "Tester")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-qm", "feat: implement ("+filepath.ToSlash(filepath.Join("goals", slug, "goal.md"))+")")
+
+	if _, _, err := ReopenGoal(dir, slug, "auditor", "regression", false); err != nil {
+		t.Fatalf("ReopenGoal: %v", err)
+	}
+	evidence := filepath.Join(dir, "facts-result.json")
+	body := `{"facts":[{"id":"fact-1","fact":"regression fixed","automatedVerification":true,"passed":true}]}`
+	if err := os.WriteFile(evidence, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CertifyGoal(dir, slug, evidence, "auditor", "re-review passed"); err != nil {
+		t.Fatalf("CertifyGoal: %v", err)
+	}
+	rec, err := GetActiveReopen(dir, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec == nil || !rec.Active {
+		t.Fatalf("re-certification must not clear an active reopen: %+v", rec)
 	}
 }

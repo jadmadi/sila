@@ -64,8 +64,8 @@ func TestNeedsCFGitFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected filter.cfclean.smudge to be configured in git config: %v", err)
 	}
-	if strings.TrimSpace(string(smudgeOut)) != "cfclean smudge" {
-		t.Errorf("filter.cfclean.smudge = %q, want 'cfclean smudge'", strings.TrimSpace(string(smudgeOut)))
+	if strings.TrimSpace(string(smudgeOut)) != "cat" {
+		t.Errorf("filter.cfclean.smudge = %q, want 'cat'", strings.TrimSpace(string(smudgeOut)))
 	}
 
 	// 4. Second run of NeedsCFGitFilter should now return false
@@ -73,17 +73,25 @@ func TestNeedsCFGitFilter(t *testing.T) {
 		t.Errorf("expected NeedsCFGitFilter=false after EnsureCFGitFilter")
 	}
 
-	// 5. If filter.cfclean.smudge is set to cat, NeedsCFGitFilter must return true
-	cmdCat := exec.Command("git", "config", "filter.cfclean.smudge", "cat")
-	cmdCat.Dir = tempDir
-	if err := cmdCat.Run(); err != nil {
+	// 5. An explicit cfclean smudge is a user choice and stays valid
+	cmdSetSmudge := exec.Command("git", "config", "filter.cfclean.smudge", "cfclean smudge")
+	cmdSetSmudge.Dir = tempDir
+	if err := cmdSetSmudge.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if NeedsCFGitFilter(tempDir) {
+		t.Errorf("expected NeedsCFGitFilter=false when the user configured cfclean smudge")
+	}
+
+	// 6. A missing smudge value needs repair
+	cmdUnset := exec.Command("git", "config", "filter.cfclean.smudge", "")
+	cmdUnset.Dir = tempDir
+	if err := cmdUnset.Run(); err != nil {
 		t.Fatal(err)
 	}
 	if !NeedsCFGitFilter(tempDir) {
-		t.Errorf("expected NeedsCFGitFilter=true when filter.cfclean.smudge=cat")
+		t.Errorf("expected NeedsCFGitFilter=true when smudge is unset")
 	}
-
-	// 6. Running EnsureCFGitFilter again repairs smudge to cfclean smudge
 	if _, err := EnsureCFGitFilter(tempDir); err != nil {
 		t.Fatal(err)
 	}

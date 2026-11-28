@@ -263,3 +263,137 @@ func EncodeTaskPacketJSON(packet *TaskPacket) ([]byte, error) {
 
 	return data, nil
 }
+
+// TaskBrief is the compact 6-field agent handoff derived from a TaskPacket.
+type TaskBrief struct {
+	Job        string   `json:"job"`
+	Input      []string `json:"input"`
+	Output     []string `json:"output"`
+	DoneWell   []string `json:"done_well"`
+	Never      []string `json:"never"`
+	AskMeFirst []string `json:"ask_me_first"`
+}
+
+// BuildTaskBrief derives the six delegation fields from existing packet data.
+func BuildTaskBrief(packet *TaskPacket) (*TaskBrief, error) {
+	if packet == nil {
+		return nil, fmt.Errorf("task packet is nil")
+	}
+	task := packet.Task
+	brief := &TaskBrief{}
+
+	job := strings.TrimSpace(task.ID + " " + task.Title)
+	if packet.GoalSlug != "" {
+		job += " (goal: " + packet.GoalSlug + ")"
+	}
+	if task.Why != "" {
+		job += " — Why: " + strings.TrimSpace(task.Why)
+	}
+	if len(task.Steps) > 0 {
+		steps := make([]string, 0, len(task.Steps))
+		for _, step := range task.Steps {
+			steps = append(steps, strings.TrimSpace(step.ID+" "+step.Action))
+		}
+		job += " — Steps: " + strings.Join(steps, "; ")
+	}
+	brief.Job = job
+
+	for _, path := range task.Files.Read {
+		brief.Input = append(brief.Input, "read: "+path)
+	}
+	for _, pin := range packet.SourcePins {
+		if pin.MustBeAbsent {
+			brief.Input = append(brief.Input, "pin: "+pin.Path+" (must be absent)")
+			continue
+		}
+		brief.Input = append(brief.Input, "pin: "+pin.Path+" sha256:"+pin.SHA256)
+	}
+	for _, dep := range task.DependsOn {
+		brief.Input = append(brief.Input, "prerequisite: "+dep)
+	}
+	if packet.SpecDigest != "" {
+		brief.Input = append(brief.Input, "spec: "+packet.SpecDigest)
+	}
+
+	for _, path := range task.Files.Edit {
+		brief.Output = append(brief.Output, "edit: "+path)
+	}
+	for _, path := range task.Files.Create {
+		brief.Output = append(brief.Output, "create: "+path)
+	}
+	brief.Output = append(brief.Output, "attribution: (goals/"+packet.GoalSlug+"/goal.md)")
+	if task.ReturnFormat != "" {
+		brief.Output = append(brief.Output, "return: "+task.ReturnFormat)
+	}
+	if len(task.AcceptanceIDs) > 0 {
+		brief.Output = append(brief.Output, "acceptance: "+strings.Join(task.AcceptanceIDs, ", "))
+	}
+
+	for _, check := range task.Checks {
+		line := check.ID + ": " + check.Executable
+		if len(check.Args) > 0 {
+			line += " " + strings.Join(check.Args, " ")
+		}
+		if check.Cwd != "" {
+			line += " (cwd " + check.Cwd + ")"
+		}
+		line += fmt.Sprintf(" -> exit %d", check.ExpectedExitCode)
+		brief.DoneWell = append(brief.DoneWell, line)
+	}
+	for _, ac := range packet.Acceptance {
+		if ac.Expected == "" {
+			continue
+		}
+		brief.DoneWell = append(brief.DoneWell, ac.ID+": "+ac.Expected)
+	}
+
+	for _, path := range task.Files.Forbid {
+		brief.Never = append(brief.Never, "never touch: "+path)
+	}
+	brief.Never = append(brief.Never,
+		"never edit files outside Edit and Create",
+		"never push to a remote without explicit permission",
+		"never print, commit, or paste secrets",
+		"never claim a check or test passed without running it",
+	)
+
+	if len(task.DependsOn) > 0 {
+		brief.AskMeFirst = append(brief.AskMeFirst, "a prerequisite is blocked or missing")
+	}
+	brief.AskMeFirst = append(brief.AskMeFirst,
+		"a design decision is missing or the requirement is ambiguous",
+		"the next step is destructive, paid, or reaches an external system",
+		"2 review rounds failed: stop retrying and send the exact failed checks",
+	)
+	brief.AskMeFirst = append(brief.AskMeFirst, task.StopConditions...)
+
+	return brief, nil
+}
+
+// RenderTaskPacketBrief renders a deterministic six-section agent handoff.
+func RenderTaskPacketBrief(packet *TaskPacket) (string, error) {
+	brief, err := BuildTaskBrief(packet)
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	sb.WriteString("JOB\n  " + brief.Job + "\n\n")
+	writeBriefSection(&sb, "INPUT", brief.Input)
+	writeBriefSection(&sb, "OUTPUT", brief.Output)
+	writeBriefSection(&sb, "DONE WELL", brief.DoneWell)
+	writeBriefSection(&sb, "NEVER", brief.Never)
+	writeBriefSection(&sb, "ASK ME FIRST", brief.AskMeFirst)
+	return sb.String(), nil
+}
+
+func writeBriefSection(sb *strings.Builder, title string, lines []string) {
+	sb.WriteString(title + "\n")
+	if len(lines) == 0 {
+		sb.WriteString("  - none\n\n")
+		return
+	}
+	for _, line := range lines {
+		sb.WriteString("  - " + line + "\n")
+	}
+	sb.WriteString("\n")
+}

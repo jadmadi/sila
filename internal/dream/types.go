@@ -77,14 +77,15 @@ type PathDiagnostic struct {
 
 // RecallPackItem is one bounded, ranked entry in a recall pack.
 type RecallPackItem struct {
-	Kind       string  `json:"kind"`
-	ID         string  `json:"id"`
-	MemoryID   string  `json:"memory_id,omitempty"`
-	ProjectID  string  `json:"project_id,omitempty"`
-	Resolution string  `json:"resolution"`
-	Score      float64 `json:"score"`
-	Grounded   bool    `json:"grounded"`
-	SourceRef  string  `json:"source_ref,omitempty"`
+	Kind         string   `json:"kind"`
+	ID           string   `json:"id"`
+	MemoryID     string   `json:"memory_id,omitempty"`
+	ProjectID    string   `json:"project_id,omitempty"`
+	Resolution   string   `json:"resolution"`
+	Score        float64  `json:"score"`
+	Grounded     bool     `json:"grounded"`
+	SourceRef    string   `json:"source_ref,omitempty"`
+	MatchReasons []string `json:"match_reasons,omitempty"`
 }
 
 // RecallPack is a task-scoped, token-bounded selection of ranked memories.

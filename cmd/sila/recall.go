@@ -32,6 +32,7 @@ type recallContextInput struct {
 	ContextFile     string
 	IncludeArchived bool
 	ACLScoped       bool
+	Global          bool
 }
 
 // runRecall finds prior resolutions across projects and prints them in tier
@@ -49,6 +50,7 @@ func runRecallWithContext(ui render.UI, dbPath, project string, limit int, seman
 	}
 	var filteredArgs []string
 	symbolTarget := ""
+	excludeStale := false
 	for _, a := range args {
 		switch {
 		case strings.HasPrefix(a, "--symbol="):
@@ -57,8 +59,13 @@ func runRecallWithContext(ui render.UI, dbPath, project string, limit int, seman
 			symbolTarget = strings.TrimPrefix(a, "-s=")
 		case a == "--acl-scoped":
 			input.ACLScoped = true
+		case a == "--global" || a == "-g":
+			input.Global = true
+			project = ""
+		case a == "--exclude-stale":
+			excludeStale = true
 		case a == "--include-unverified", a == "--include-stale", a == "--include-disputed", a == "--include-expired":
-			// Verification filters are accepted; the verified-only default stands.
+			excludeStale = false
 		default:
 			filteredArgs = append(filteredArgs, a)
 		}
@@ -108,9 +115,21 @@ func runRecallWithContext(ui render.UI, dbPath, project string, limit int, seman
 	}
 
 	projectDir, _ := os.Getwd()
+	projectOnly := false
 	if project != "" {
 		if p, resolveErr := st.ResolveScope(project, projectDir); resolveErr == nil && p.Path != "" {
 			projectDir = p.Path
+		}
+		if !input.Global {
+			projectOnly = true
+		}
+	} else if !input.Global && projectDir != "" {
+		if p, ok, pErr := st.ProjectForDir(projectDir); pErr == nil && ok && p.ID != "" {
+			project = p.ID
+			if p.Path != "" {
+				projectDir = p.Path
+			}
+			projectOnly = true
 		}
 	}
 	ctxDiags := parsedDiags
@@ -144,11 +163,14 @@ func runRecallWithContext(ui render.UI, dbPath, project string, limit int, seman
 		r, err := dream.RecallSolutions(st, query, dream.RecallOptions{
 			Project:          project,
 			ProjectDir:       projectDir,
+			ProjectOnly:      projectOnly,
+			Global:           input.Global,
 			Limit:            limit,
 			Semantic:         semantic,
 			Context:          contextPtr,
 			BudgetTokens:     budgetTokens,
 			IncludeArchived:  input.IncludeArchived,
+			ExcludeStale:     excludeStale,
 			SkipRetrieval:    true,
 			ACLScoped:        input.ACLScoped,
 			RequesterProject: requesterProject,
@@ -194,25 +216,33 @@ func runRecallWithContext(ui render.UI, dbPath, project string, limit int, seman
 		if sn.SpanStartLine > 0 {
 			location = fmt.Sprintf("%s:%d-%d", sn.FilePath, sn.SpanStartLine, sn.SpanEndLine)
 		}
+		reasons := []string{"symbol_pin", "verified"}
+		if sn.ProjectID != "" {
+			reasons = append([]string{"project:" + sn.ProjectID}, reasons...)
+		}
 		tier0Hits = append(tier0Hits, dream.RecallHit{
-			Kind:       "symbol_" + sn.NoteKind,
-			ID:         sn.ID,
-			ProjectID:  sn.ProjectID,
-			Timestamp:  sn.CreatedAt,
-			Symptom:    sn.CanonicalID,
-			Cause:      location,
-			Resolution: sn.NoteText,
-			Grounded:   true,
-			Score:      1500.0,
-			SourceRef:  location,
-			RepoFiles:  []string{sn.FilePath},
-			Branch:     sn.GitBranch,
-			Head:       sn.GitSHA,
+			Kind:         "symbol_" + sn.NoteKind,
+			ID:           sn.ID,
+			ProjectID:    sn.ProjectID,
+			Timestamp:    sn.CreatedAt,
+			Symptom:      sn.CanonicalID,
+			Cause:        location,
+			Resolution:   sn.NoteText,
+			Grounded:     true,
+			Score:        1500.0,
+			SourceRef:    location,
+			MatchReasons: reasons,
+			RepoFiles:    []string{sn.FilePath},
+			Branch:       sn.GitBranch,
+			Head:         sn.GitSHA,
 		})
 	}
 
 	res.Hits = append(tier0Hits, res.Hits...)
 	res.Total = len(res.Hits)
+	if len(res.Hits) > limit {
+		res.Hits = res.Hits[:limit]
+	}
 
 	// Rebuild the pack over the merged tier so CLI-only symbol notes are
 	// bounded and counted exactly like every other hit.
@@ -313,6 +343,13 @@ func runRecallWithContext(ui render.UI, dbPath, project string, limit int, seman
 		if h.Grounded {
 			meta = append(meta, ui.Green("grounded"))
 		}
+		if h.Stale {
+			badge := "STALE"
+			if h.StaleReason != "" {
+				badge += ": " + h.StaleReason
+			}
+			meta = append(meta, ui.Red("["+badge+"]"))
+		}
 		fmt.Fprintf(os.Stdout, "  %s %s\n", icon, ui.Dim(strings.Join(meta, " · ")))
 		if strings.HasPrefix(h.Kind, "symbol_") {
 			if h.Symptom != "" {
@@ -348,6 +385,9 @@ func runRecallWithContext(ui render.UI, dbPath, project string, limit int, seman
 			} else {
 				fmt.Fprintf(os.Stdout, "     %s\n", h.Resolution)
 			}
+		}
+		if len(h.MatchReasons) > 0 {
+			fmt.Fprintf(os.Stdout, "     %s %s\n", ui.Dim("why:   "), ui.Dim(strings.Join(h.MatchReasons, ", ")))
 		}
 		if h.SourceRef != "" {
 			fmt.Fprintf(os.Stdout, "     %s %s\n", ui.Dim("→"), ui.Cyan(h.SourceRef))

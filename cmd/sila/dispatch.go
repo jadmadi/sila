@@ -42,6 +42,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 	writeSessionVerbose = effVerbose
 	factsDryRun = *rf.dryRunFlag
 	factsYes = *rf.yesFlag
+	reconcileGlobalMode = *rf.globalFlag
 	effProject := firstNonEmpty(*rf.project, *rf.projectAlias)
 	if *rf.globalFlag {
 		effProject = ""
@@ -162,7 +163,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 	case "completions":
 		runCompletions(fs.Arg(0))
 	case "status":
-		runStatus(ui, *rf.dbPath, *rf.jsonOut, effVerbose, *rf.scan)
+		runStatusWithCache(ui, *rf.dbPath, *rf.jsonOut, effVerbose, *rf.scan, *rf.statusCache, *rf.statusCached)
 	case "sources":
 		runSources(ui, *rf.dbPath, *rf.jsonOut, effVerbose, fs.Args())
 	case "connect":
@@ -192,7 +193,9 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 	case "man":
 		runMan(ui, *rf.jsonOut, fs.Args())
 	case "daemon":
-		runDaemonCmd(ui, *rf.dbPath, *rf.jsonOut, fs.Args())
+		runDaemonCmd(ui, *rf.dbPath, *rf.jsonOut, *rf.dryRunFlag, *rf.forceFlag, fs.Args())
+	case "restart":
+		runRestartCmd(ui, *rf.dbPath, *rf.jsonOut, *rf.dryRunFlag, *rf.forceFlag, fs.Args())
 	case "mcp":
 		if *rf.mcpSchemaFlag {
 			if code := runMCPSchema(*rf.toolFlag, *rf.profileFlag, *rf.jsonOut); code != 0 {
@@ -321,6 +324,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 			ContextFile:     *rf.recallContextFile,
 			IncludeArchived: *rf.includeArchivedFlag,
 			ACLScoped:       *rf.aclScopedFlag,
+			Global:          *rf.globalFlag,
 		})
 	case "doc":
 		runDoc(ui, *rf.dbPath, effProject, *rf.title, *rf.lang, *rf.repo, *rf.ext, *rf.eco, *rf.tag, *rf.crawl, *rf.depth, *rf.maxPages, *rf.top, *rf.autoIngest, *rf.portFlag, *rf.hostFlag, *rf.noOpenFlag, *rf.jsonOut, effVerbose, *rf.formatFlag, fs.Args())
@@ -402,7 +406,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 		}
 		doctorMemory = rf.memoryFlag != nil && *rf.memoryFlag
 		doctorAdoption = rf.adoptionFlag != nil && *rf.adoptionFlag
-		runDoctor(ui, *rf.dbPath, effProject, *rf.repairFlag, *rf.dryRunFlag, *rf.jsonOut, *rf.toonOut, doctorSkills, *rf.covenantFlag, *rf.edgeFlag, doctorDebt, *rf.mcpFlag)
+		runDoctorWithStale(ui, *rf.dbPath, effProject, *rf.repairFlag, *rf.dryRunFlag, *rf.jsonOut, *rf.toonOut, doctorSkills, *rf.covenantFlag, *rf.edgeFlag, doctorDebt, *rf.mcpFlag, *rf.restartStaleFlag, *rf.forceFlag, *rf.allProfilesFlag)
 	case "edit-check", "editcheck":
 		ecArgs := fs.Args()
 		if *rf.symbolFlag != "" {
@@ -417,7 +421,13 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 		runSafeDelete(ui, *rf.jsonOut, *rf.toonOut, *rf.dryRunFlag, sdArgs)
 	case "test":
 		runTest(ui, *rf.jsonOut, *rf.toonOut, *rf.runFlag, fs.Args())
+	case "check":
+		runCheck(ui, *rf.dbPath, effProject, *rf.fullFlag, *rf.noSyncFlag, *rf.strictFlag, *rf.skipArchFlag, *rf.requireTestsFlag, *rf.jsonOut, *rf.toonOut)
 	case "gate":
+		if len(fs.Args()) > 0 && fs.Args()[0] == "ready" {
+			runGateReady(ui, *rf.target, *rf.repo, *rf.networkFlag, *rf.jsonOut, fs.Args()[1:])
+			return
+		}
 		runGate(ui, *rf.jsonOut, *rf.toonOut, *rf.hookFlag, *rf.remoteFlag, *rf.scarTissueFlag, *rf.docCoverageFlag, *rf.reportCardFlag, *rf.coverageFlag, *rf.strictFlag, *rf.requireTestsFlag, *rf.preCommitFlag, *rf.fullFlag, *rf.skipArchFlag, *rf.compactFlag, *rf.verbose, *rf.postCommitFlag, *rf.trustTargetFlag, *rf.tagFlag, *rf.showConfigFlag, *rf.profileFlag, *rf.forwardFlag, *rf.branch, fs.Args())
 	case "reportcard", "report-card":
 		runGateReportCardStandalone(ui, *rf.jsonOut, *rf.toonOut)
@@ -553,7 +563,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 		}
 		runCrew(ui, *rf.jsonOut, *rf.toonOut, crewArgs)
 	case "install":
-		runInstall(ui, effProject, *rf.toolsFlag, *rf.policyPackFlag, *rf.noHooksFlag, *rf.noMCPFlag, *rf.shimFlag, *rf.dryRunFlag, *rf.replaceFlag, *rf.jsonOut)
+		runInstallWithOptions(ui, effProject, *rf.toolsFlag, *rf.policyPackFlag, *rf.noHooksFlag, *rf.noMCPFlag, *rf.shimFlag, *rf.dryRunFlag, *rf.replaceFlag, *rf.jsonOut, *rf.trustHooksFlag)
 	case "agents":
 		agentArgs := fs.Args()
 		isAll := (rf.allAgentsFlag != nil && *rf.allAgentsFlag) || (rf.globalFlag != nil && *rf.globalFlag)

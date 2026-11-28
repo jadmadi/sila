@@ -46,6 +46,11 @@ func (gc *goalsContext) scanGlobal(st *store.Store) (*goals.GlobalAuditResult, e
 	filteredProjects := make(map[string]*goals.AuditResult)
 	globalRes.TotalGoals = 0
 	globalRes.ImplementedCount = 0
+	globalRes.VerifiedCount = 0
+	globalRes.UnverifiedCount = 0
+	globalRes.StaleCount = 0
+	globalRes.StaleByReason = nil
+	globalRes.UnboundCount = 0
 	globalRes.PendingCount = 0
 	globalRes.ClaimedCount = 0
 	globalRes.BlockedCount = 0
@@ -67,6 +72,18 @@ func (gc *goalsContext) scanGlobal(st *store.Store) (*goals.GlobalAuditResult, e
 			totalProjects++
 			globalRes.TotalGoals += pFiltered.Total
 			globalRes.ImplementedCount += pFiltered.ImplementedCount
+			globalRes.VerifiedCount += pFiltered.VerifiedCount
+			globalRes.UnverifiedCount += pFiltered.UnverifiedCount
+			globalRes.StaleCount += pFiltered.StaleCount
+			globalRes.UnboundCount += pFiltered.UnboundCount
+			for reason, count := range pFiltered.StaleByReason {
+				if count > 0 {
+					if globalRes.StaleByReason == nil {
+						globalRes.StaleByReason = make(map[string]int)
+					}
+					globalRes.StaleByReason[reason] += count
+				}
+			}
 			globalRes.PendingCount += pFiltered.PendingCount
 			globalRes.ClaimedCount += pFiltered.ClaimedCount
 			globalRes.BlockedCount += pFiltered.BlockedCount

@@ -164,7 +164,7 @@ func TestCheckGoalVerificationLevels(t *testing.T) {
 					t.Fatalf("record verification: %v", err)
 				}
 			}
-			res := checkGoalVerificationLevels(root)
+			res := checkGoalVerificationLevels(root, false)
 			if res.Status != tc.want {
 				t.Fatalf("status = %s, want %s (detail: %s)", res.Status, tc.want, res.Detail)
 			}
@@ -185,15 +185,26 @@ func TestCheckGoalVerificationLevelsCutoffOverride(t *testing.T) {
 		[]byte(`{"cutoff":"2030-01-01"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res := checkGoalVerificationLevels(root)
+	res := checkGoalVerificationLevels(root, false)
 	if res.Status != StatusWarn {
 		t.Fatalf("status = %s, want WARN after moving the cutoff past the goal (detail: %s)", res.Status, res.Detail)
 	}
 }
 
 func TestCheckGoalVerificationLevelsWithoutGoals(t *testing.T) {
-	res := checkGoalVerificationLevels(t.TempDir())
+	res := checkGoalVerificationLevels(t.TempDir(), false)
 	if res.Status != StatusPass {
 		t.Fatalf("status = %s, want PASS for a repository without goals (detail: %s)", res.Status, res.Detail)
+	}
+}
+
+func TestCheckGoalVerificationLevelsDirtyWorktreeWarns(t *testing.T) {
+	root := newGoalPolicyRepo(t, "policy-goal", "2027-01-01T00:00:00Z")
+	res := checkGoalVerificationLevels(root, true)
+	if res.Status != StatusWarn {
+		t.Fatalf("status = %s, want WARN for a dirty worktree (detail: %s)", res.Status, res.Detail)
+	}
+	if !strings.Contains(res.Detail, "uncommitted worktree") {
+		t.Fatalf("warn detail should explain the dirty-worktree exception: %s", res.Detail)
 	}
 }

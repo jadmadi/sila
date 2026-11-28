@@ -68,9 +68,15 @@ func TestCLIAgentsPrinciplesSyncAndReview(t *testing.T) {
 		if !strings.Contains(content, "Radical Simplicity") {
 			t.Errorf("file %s missing Radical Simplicity", target)
 		}
-		if !strings.Contains(content, "Pure-Go CGO-Free Portability") {
-			t.Errorf("file %s missing Pure-Go CGO-Free Portability", target)
-		}
+
+	}
+
+	coreMdc, err := os.ReadFile(filepath.Join(tmp, ".cursor", "rules", "000-sila-core.mdc"))
+	if err != nil {
+		t.Fatalf("missing 000-sila-core.mdc: %v", err)
+	}
+	if !strings.Contains(string(coreMdc), "Pure-Go CGO-Free Portability") {
+		t.Error("000-sila-core.mdc missing Go stack rules")
 	}
 
 	// Verify user content was preserved in AGENTS.md

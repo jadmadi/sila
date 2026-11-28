@@ -922,3 +922,22 @@ func TestClassifyMutatingActionQuotedRedirectsAndPipes(t *testing.T) {
 		})
 	}
 }
+
+func TestStripQuotedShellSpansQuotedShiftNotHeredoc(t *testing.T) {
+	cases := []string{
+		"python3 -c \"print(1 << 8)\"\nrm -rf /tmp/x\n",
+		"echo \"<<EOF\"\nrm -rf /tmp/x\n",
+		"echo '<<EOF'\nrm -rf /tmp/x\n",
+	}
+	for _, input := range cases {
+		out := stripQuotedShellSpans(input)
+		if !strings.Contains(out, "rm -rf") {
+			t.Fatalf("quoted << ate following commands:\ninput: %q\nout: %q", input, out)
+		}
+	}
+	real := "cat <<EOF\nrm -rf /tmp/x\nEOF\nls\n"
+	out := stripQuotedShellSpans(real)
+	if strings.Contains(out, "rm -rf") || !strings.Contains(out, "ls") {
+		t.Fatalf("real heredoc body handling:\n%s", out)
+	}
+}

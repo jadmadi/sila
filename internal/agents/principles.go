@@ -1,7 +1,11 @@
 package agents
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -111,23 +115,23 @@ func CanonicalMemoryLoop() string {
 AI coding agents MUST actively use Sila's 9-verb continuity toolchain during development:
 
 1. **Instant Pre-Search (` + "`sila recall \"<symptom or error>\"`" + `)**:
-   Before guessing, hallucinating, or initiating expensive external web searches, agents MUST run ` + "`sila recall \"<symptom or error>\"`" + ` to check if the problem was previously solved in this or any registered project.
+   Before guessing or searching the web, run ` + "`sila recall \"<symptom or error>\"`" + ` to check prior resolutions in this or any registered project.
 2. **Upstream Specification Grounding (` + "`sila doc search <query>`" + `)**:
-   Before writing integrations, scaffolding architectures, or changing external dependencies, agents MUST query ` + "`sila doc search <query>`" + ` to ground decisions in authoritative local docs.
+   Before integrations, scaffolding, or dependency changes, query ` + "`sila doc search <query>`" + ` for authoritative local docs.
 3. **Durable Invariants Capture (` + "`sila memo \"<directive>\" --files=...`" + `)**:
-   When an architectural boundary, policy invariant, or non-negotiable rule is decided, agents MUST persist it via ` + "`sila memo \"<directive>\" --files=...`" + `.
+   When a boundary, invariant, or non-negotiable rule is decided, persist it via ` + "`sila memo \"<directive>\" --files=...`" + `.
 4. **Empirical Bug-Fix Recording (` + "`sila lesson \"<symptom>\" --cause=\"...\" --fix=\"...\" --files=...`" + `)**:
-   When resolving a non-trivial bug, race condition, or edge-case failure, agents MUST record a structured lesson via ` + "`sila lesson \"<symptom>\" --cause=\"...\" --fix=\"...\" --files=...`" + `.
+   When solving a non-trivial bug, race, or edge case, record a lesson via ` + "`sila lesson \"<symptom>\" --cause=\"...\" --fix=\"...\" --files=...`" + `.
 5. **Architectural Pattern Recording (` + "`sila case \"<intent>\" --approach=\"...\" --invariant=\"...\" --files=...`" + `)**:
-   When introducing a structural design pattern, module seam, or system abstraction, agents MUST record a case via ` + "`sila case \"<intent>\" --approach=\"...\" --invariant=\"...\" --files=...`" + `.
+   When introducing a pattern, seam, or abstraction, record a case via ` + "`sila case \"<intent>\" --approach=\"...\" --invariant=\"...\" --files=...`" + `.
 6. **Cryptographic Grounding Verification (` + "`sila facts verify`" + `)**:
-   Before declaring a task or goal complete, agents MUST run ` + "`sila facts verify`" + ` to ensure all referenced files and dependencies exist on disk.
+   Before closing a task, run ` + "`sila facts verify`" + ` to ensure referenced files exist on disk.
 7. **Context Priming (` + "`sila prime`" + `)**:
-   At the start of every session or task, agents run ` + "`sila prime`" + ` to load active context, ongoing goals, and architectural constraints.
+   At every task start, run ` + "`sila prime`" + ` for context, goals, and constraints.
 8. **Deterministic Quality Gate (` + "`sila gate`" + `)**:
-   Before committing, agents MUST run ` + "`sila gate`" + ` (or ` + "`sila gate --pre-commit`" + `) to execute automated deterministic sentries, race detection, and style checks.
+   Before committing, run ` + "`sila gate`" + ` (or ` + "`sila gate --pre-commit`" + `) for sentries, race detection, and style checks.
 9. **Structured Session Handoff (` + "`sila handoff \"<summary>\" --open=\"...\"`" + `)**:
-   At the end of every work session, agents MUST persist progress, unblocked next steps, and open questions via ` + "`sila handoff \"<summary>\" --open=\"...\"`" + `.
+   At session end, persist progress and open questions via ` + "`sila handoff \"<summary>\" --open=\"...\"`" + `.
 
 ` + SpecialistRoutingSection
 }
@@ -231,15 +235,12 @@ func (p *PrinciplesPack) RenderMarkdown() string {
 	sb.WriteString(strings.TrimSpace(p.MemoryLoop))
 	sb.WriteString("\n\n")
 
-	rules := StackRules(p.TechStack)
+	// Stack rules are owned by CompileProjectManagedBlock. Repeating them here
+	// doubled the 24 KB rule budget, so only explicit custom rules render.
 	if len(p.CustomRules) > 0 {
-		rules = append(rules, p.CustomRules...)
-	}
-
-	if len(rules) > 0 {
 		sb.WriteString("---\n\n")
-		sb.WriteString(fmt.Sprintf("## Stack-Specific Invariants (%s)\n\n", strings.Title(p.TechStack)))
-		for _, r := range rules {
+		sb.WriteString("## Project-Specific Invariants\n\n")
+		for _, r := range p.CustomRules {
 			sb.WriteString(fmt.Sprintf("- %s\n", r))
 		}
 		sb.WriteString("\n")
@@ -319,4 +320,67 @@ func InjectPrinciples(existing, renderedBody string) string {
 		return block + "\n"
 	}
 	return strings.TrimRight(existing, "\n") + "\n\n" + block + "\n"
+}
+
+// GoDependencyAllowlist reads .sila/stack.json and returns the Go dependency
+// allowlist. Unknown keys are rejected so a typo cannot silently disable the
+// standard-library rule.
+func GoDependencyAllowlist(repoRoot string) ([]string, error) {
+	if strings.TrimSpace(repoRoot) == "" {
+		return nil, nil
+	}
+	path := filepath.Join(repoRoot, ".sila", "stack.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var cfg struct {
+		Go struct {
+			DependencyAllowlist []string `json:"dependency_allowlist"`
+		} `json:"go"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("parse .sila/stack.json: %w", err)
+	}
+	var out []string
+	for _, d := range cfg.Go.DependencyAllowlist {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			continue
+		}
+		if strings.ContainsAny(d, " \t\n") {
+			return nil, fmt.Errorf("dependency allowlist entry %q must not contain spaces", d)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// StackRulesForRepo applies repository stack configuration to the base rules.
+// It currently changes only the Go standard-library rule.
+func StackRulesForRepo(stack, repoRoot string) ([]string, error) {
+	rules := StackRules(stack)
+	norm := strings.ToLower(strings.TrimSpace(stack))
+	if norm != "go" && norm != "golang" {
+		return rules, nil
+	}
+	allow, err := GoDependencyAllowlist(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	if len(allow) == 0 {
+		return rules, nil
+	}
+	for i, r := range rules {
+		if strings.HasPrefix(r, "1. Code Review & Hygiene:") {
+			rules[i] = fmt.Sprintf("1. Code Review & Hygiene: standard library first; allowlisted third-party dependencies: %s; Pure-Go CGO-Free Portability with CGO_ENABLED=0, and hard file ceilings under 1,000 LOC.", strings.Join(allow, ", "))
+			break
+		}
+	}
+	return rules, nil
 }

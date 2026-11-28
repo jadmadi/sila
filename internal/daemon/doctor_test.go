@@ -52,3 +52,18 @@ func TestDoctorForeignProcessNeverSignalled(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleMCPActionsGuards(t *testing.T) {
+	uid := os.Getuid()
+	procs := []Proc{
+		{PID: 42, UID: uid, Exe: "/usr/local/bin/sila (deleted)", Args: []string{"sila", "mcp"}},
+		{PID: 43, UID: uid, Exe: "/usr/local/bin/sila", Args: []string{"sila", "mcp"}},
+		{PID: 44, UID: uid, Exe: "/usr/local/bin/other (deleted)", Args: []string{"other", "mcp"}},
+		{PID: 1, UID: uid, Exe: "/usr/local/bin/sila (deleted)", Args: []string{"sila", "mcp"}},
+		{PID: os.Getpid(), UID: uid, Exe: "/usr/local/bin/sila (deleted)", Args: []string{"sila", "mcp"}},
+	}
+	got := staleMCPActions(procs)
+	if len(got) != 1 || got[0].PID != 42 {
+		t.Fatalf("stale actions = %+v, want only pid 42", got)
+	}
+}

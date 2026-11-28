@@ -8,12 +8,13 @@ import (
 
 // BlastRadiusResult is the reverse-reachability result for one target.
 type BlastRadiusResult struct {
-	Target   string         `json:"target"`
-	Depth    int            `json:"depth"`
-	Impacted []ImpactedNode `json:"impacted"`
-	Stale    bool           `json:"stale,omitempty"`
-	GraphAge string         `json:"graph_age,omitempty"`
-	BuiltAt  string         `json:"built_at,omitempty"`
+	Target        string         `json:"target"`
+	Depth         int            `json:"depth"`
+	Impacted      []ImpactedNode `json:"impacted"`
+	TotalImpacted int            `json:"total_impacted,omitempty"`
+	Stale         bool           `json:"stale,omitempty"`
+	GraphAge      string         `json:"graph_age,omitempty"`
+	BuiltAt       string         `json:"built_at,omitempty"`
 }
 
 // ImpactedNode is one caller, test, goal, decision, or memory record affected

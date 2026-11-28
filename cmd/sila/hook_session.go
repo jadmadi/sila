@@ -73,7 +73,11 @@ func runHookSessionStart(ui render.UI, st *store.Store, project, cwd, sessionID,
 	}
 	sessionID = id.SessionID
 	receipt.SessionID = sessionID
-	if goal := os.Getenv("SILA_ACTIVE_GOAL"); goal != "" {
+	goal := strings.TrimSpace(os.Getenv("SILA_ACTIVE_GOAL"))
+	if goal == "" {
+		goal = goals.ResolveSessionActiveGoal(cwd, id.SessionID)
+	}
+	if goal != "" {
 		root := cwd
 		if claim, claimErr := readGoalClaim(root, goal); claimErr == nil && claim != nil && sameSessionClaim(claim, id.SessionID, id.Agent) {
 			if cl, focusErr := goals.FocusGoal(root, goal, id.Agent, "", id.SessionID, false); focusErr == nil {

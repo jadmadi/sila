@@ -154,19 +154,27 @@ type BaselineRecord struct {
 	GoalSlug    string    `json:"goal_slug"`
 	PatchID     string    `json:"patch_id"`
 	BaseRef     string    `json:"base_ref"`
+	MergeBase   string    `json:"merge_base,omitempty"`
 	RecordedAt  time.Time `json:"recorded_at"`
 	CertifiedBy string    `json:"certified_by,omitempty"`
 }
 
+// RebaseDriftOptions configures CheckRebaseDriftWithOptions behavior.
+type RebaseDriftOptions struct {
+	ReadOnly bool
+}
+
 // RebaseDriftReport records the status of semantic rebase drift detection for a goal.
 type RebaseDriftReport struct {
-	GoalSlug       string `json:"goal_slug"`
-	BaselinePatch  string `json:"baseline_patch"`
-	CurrentPatch   string `json:"current_patch"`
-	DriftDetected  bool   `json:"drift_detected"`
-	ReTestRequired bool   `json:"re_test_required"`
-	ReTestPassed   bool   `json:"re_test_passed"`
-	Detail         string `json:"detail"`
+	GoalSlug          string `json:"goal_slug"`
+	BaselinePatch     string `json:"baseline_patch"`
+	CurrentPatch      string `json:"current_patch"`
+	BaselineMergeBase string `json:"baseline_merge_base,omitempty"`
+	CurrentMergeBase  string `json:"current_merge_base,omitempty"`
+	DriftDetected     bool   `json:"drift_detected"`
+	ReTestRequired    bool   `json:"re_test_required"`
+	ReTestPassed      bool   `json:"re_test_passed"`
+	Detail            string `json:"detail"`
 }
 
 // BaselinePatchPath returns the filepath where a goal's patch-id baseline is recorded.
@@ -195,8 +203,8 @@ func LoadBaselinePatch(rootDir, goalSlug string) (*BaselineRecord, error) {
 	return &rec, nil
 }
 
-// StoreBaselinePatch saves the baseline record for a goal.
-func StoreBaselinePatch(rootDir, goalSlug, patchID, baseRef, certifiedBy string) (*BaselineRecord, error) {
+// StoreBaselinePatchWithMergeBase saves the baseline record (including merge-base SHA) for a goal.
+func StoreBaselinePatchWithMergeBase(rootDir, goalSlug, patchID, baseRef, mergeBase, certifiedBy string) (*BaselineRecord, error) {
 	if goalSlug == "" {
 		return nil, fmt.Errorf("goal slug is required")
 	}
@@ -204,6 +212,7 @@ func StoreBaselinePatch(rootDir, goalSlug, patchID, baseRef, certifiedBy string)
 		GoalSlug:    goalSlug,
 		PatchID:     patchID,
 		BaseRef:     baseRef,
+		MergeBase:   mergeBase,
 		RecordedAt:  time.Now().UTC(),
 		CertifiedBy: certifiedBy,
 	}
@@ -221,12 +230,24 @@ func StoreBaselinePatch(rootDir, goalSlug, patchID, baseRef, certifiedBy string)
 	return rec, nil
 }
 
+// StoreBaselinePatch saves the baseline record for a goal.
+func StoreBaselinePatch(rootDir, goalSlug, patchID, baseRef, certifiedBy string) (*BaselineRecord, error) {
+	return StoreBaselinePatchWithMergeBase(rootDir, goalSlug, patchID, baseRef, "", certifiedBy)
+}
+
 // TestRunner is a function type for running the test suite when re-testing is needed.
 type TestRunner func(ctx context.Context, rootDir string) (bool, string, error)
 
 // CheckRebaseDrift inspects whether the patch-id against trunk merge-base has drifted
-// from the recorded baseline. If divergence occurs, it triggers testRunner to verify semantic safety.
+// from the recorded baseline. If divergence occurs across a changed merge-base, it triggers
+// testRunner to verify semantic safety.
 func CheckRebaseDrift(ctx context.Context, rootDir, goalSlug, baseBranch string, testRunner TestRunner) (*RebaseDriftReport, error) {
+	return CheckRebaseDriftWithOptions(ctx, rootDir, goalSlug, baseBranch, testRunner, RebaseDriftOptions{ReadOnly: false})
+}
+
+// CheckRebaseDriftWithOptions inspects semantic rebase drift with optional read-only mode
+// (preventing baseline.json mutations before all blocking gate checks pass).
+func CheckRebaseDriftWithOptions(ctx context.Context, rootDir, goalSlug, baseBranch string, testRunner TestRunner, opts RebaseDriftOptions) (*RebaseDriftReport, error) {
 	if goalSlug == "" {
 		return &RebaseDriftReport{Detail: "no goal specified"}, nil
 	}
@@ -238,8 +259,9 @@ func CheckRebaseDrift(ctx context.Context, rootDir, goalSlug, baseBranch string,
 
 	if !patchRes.HasDiff {
 		return &RebaseDriftReport{
-			GoalSlug: goalSlug,
-			Detail:   "clean worktree: no diff against merge base",
+			GoalSlug:         goalSlug,
+			CurrentMergeBase: patchRes.MergeBase,
+			Detail:           "clean worktree: no diff against merge base",
 		}, nil
 	}
 
@@ -250,37 +272,71 @@ func CheckRebaseDrift(ctx context.Context, rootDir, goalSlug, baseBranch string,
 
 	// 1. Initial baseline recording
 	if baseline == nil || baseline.PatchID == "" {
-		_, err := StoreBaselinePatch(rootDir, goalSlug, patchRes.PatchID, patchRes.BaseRef, "initial-certification")
-		if err != nil {
-			return nil, fmt.Errorf("store baseline patch: %w", err)
+		detail := "baseline patch-id pending clean gate"
+		if !opts.ReadOnly {
+			_, err := StoreBaselinePatchWithMergeBase(rootDir, goalSlug, patchRes.PatchID, patchRes.BaseRef, patchRes.MergeBase, "initial-certification")
+			if err != nil {
+				return nil, fmt.Errorf("store baseline patch: %w", err)
+			}
+			detail = "baseline patch-id recorded"
 		}
 		return &RebaseDriftReport{
-			GoalSlug:      goalSlug,
-			BaselinePatch: patchRes.PatchID,
-			CurrentPatch:  patchRes.PatchID,
-			DriftDetected: false,
-			Detail:        "baseline patch-id recorded",
+			GoalSlug:          goalSlug,
+			BaselinePatch:     patchRes.PatchID,
+			CurrentPatch:      patchRes.PatchID,
+			BaselineMergeBase: patchRes.MergeBase,
+			CurrentMergeBase:  patchRes.MergeBase,
+			DriftDetected:     false,
+			Detail:            detail,
 		}, nil
 	}
 
 	// 2. Exact match: no drift
 	if baseline.PatchID == patchRes.PatchID {
+		if !opts.ReadOnly && patchRes.MergeBase != "" && baseline.MergeBase != patchRes.MergeBase {
+			if _, err := StoreBaselinePatchWithMergeBase(rootDir, goalSlug, patchRes.PatchID, patchRes.BaseRef, patchRes.MergeBase, "merge-base-fast-forward"); err != nil {
+				return nil, fmt.Errorf("store baseline patch: %w", err)
+			}
+		}
 		return &RebaseDriftReport{
-			GoalSlug:      goalSlug,
-			BaselinePatch: baseline.PatchID,
-			CurrentPatch:  patchRes.PatchID,
-			DriftDetected: false,
-			Detail:        "patch-id matches baseline",
+			GoalSlug:          goalSlug,
+			BaselinePatch:     baseline.PatchID,
+			CurrentPatch:      patchRes.PatchID,
+			BaselineMergeBase: baseline.MergeBase,
+			CurrentMergeBase:  patchRes.MergeBase,
+			DriftDetected:     false,
+			Detail:            "patch-id matches baseline",
 		}, nil
 	}
 
-	// 3. Drift detected: trigger re-test loop
+	// 3. Same MergeBase local iteration: trunk has not advanced, so local edits are not rebase drift
+	if baseline.MergeBase != "" && patchRes.MergeBase != "" && baseline.MergeBase == patchRes.MergeBase {
+		if !opts.ReadOnly {
+			if _, err := StoreBaselinePatchWithMergeBase(rootDir, goalSlug, patchRes.PatchID, patchRes.BaseRef, patchRes.MergeBase, "local-iteration"); err != nil {
+				return nil, fmt.Errorf("store baseline patch: %w", err)
+			}
+		}
+		return &RebaseDriftReport{
+			GoalSlug:          goalSlug,
+			BaselinePatch:     baseline.PatchID,
+			CurrentPatch:      patchRes.PatchID,
+			BaselineMergeBase: baseline.MergeBase,
+			CurrentMergeBase:  patchRes.MergeBase,
+			DriftDetected:     false,
+			ReTestRequired:    false,
+			Detail:            "local patch updated on unchanged merge-base (no trunk rebase drift)",
+		}, nil
+	}
+
+	// 4. True trunk rebase/merge drift (or legacy baseline without MergeBase): trigger re-test loop
 	rep := &RebaseDriftReport{
-		GoalSlug:       goalSlug,
-		BaselinePatch:  baseline.PatchID,
-		CurrentPatch:   patchRes.PatchID,
-		DriftDetected:  true,
-		ReTestRequired: true,
+		GoalSlug:          goalSlug,
+		BaselinePatch:     baseline.PatchID,
+		CurrentPatch:      patchRes.PatchID,
+		BaselineMergeBase: baseline.MergeBase,
+		CurrentMergeBase:  patchRes.MergeBase,
+		DriftDetected:     true,
+		ReTestRequired:    true,
 	}
 
 	if testRunner == nil {
@@ -290,10 +346,12 @@ func CheckRebaseDrift(ctx context.Context, rootDir, goalSlug, baseBranch string,
 	passed, _, testErr := testRunner(ctx, rootDir)
 	if passed && testErr == nil && ctx.Err() == nil {
 		rep.ReTestPassed = true
-		// Automatically refresh baseline on verified passing re-test
-		_, err := StoreBaselinePatch(rootDir, goalSlug, patchRes.PatchID, patchRes.BaseRef, "re-test-certified")
-		if err != nil {
-			return nil, fmt.Errorf("store baseline patch: %w", err)
+		if !opts.ReadOnly {
+			// Automatically refresh baseline on verified passing re-test
+			_, err := StoreBaselinePatchWithMergeBase(rootDir, goalSlug, patchRes.PatchID, patchRes.BaseRef, patchRes.MergeBase, "re-test-certified")
+			if err != nil {
+				return nil, fmt.Errorf("store baseline patch: %w", err)
+			}
 		}
 		baseShort := baseline.PatchID
 		if len(baseShort) > 12 {
@@ -303,7 +361,11 @@ func CheckRebaseDrift(ctx context.Context, rootDir, goalSlug, baseBranch string,
 		if len(currShort) > 12 {
 			currShort = currShort[:12]
 		}
-		rep.Detail = fmt.Sprintf("semantic rebase drift detected (%s -> %s); automated re-test passed, baseline updated", baseShort, currShort)
+		if opts.ReadOnly {
+			rep.Detail = fmt.Sprintf("semantic rebase drift detected (%s -> %s); automated re-test passed, baseline pending clean gate", baseShort, currShort)
+		} else {
+			rep.Detail = fmt.Sprintf("semantic rebase drift detected (%s -> %s); automated re-test passed, baseline updated", baseShort, currShort)
+		}
 		return rep, nil
 	}
 

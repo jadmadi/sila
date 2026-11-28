@@ -2,7 +2,9 @@ package goals
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -269,5 +271,97 @@ func TestLegacyCertifyCompatibility(t *testing.T) {
 	}
 	if !cert2.Verified || cert2.FactsPassed != 1 || cert2.FactsTotal != 1 {
 		t.Errorf("unexpected certification for results: %+v", cert2)
+	}
+}
+
+func TestCertifyRejectsMissingImplementationCommit(t *testing.T) {
+	prev := markdownEvidenceVerifier
+	t.Cleanup(func() { SetMarkdownEvidenceVerifier(prev) })
+	SetMarkdownEvidenceVerifier(func(rootDir, slug, evidencePath string, data []byte) error {
+		if !strings.Contains(string(data), "Verdict: PASS") {
+			return errors.New("EVIDENCE_VERDICT_REQUIRED: missing verdict")
+		}
+		return nil
+	})
+
+	runGit := func(t *testing.T, dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	cases := []struct {
+		name          string
+		commitSubject string
+		evidenceKind  string
+	}{
+		{
+			name:          "no attributed commit (legacy facts)",
+			commitSubject: "chore: unrelated initial commit",
+			evidenceKind:  "legacy_json",
+		},
+		{
+			name:          "no attributed commit (markdown evidence)",
+			commitSubject: "chore: unrelated initial commit",
+			evidenceKind:  "markdown",
+		},
+		{
+			name:          "docs-only registration commit (legacy facts)",
+			commitSubject: "docs(goals): register missing-impl-commit (goals/missing-impl-commit/goal.md)",
+			evidenceKind:  "legacy_json",
+		},
+		{
+			name:          "docs-only registration commit (markdown evidence)",
+			commitSubject: "docs(goals): register missing-impl-commit (goals/missing-impl-commit/goal.md)",
+			evidenceKind:  "markdown",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			slug := "missing-impl-commit"
+			dir, goalDir := setupTestGoalWithClaim(t, slug)
+
+			evFile := filepath.Join(goalDir, "evidence.json")
+			if tc.evidenceKind == "markdown" {
+				evFile = filepath.Join(goalDir, "evidence.md")
+				if err := os.WriteFile(evFile, []byte("# Evidence\n\nVerdict: PASS\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.WriteFile(evFile, []byte(`{"facts":[{"id":"f1","passed":true,"verified":true}]}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			runGit(t, dir, "init", "-q")
+			runGit(t, dir, "config", "user.email", "tester@example.com")
+			runGit(t, dir, "config", "user.name", "Tester")
+			runGit(t, dir, "add", ".")
+			runGit(t, dir, "commit", "-qm", tc.commitSubject)
+
+			cert, err := CertifyGoalWithOptions(dir, slug, evFile, "@reviewer", "attempted certify", CertifyOptions{})
+			if err == nil {
+				t.Fatalf("expected NO_IMPLEMENTATION_COMMIT error, got success: %+v", cert)
+			}
+			if !strings.Contains(err.Error(), "NO_IMPLEMENTATION_COMMIT:") {
+				t.Fatalf("expected NO_IMPLEMENTATION_COMMIT: prefix, got: %v", err)
+			}
+			if fileExists(filepath.Join(goalDir, "certification.json")) {
+				t.Errorf("certification.json must not exist after NO_IMPLEMENTATION_COMMIT rejection")
+			}
+			if fileExists(filepath.Join(goalDir, "verification.json")) {
+				t.Errorf("verification.json must not exist after NO_IMPLEMENTATION_COMMIT rejection")
+			}
+			if !fileExists(filepath.Join(goalDir, "claim.json")) {
+				t.Errorf("claim.json must be preserved after rejection")
+			}
+			if !fileExists(filepath.Join(goalDir, ".claim.lock")) {
+				t.Errorf(".claim.lock must be preserved after rejection")
+			}
+		})
 	}
 }

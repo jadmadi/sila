@@ -1004,6 +1004,9 @@ func SynthesizeProbes(contract *StrippedContract, surface TargetSurface, targetB
 					if strings.Contains(cmdStr, "go test ") {
 						// A full race suite needs minutes, not seconds.
 						delivTimeout = 90 * time.Minute
+					} else if strings.Contains(cmdStr, "build.sh") || strings.Contains(cmdStr, "go build") {
+						// Cold-cache Go builds inside bwrap routinely exceed 30s.
+						delivTimeout = 5 * time.Minute
 					}
 					probes = append(probes, Probe{
 						ID:                  fmt.Sprintf("CLI-DELIV-%03d", i+1),

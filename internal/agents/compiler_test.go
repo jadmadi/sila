@@ -496,3 +496,45 @@ func TestCompileAndManagedBlockShareManagedBody(t *testing.T) {
 	}
 	t.Fatalf("managed body lengths diverge: full=%d block=%d", len(full), len(block))
 }
+
+func TestCompileGoStackDependencyAllowlist(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".sila"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stackFile := `{"go":{"dependency_allowlist":["go-fuse","flatbuffers"]}}`
+	if err := os.WriteFile(filepath.Join(root, ".sila", "stack.json"), []byte(stackFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	compiler := NewCompiler(root)
+	out, err := compiler.Compile(CompileOptions{RepoRoot: root, Stack: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "allowlisted third-party dependencies: go-fuse, flatbuffers") {
+		t.Fatalf("allowlist rule missing:\n%s", out)
+	}
+	if strings.Contains(out, "zero third-party dependencies") {
+		t.Fatalf("zero-dependency rule must be replaced when an allowlist exists:\n%s", out)
+	}
+
+	plain := t.TempDir()
+	out, err = NewCompiler(plain).Compile(CompileOptions{RepoRoot: plain, Stack: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "zero third-party dependencies") {
+		t.Fatalf("no-config repo must keep the zero-dependency rule:\n%s", out)
+	}
+
+	bad := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(bad, ".sila"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bad, ".sila", "stack.json"), []byte(`{"go":{"dependency_allowlist":["x"],"typo":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewCompiler(bad).Compile(CompileOptions{RepoRoot: bad, Stack: "go"}); err == nil {
+		t.Fatal("unknown stack.json keys must be rejected")
+	}
+}

@@ -374,3 +374,88 @@ func TestNeedsCFGitFilterSkipsNonGitDirWithGitattributes(t *testing.T) {
 		t.Fatal("expected NeedsCFGitFilter=false in non-git directory once .gitattributes has filter=cfclean")
 	}
 }
+
+func TestBuildPlanDetectsMovedRepository(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "heal.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	oldParent := filepath.Join(root, "old-location")
+	child := filepath.Join(oldParent, "repo")
+	if err := os.MkdirAll(filepath.Join(child, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := st.EnsureProject(oldParent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childProj, err := st.EnsureProject(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before, _ := st.Projects()
+	plan, err := BuildPlan(st, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := st.Projects()
+	if len(before) != len(after) {
+		t.Fatalf("BuildPlan mutated registrations: before=%d after=%d", len(before), len(after))
+	}
+
+	var step *Step
+	for i := range plan.Steps {
+		if plan.Steps[i].ID == "moved-repo" {
+			step = &plan.Steps[i]
+			break
+		}
+	}
+	if step == nil {
+		t.Fatalf("expected a moved-repo step, got %+v", plan.Steps)
+	}
+	if step.Automatic {
+		t.Fatal("moving a registration must stay a judgment step")
+	}
+	want := "sila projects merge " + childProj.ID + " " + parent.ID + " --force"
+	if step.Command != want {
+		t.Fatalf("command = %q, want %q", step.Command, want)
+	}
+}
+
+func TestBuildPlanMovedRepositoryRequiresOneGitChild(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "heal.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	oldParent := filepath.Join(root, "old-location")
+	child := filepath.Join(oldParent, "repo")
+	other := filepath.Join(oldParent, "other")
+	for _, dir := range []string{filepath.Join(child, ".git"), filepath.Join(other, ".git")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.EnsureProject(oldParent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EnsureProject(child); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := BuildPlan(st, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range plan.Steps {
+		if step.ID == "moved-repo" {
+			t.Fatalf("two git children must not produce a moved-repo step: %+v", step)
+		}
+	}
+}

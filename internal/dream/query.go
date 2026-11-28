@@ -4,16 +4,111 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jadmadi/sila/internal/store"
 )
 
+// TokenizeQueryTerms splits query into normalized search terms while stripping
+// standalone boolean operators (OR, AND, NOT), trimming outer punctuation, and
+// deduplicating lowercase terms in order of first appearance.
+func TokenizeQueryTerms(query string) []string {
+	rawTokens := strings.Fields(query)
+	if len(rawTokens) == 0 {
+		return nil
+	}
+	type candidate struct {
+		lower     string
+		isOpLower bool
+	}
+	var cands []candidate
+	hasNonOp := false
+	for _, raw := range rawTokens {
+		if raw == "OR" || raw == "AND" || raw == "NOT" {
+			continue
+		}
+		trimmed := strings.Trim(raw, "\"'(),;:!?[]{}<>")
+		if trimmed == "" || trimmed == "OR" || trimmed == "AND" || trimmed == "NOT" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		isOp := lower == "or" || lower == "and" || lower == "not"
+		if !isOp {
+			hasNonOp = true
+		}
+		cands = append(cands, candidate{lower: lower, isOpLower: isOp})
+	}
+	if !hasNonOp {
+		return nil
+	}
+	seen := make(map[string]bool, len(cands))
+	var out []string
+	for _, c := range cands {
+		if c.isOpLower {
+			continue
+		}
+		if seen[c.lower] {
+			continue
+		}
+		seen[c.lower] = true
+		out = append(out, c.lower)
+	}
+	return out
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+
+func containsWordBoundary(haystackLower, needleLower string) bool {
+	if needleLower == "" {
+		return false
+	}
+	start := 0
+	for start <= len(haystackLower)-len(needleLower) {
+		idx := strings.Index(haystackLower[start:], needleLower)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(needleLower)
+		leftOK := pos == 0
+		if !leftOK {
+			prev, _ := utf8.DecodeLastRuneInString(haystackLower[:pos])
+			leftOK = !isWordRune(prev)
+		}
+		rightOK := end == len(haystackLower)
+		if !rightOK {
+			next, _ := utf8.DecodeRuneInString(haystackLower[end:])
+			rightOK = !isWordRune(next)
+		}
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + 1
+	}
+	return false
+}
+
 // MatchScore counts how many of terms appear (case-insensitive) in the claim.
+// Short ASCII terms (<= 3 bytes) require word-boundary alignment so tokens like
+// "or" do not match inside "for", "store", "error", or "worker".
 func MatchScore(f store.Fact, terms []string) int {
 	claim := strings.ToLower(f.Claim)
 	n := 0
 	for _, t := range terms {
-		if t != "" && strings.Contains(claim, strings.ToLower(t)) {
+		tl := strings.ToLower(strings.TrimSpace(t))
+		if tl == "" {
+			continue
+		}
+		if len(tl) <= 3 && utf8.RuneCountInString(tl) == len(tl) {
+			if containsWordBoundary(claim, tl) {
+				n++
+			}
+			continue
+		}
+		if strings.Contains(claim, tl) {
 			n++
 		}
 	}

@@ -290,7 +290,7 @@ func statusIconForCrewmate(status crew.CrewmateStatus) string {
 func runCrewSentinel(ui render.UI, mgr *crew.CrewManager, jsonOut, toonOut bool, args []string) {
 	fs := flag.NewFlagSet("sila crew sentinel", flag.ExitOnError)
 	watch := fs.Bool("watch", false, "run continuous dual-cron supervision watch loop")
-	maxRetries := fs.Int("max-retries", 3, "maximum victory audit retries before halting runaway recursion")
+	maxRetries := fs.Int("max-retries", crew.DefaultMaxReviewRetries, "maximum victory audit retries before halting runaway recursion")
 	agent := fs.String("auditor", "victory-auditor", "isolated victory auditor identifier")
 	fs.Parse(args)
 
@@ -565,7 +565,7 @@ func printCrewHelp(ui render.UI) {
 	fmt.Fprintln(os.Stderr, "  sila crew status <id>                              Show detailed status of one crewmate")
 	fmt.Fprintln(os.Stderr, "  sila crew kill <id>                                Terminate crewmate, kill tmux window, clean up worktree")
 	fmt.Fprintln(os.Stderr, "  sila crew supervise [--toon|--json]                Run one zero-token supervision pass over all crewmates")
-	fmt.Fprintln(os.Stderr, "  sila crew sentinel [--watch] [--max-retries=3]     Run Sentinel dual-cron supervision and isolated victory auditing")
+	fmt.Fprintln(os.Stderr, "  sila crew sentinel [--watch] [--max-retries=2]     Run Sentinel dual-cron supervision and isolated victory auditing")
 	fmt.Fprintln(os.Stderr, "  sila crew plan-lanes <N> [--brief=file] [--json]   Partition tasks into conflict-free lanes")
 	fmt.Fprintln(os.Stderr, "  sila crew prune [--dry-run] [--force] [--json]     Safely prune dead crew resources and provably dead locks")
 	fmt.Fprintln(os.Stderr)

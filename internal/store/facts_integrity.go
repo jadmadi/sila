@@ -123,21 +123,23 @@ type FileGroundingSummary struct {
 
 // ChainAuditResult represents the verification report of the hash-chained fact ledger.
 type ChainAuditResult struct {
-	TotalBlocks      int                    `json:"total_blocks"`
-	VerifiedBlocks   int                    `json:"verified_blocks"`
-	LegacyBlocks     int                    `json:"legacy_blocks"`
-	GenesisHash      string                 `json:"genesis_hash"`
-	TipHash          string                 `json:"tip_hash"`
-	Intact           bool                   `json:"intact"`
-	Violations       []string               `json:"violations,omitempty"`
-	IncidentCount    int                    `json:"incident_count,omitempty"`
-	Incidents        []FactIncident         `json:"incidents,omitempty"`
-	DurationMs       int64                  `json:"duration_ms"`
-	Schema           string                 `json:"schema,omitempty"`
-	Summary          *VerifySummary         `json:"summary,omitempty"`
-	FirstDivergence  *VerifyFirstDivergence `json:"first_divergence,omitempty"`
-	ViolationDetails []VerifyViolation      `json:"violation_details,omitempty"`
-	Grounding        *FileGroundingSummary  `json:"grounding,omitempty"`
+	TotalBlocks          int                    `json:"total_blocks"`
+	VerifiedBlocks       int                    `json:"verified_blocks"`
+	LegacyBlocks         int                    `json:"legacy_blocks"`
+	GenesisHash          string                 `json:"genesis_hash"`
+	TipHash              string                 `json:"tip_hash"`
+	Intact               bool                   `json:"intact"`
+	ProjectScope         string                 `json:"project_scope,omitempty"`
+	OutOfScopeViolations int                    `json:"out_of_scope_violations,omitempty"`
+	Violations           []string               `json:"violations,omitempty"`
+	IncidentCount        int                    `json:"incident_count,omitempty"`
+	Incidents            []FactIncident         `json:"incidents,omitempty"`
+	DurationMs           int64                  `json:"duration_ms"`
+	Schema               string                 `json:"schema,omitempty"`
+	Summary              *VerifySummary         `json:"summary,omitempty"`
+	FirstDivergence      *VerifyFirstDivergence `json:"first_divergence,omitempty"`
+	ViolationDetails     []VerifyViolation      `json:"violation_details,omitempty"`
+	Grounding            *FileGroundingSummary  `json:"grounding,omitempty"`
 }
 
 // RecordFactIncident writes a durable record of an integrity violation or explicit rebaseline.
@@ -231,6 +233,7 @@ func (s *Store) verifyChain(projectSel string, explain bool) (*ChainAuditResult,
 		if p, err := s.ResolveScope(filterProject, ""); err == nil && p.ID != "" {
 			filterProject = p.ID
 		}
+		res.ProjectScope = filterProject
 	}
 
 	rowids := make([]int64, 0, 1024)
@@ -319,6 +322,12 @@ func (s *Store) verifyChain(projectSel string, explain bool) (*ChainAuditResult,
 
 		inScope := filterProject == "" || f.ProjectID == filterProject
 		if !inScope {
+			// Surface out-of-scope contamination without letting it decide the
+			// in-scope verdict. The stored hash remains the link target so a
+			// cross-project chain stays auditable.
+			if f.FactHash == "" || f.FactHash != ComputeFactHash(f, f.PrevHash) {
+				res.OutOfScopeViolations++
+			}
 			if f.FactHash != "" {
 				seenHashes[f.FactHash] = true
 			}
@@ -388,6 +397,161 @@ func (s *Store) verifyChain(projectSel string, explain bool) (*ChainAuditResult,
 	}
 	res.DurationMs = time.Since(start).Milliseconds()
 	return res, nil
+}
+
+// QuarantineReport summarizes a per-project corruption quarantine.
+type QuarantineReport struct {
+	ProjectID        string   `json:"project_id"`
+	DryRun           bool     `json:"dry_run"`
+	QuarantinedCount int      `json:"quarantined_count"`
+	QuarantinedIDs   []string `json:"quarantined_ids,omitempty"`
+	ResealedBlocks   int      `json:"resealed_blocks"`
+	NewTipHash       string   `json:"new_tip_hash,omitempty"`
+}
+
+// QuarantineCorruptFacts marks the named project's corrupt blocks as
+// quarantined, records forensic incident rows, and re-seals the chain forward
+// from the earliest modified rowid inside one transaction. It never deletes
+// facts. A dry run performs the same walk and rolls back.
+func (s *Store) QuarantineCorruptFacts(projectSel string, dryRun bool) (*QuarantineReport, error) {
+	projectSel = strings.TrimSpace(projectSel)
+	if projectSel == "" {
+		return nil, fmt.Errorf("project scope is required: pass --project=<id>")
+	}
+	if p, err := s.ResolveScope(projectSel, ""); err == nil && p.ID != "" {
+		projectSel = p.ID
+	}
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("begin quarantine transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rowids := make([]int64, 0, 1024)
+	idRows, err := tx.Query(`SELECT rowid FROM facts ORDER BY rowid ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query fact rowids: %w", err)
+	}
+	for idRows.Next() {
+		var id int64
+		if err := idRows.Scan(&id); err == nil {
+			rowids = append(rowids, id)
+		}
+	}
+	idRows.Close()
+
+	type factRow struct {
+		rowid int64
+		fact  Fact
+	}
+	rows, err := tx.Query(`SELECT ` + selectFactsFields + ` FROM facts ORDER BY rowid ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query facts for quarantine: %w", err)
+	}
+	all := make([]factRow, 0, len(rowids))
+	idx := 0
+	for rows.Next() {
+		f, err := scanFact(rows)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan fact in quarantine: %w", err)
+		}
+		rowid := int64(idx + 1)
+		if idx < len(rowids) {
+			rowid = rowids[idx]
+		}
+		idx++
+		all = append(all, factRow{rowid: rowid, fact: f})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate facts in quarantine: %w", err)
+	}
+	rows.Close()
+
+	type badRow struct {
+		rowid        int64
+		block        int
+		fact         Fact
+		computed     string
+		expectedPrev string
+	}
+	var badRows []badRow
+	expectedPrev := GenesisHash
+	for i, fr := range all {
+		f := fr.fact
+		computed := ComputeFactHash(f, f.PrevHash)
+		linkBroken := f.PrevHash != expectedPrev
+		digestBad := f.FactHash == "" || f.FactHash != computed
+		if f.ProjectID == projectSel && (linkBroken || digestBad) {
+			badRows = append(badRows, badRow{rowid: fr.rowid, block: i + 1, fact: f, computed: computed, expectedPrev: expectedPrev})
+		}
+		expectedPrev = f.FactHash
+	}
+
+	report := &QuarantineReport{ProjectID: projectSel, DryRun: dryRun}
+	for _, b := range badRows {
+		report.QuarantinedIDs = append(report.QuarantinedIDs, b.fact.ID)
+	}
+	report.QuarantinedCount = len(badRows)
+	if len(badRows) == 0 {
+		if len(all) > 0 {
+			report.NewTipHash = all[len(all)-1].fact.FactHash
+		} else {
+			report.NewTipHash = GenesisHash
+		}
+		return report, nil
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, b := range badRows {
+		if _, err := tx.Exec(
+			`UPDATE facts SET review_status='quarantined', stale_reason='quarantined by sila facts quarantine' WHERE id=?`,
+			b.fact.ID); err != nil {
+			return nil, fmt.Errorf("quarantine fact %s: %w", b.fact.ID, err)
+		}
+		if _, err := tx.Exec(`
+			INSERT OR IGNORE INTO fact_incidents(
+				id, fact_id, incident_type, stored_hash, computed_hash,
+				stored_prev_hash, expected_prev_hash, claim, details, created_at
+			) VALUES(?, ?, 'quarantine', ?, ?, ?, ?, ?, ?, ?)`,
+			"quarantine_"+b.fact.ID, b.fact.ID, b.fact.FactHash, b.computed,
+			b.fact.PrevHash, b.expectedPrev, b.fact.Claim,
+			fmt.Sprintf("block %d: quarantined after digest or prev-link failure", b.block), now); err != nil {
+			return nil, fmt.Errorf("record quarantine incident for %s: %w", b.fact.ID, err)
+		}
+	}
+
+	startIdx := 0
+	for i, fr := range all {
+		if fr.rowid == badRows[0].rowid {
+			startIdx = i
+			break
+		}
+	}
+	prev := GenesisHash
+	if startIdx > 0 {
+		prev = all[startIdx-1].fact.FactHash
+	}
+	for i := startIdx; i < len(all); i++ {
+		f := all[i].fact
+		newHash := ComputeFactHash(f, prev)
+		if _, err := tx.Exec(`UPDATE facts SET prev_hash=?, fact_hash=? WHERE rowid=?`, prev, newHash, all[i].rowid); err != nil {
+			return nil, fmt.Errorf("re-seal block %d: %w", i+1, err)
+		}
+		prev = newHash
+		report.ResealedBlocks++
+	}
+	report.NewTipHash = prev
+
+	if dryRun {
+		return report, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit quarantine: %w", err)
+	}
+	return report, nil
 }
 
 // AuditFileGrounding checks whether referenced repo_files exist on disk for the selected project.

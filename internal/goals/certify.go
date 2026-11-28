@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -31,11 +30,12 @@ type CertificationMemory struct {
 	Diagnostics  []string `json:"diagnostics,omitempty"`
 }
 
-// CertifyOptions controls optional memory-contract and session-independence enforcement.
+// CertifyOptions controls optional memory-contract, commit-attribution, and session-independence enforcement.
 type CertifyOptions struct {
-	NoMemory  bool
-	Reason    string
-	SessionID string
+	NoMemory         bool
+	Reason           string
+	SessionID        string
+	AllowUncommitted bool
 }
 
 // CertificationRecord captures an evidence-based goal certification.
@@ -72,105 +72,6 @@ var markdownEvidenceVerifier MarkdownEvidenceVerifier
 // SetMarkdownEvidenceVerifier installs the process-wide markdown verifier.
 func SetMarkdownEvidenceVerifier(v MarkdownEvidenceVerifier) {
 	markdownEvidenceVerifier = v
-}
-
-func normalizeAgentName(agent string) string {
-	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(agent), "@"))
-}
-
-// normalizeReceiptEvidencePath scrubs host-local absolute paths so certification.json
-// stores a portable repository-relative path (e.g., "goals/<slug>/evidence.md").
-func normalizeReceiptEvidencePath(rootDir, evPath string) string {
-	if evPath == "" {
-		return ""
-	}
-	if rootDir != "" {
-		absRoot, rErr := filepath.Abs(rootDir)
-		absEv, eErr := filepath.Abs(evPath)
-		if rErr == nil && eErr == nil {
-			if rel, relErr := filepath.Rel(absRoot, absEv); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
-				return filepath.ToSlash(rel)
-			}
-		}
-	}
-	slashed := filepath.ToSlash(filepath.Clean(evPath))
-	if idx := strings.Index(slashed, "/goals/"); idx >= 0 {
-		return slashed[idx+1:]
-	}
-	if idx := strings.Index(slashed, "/.sila/"); idx >= 0 {
-		return slashed[idx+1:]
-	}
-	if home := os.Getenv("HOME"); home != "" {
-		cleanHome := filepath.ToSlash(filepath.Clean(home))
-		if strings.HasPrefix(slashed, cleanHome+"/") {
-			return "~" + strings.TrimPrefix(slashed, cleanHome)
-		}
-	}
-	if filepath.IsAbs(evPath) {
-		return filepath.Base(evPath)
-	}
-	return slashed
-}
-
-// enforceProducerIndependence rejects certification or auditing by the agent
-// that implemented or claimed the goal.
-func enforceProducerIndependence(goalDir, agent, action string) error {
-	return enforceProducerSessionIndependence(goalDir, agent, "", action)
-}
-
-// enforceProducerSessionIndependence rejects certification or auditing when the
-// reviewer matches the producer agent or shares the same active session ID with
-// a named producer (blocking same-session --agent alias spoofing).
-func enforceProducerSessionIndependence(goalDir, agent, sessionID, action string) error {
-	cert := normalizeAgentName(agent)
-	if cert == "" {
-		return nil
-	}
-
-	type producerBinding struct {
-		agent   string
-		session string
-	}
-	var bindings []producerBinding
-	if data, err := os.ReadFile(filepath.Join(goalDir, "goal.md")); err == nil {
-		if isnad := ParseIsnadHeader(string(data)); isnad != nil && isnad.ImplementedBy != "" {
-			bindings = append(bindings, producerBinding{
-				agent:   isnad.ImplementedBy,
-				session: strings.TrimSpace(isnad.ImplementedSession),
-			})
-		}
-	}
-	if claim, err := readClaim(filepath.Join(goalDir, "claim.json")); err == nil && claim != nil {
-		cSess := strings.TrimSpace(claim.SessionID)
-		bindings = append(bindings,
-			producerBinding{agent: claim.Agent, session: cSess},
-			producerBinding{agent: claim.ClaimedBy, session: cSess},
-		)
-	}
-
-	for _, b := range bindings {
-		prod := normalizeAgentName(b.agent)
-		if prod == "" || prod == "agent" {
-			continue
-		}
-		if prod == cert {
-			return fmt.Errorf("self-audit prohibited: producer (%s) cannot %s own goal", prod, action)
-		}
-	}
-
-	sess := strings.TrimSpace(sessionID)
-	if sess != "" && cert != "agent" {
-		for _, b := range bindings {
-			prod := normalizeAgentName(b.agent)
-			if prod == "" || prod == "agent" {
-				continue
-			}
-			if b.session != "" && b.session == sess {
-				return fmt.Errorf("self-audit prohibited: session bleed detected: reviewer (%s) shares session (%s) with producer (%s)", cert, sess, prod)
-			}
-		}
-	}
-	return nil
 }
 
 // CertifyGoal certifies a goal from an evidence file (e.g. test log, verification report, facts-result.json).
@@ -248,6 +149,11 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 			return active, nil
 		}
 
+		commitSHA, err := resolveAttributedCommitSHA(rootDir, slug, opts.AllowUncommitted)
+		if err != nil {
+			return nil, err
+		}
+
 		cert := &CertificationRecord{
 			GoalSlug:           slug,
 			CertifiedAt:        time.Now().UTC(),
@@ -256,6 +162,7 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 			Note:               note,
 			Verified:           true,
 			EvidenceKind:       "structured_acceptance",
+			CommitSHA:          commitSHA,
 			MemoryRequired:     memory.Required,
 			MemoryVerified:     memory.Verified,
 			MemoryWaived:       memory.Waived,
@@ -269,9 +176,6 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 		if evidenceFile != "" {
 			cert.EvidenceFile = normalizeReceiptEvidencePath(rootDir, evidenceFile)
 		}
-		if headOut, err := exec.Command("git", "-C", rootDir, "rev-parse", "HEAD").Output(); err == nil {
-			cert.CommitSHA = strings.TrimSpace(string(headOut))
-		}
 
 		certBytes, err := json.MarshalIndent(cert, "", "  ")
 		if err != nil {
@@ -284,7 +188,10 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 		}
 
 		// Bind the certification to the content it covered.
-		_, _ = RecordVerification(rootDir, slug, LevelL2, "verify")
+		recordVerifiedPinPoints(rootDir, slug)
+		if _, err := RecordVerification(rootDir, slug, LevelL2, "verify"); err != nil {
+			return nil, fmt.Errorf("bind certification subject: %w", err)
+		}
 
 		// Release active claim only if verified closed in git history; otherwise retain claim.json and charter
 		releaseClaimLockIfClosed(rootDir, goalDir, slug)
@@ -329,7 +236,7 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 			memory.Waived = true
 			memory.WaiverReason = opts.Reason
 		} else {
-			diags := ValidateMemoryEvidence(slug, string(evData))
+			diags := ValidateMemoryEvidenceInDir(rootDir, slug, string(evData))
 			if len(diags) > 0 {
 				memory.Diagnostics = diags
 				return nil, fmt.Errorf("MEMORY_CERTIFICATION_BLOCKED: %s", strings.Join(diags, "; "))
@@ -347,7 +254,7 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 	}
 
 	if isMarkdownEvidenceFile(evPath) && !(filepath.Base(evPath) == "goal.md" && fileExists(filepath.Join(goalDir, "contract.json"))) {
-		return certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath, evData, agent, note, memory)
+		return certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath, evData, agent, note, memory, opts.AllowUncommitted)
 	}
 
 	trimmed := strings.TrimSpace(string(evData))
@@ -474,6 +381,11 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 		note = fmt.Sprintf("certified from legacy evidence: %s", filepath.Base(evPath))
 	}
 
+	commitSHA, err := resolveAttributedCommitSHA(rootDir, slug, opts.AllowUncommitted)
+	if err != nil {
+		return nil, err
+	}
+
 	cert := &CertificationRecord{
 		GoalSlug:           slug,
 		CertifiedAt:        time.Now().UTC(),
@@ -484,15 +396,13 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 		FactsPassed:        factsPassed,
 		FactsTotal:         factsTotal,
 		EvidenceKind:       "legacy_facts",
+		CommitSHA:          commitSHA,
 		MemoryRequired:     memory.Required,
 		MemoryVerified:     memory.Verified,
 		MemoryWaived:       memory.Waived,
 		MemoryWaiverReason: memory.WaiverReason,
 		MemoryDiagnostics:  memory.Diagnostics,
 		Memory:             memory,
-	}
-	if headOut, err := exec.Command("git", "-C", rootDir, "rev-parse", "HEAD").Output(); err == nil {
-		cert.CommitSHA = strings.TrimSpace(string(headOut))
 	}
 
 	certBytes, err := json.MarshalIndent(cert, "", "  ")
@@ -506,7 +416,10 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 	}
 
 	// Bind the evidence review to the content it covered.
-	_, _ = RecordVerification(rootDir, slug, LevelL1, "evidence")
+	recordVerifiedPinPoints(rootDir, slug)
+	if _, err := RecordVerification(rootDir, slug, LevelL1, "evidence"); err != nil {
+		return nil, fmt.Errorf("bind evidence subject: %w", err)
+	}
 
 	// Release active claim only if verified closed in git history; otherwise retain claim.json and charter
 	releaseClaimLockIfClosed(rootDir, goalDir, slug)
@@ -525,8 +438,9 @@ func isMarkdownEvidenceFile(path string) bool {
 }
 
 // certifyFromMarkdownEvidence validates a markdown review document through the
-// injected verifier, binds it to HEAD, and persists certification.json.
-func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []byte, agent, note string, memory *CertificationMemory) (*CertificationRecord, error) {
+// injected verifier, binds it to the attributed implementation commit (or
+// "pending" when allowUncommitted is set), and persists certification.json.
+func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []byte, agent, note string, memory *CertificationMemory, allowUncommitted bool) (*CertificationRecord, error) {
 	if len(data) > MaxMarkdownEvidenceSize {
 		return nil, fmt.Errorf("EVIDENCE_TOO_LARGE: evidence input exceeds 1MiB limit (%d bytes)", len(data))
 	}
@@ -534,6 +448,11 @@ func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []b
 		return nil, fmt.Errorf("EVIDENCE_FORMAT_UNSUPPORTED: markdown evidence verification is not configured")
 	}
 	if err := markdownEvidenceVerifier(rootDir, slug, evPath, data); err != nil {
+		return nil, err
+	}
+
+	commitSHA, err := resolveAttributedCommitSHA(rootDir, slug, allowUncommitted)
+	if err != nil {
 		return nil, err
 	}
 
@@ -555,15 +474,13 @@ func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []b
 		FactsPassed:        1,
 		FactsTotal:         1,
 		EvidenceKind:       "review_document",
+		CommitSHA:          commitSHA,
 		MemoryRequired:     memory.Required,
 		MemoryVerified:     memory.Verified,
 		MemoryWaived:       memory.Waived,
 		MemoryWaiverReason: memory.WaiverReason,
 		MemoryDiagnostics:  memory.Diagnostics,
 		Memory:             memory,
-	}
-	if headOut, err := exec.Command("git", "-C", rootDir, "rev-parse", "HEAD").Output(); err == nil {
-		cert.CommitSHA = strings.TrimSpace(string(headOut))
 	}
 
 	certBytes, err := json.MarshalIndent(cert, "", "  ")
@@ -575,7 +492,10 @@ func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []b
 	}
 
 	// Bind the evidence review to the content it covered.
-	_, _ = RecordVerification(rootDir, slug, LevelL1, "evidence")
+	recordVerifiedPinPoints(rootDir, slug)
+	if _, err := RecordVerification(rootDir, slug, LevelL1, "evidence"); err != nil {
+		return nil, fmt.Errorf("bind evidence subject: %w", err)
+	}
 
 	// Release active claim only if verified closed in git history; otherwise retain claim.json and charter.
 	releaseClaimLockIfClosed(rootDir, goalDir, slug)
@@ -880,6 +800,7 @@ func SaveAuditReceipt(rootDir, slug string, receipt *AuditReceipt, agent, sessio
 	}
 
 	// Bind the signed audit receipt to the content it covered.
+	recordVerifiedPinPoints(rootDir, slug)
 	_, _ = RecordVerification(rootDir, slug, LevelL3, "audit")
 
 	// Release active claim only if verified closed in git history; otherwise retain claim.json and charter
@@ -1006,28 +927,4 @@ func GetActiveDefectDossier(rootDir, slug string) (*DefectDossier, error) {
 		return nil, err
 	}
 	return &dossier, nil
-}
-
-// HasVerifiedCommitClosure checks if git history contains a valid commit verifying the goal slug.
-func HasVerifiedCommitClosure(rootDir, slug string) bool {
-	commits := scanGitCommitsRaw(rootDir, []string{slug})
-	_, ok := commits[slug]
-	return ok
-}
-
-// releaseClaimLockIfClosed releases .claim.lock immediately, but only removes claim.json and the
-// charter if commit reconciliation proves the goal has closed in git history.
-func releaseClaimLockIfClosed(rootDir, goalDir, slug string) {
-	lockPath := filepath.Join(goalDir, ".claim.lock")
-	if fileExists(lockPath) {
-		_ = os.Remove(lockPath)
-	}
-
-	if HasVerifiedCommitClosure(rootDir, slug) {
-		claimPath := filepath.Join(goalDir, "claim.json")
-		if fileExists(claimPath) {
-			_ = os.Remove(claimPath)
-		}
-		_ = RemoveCharter(rootDir, slug)
-	}
 }

@@ -253,6 +253,7 @@ type goalsContext struct {
 	selectionFile    string
 	autoRun          bool
 	noMemory         bool
+	sharedOnly       bool
 	limitOpt         int
 	limitSet         bool
 }
@@ -611,19 +612,42 @@ func (gc *goalsContext) handleDrift(targetDir string, args []string) {
 
 func (gc *goalsContext) handleReverify(targetDir string, args []string) {
 	all := gc.showAll
+	sharedOnly := gc.sharedOnly
+	dryRun := gc.dryRun
+	jsonOut := gc.jsonOut
+	slug := ""
 	for _, a := range args[1:] {
-		if a == "--all" {
+		switch a {
+		case "--all", "-all":
 			all = true
+		case "--shared-only", "-shared-only":
+			sharedOnly = true
+		case "--dry-run", "-dry-run", "-n", "--preview":
+			dryRun = true
+		case "--json", "-json":
+			jsonOut = true
+		default:
+			if strings.HasPrefix(a, "-") {
+				fmt.Fprintf(os.Stderr, "sila goals reverify: unknown flag %q\n", a)
+				os.Exit(2)
+			}
+			if slug == "" {
+				slug = a
+			}
 		}
 	}
 	root := gc.verificationRoot(targetDir)
+	if sharedOnly {
+		gc.handleReverifySharedOnly(root, slug, all, dryRun, jsonOut)
+		return
+	}
 	if all {
 		rep, err := goals.ReverifyAll(root)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sila goals reverify: %v\n", err)
 			os.Exit(1)
 		}
-		if gc.jsonOut {
+		if jsonOut {
 			emitJSON(rep)
 			return
 		}
@@ -631,21 +655,102 @@ func (gc *goalsContext) handleReverify(targetDir string, args []string) {
 			rep.Total, gc.ui.Green(fmt.Sprint(rep.Reanchored)), rep.Refused)
 		return
 	}
-	if len(args) < 2 || args[1] == "" {
+	if slug == "" {
 		fmt.Fprintln(os.Stderr, "sila goals reverify: goal slug is required (or pass --all)")
 		os.Exit(2)
 	}
-	slug := args[1]
 	rec, err := goals.Reverify(root, slug)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila goals reverify: %v\n", err)
 		os.Exit(1)
 	}
-	if gc.jsonOut {
+	if jsonOut {
 		emitJSON(rec)
 		return
 	}
 	fmt.Fprintf(os.Stdout, "%s %s re-anchored at %s (%s)\n", gc.ui.Green("✔"), slug, rec.VerifiedAt.Format(time.RFC3339), rec.Level)
+}
+
+func (gc *goalsContext) handleReverifySharedOnly(root, slug string, all, dryRun, jsonOut bool) {
+	if all {
+		var (
+			rep *goals.ReanchorReport
+			err error
+		)
+		if dryRun {
+			rep, err = goals.RebindSharedFilesAllDryRun(root)
+		} else {
+			rep, err = goals.RebindSharedFilesAll(root)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sila goals reverify: %v\n", err)
+			os.Exit(1)
+		}
+		if jsonOut {
+			if dryRun {
+				emitJSON(map[string]any{
+					"dry_run":      true,
+					"mode":         "rebind_shared",
+					"total":        rep.Total,
+					"would_rebind": rep.Reanchored,
+					"refused":      rep.Refused,
+					"goals":        rep.Goals,
+				})
+				return
+			}
+			emitJSON(rep)
+			return
+		}
+		if dryRun {
+			fmt.Fprintf(os.Stdout, "Shared-file rebind dry-run: %d implemented goals, %s would rebind, %d refused\n",
+				rep.Total, gc.ui.Green(fmt.Sprint(rep.Reanchored)), rep.Refused)
+			for _, g := range rep.Goals {
+				if g.State == "would_rebind" {
+					fmt.Fprintf(os.Stdout, "  %s %s (%s)\n", gc.ui.Green("✔"), g.Slug, g.Reason)
+				}
+			}
+			return
+		}
+		fmt.Fprintf(os.Stdout, "Shared-file rebind pass: %d implemented goals, %s rebound, %d refused\n",
+			rep.Total, gc.ui.Green(fmt.Sprint(rep.Reanchored)), rep.Refused)
+		return
+	}
+	if slug == "" {
+		fmt.Fprintln(os.Stderr, "sila goals reverify: goal slug is required (or pass --all)")
+		os.Exit(2)
+	}
+	if dryRun {
+		rec, changed, err := goals.PreviewRebindSharedFiles(root, slug)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sila goals reverify: %v\n", err)
+			os.Exit(1)
+		}
+		if jsonOut {
+			emitJSON(map[string]any{
+				"dry_run":      true,
+				"goal":         slug,
+				"would_rebind": true,
+				"level":        rec.Level,
+				"method":       rec.Method,
+				"changed":      changed,
+			})
+			return
+		}
+		fmt.Fprintf(os.Stdout, "%s %s would rebind (%s, changed: %s)\n",
+			gc.ui.Green("✔"), slug, rec.Level, strings.Join(changed, ", "))
+		return
+	}
+	rec, err := goals.RebindSharedFiles(root, slug)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila goals reverify: %v\n", err)
+		os.Exit(1)
+	}
+	if jsonOut {
+		emitJSON(rec)
+		return
+	}
+	fmt.Fprintf(os.Stdout, "%s %s rebound (%s) at %s (%s)\n",
+		gc.ui.Green("✔"), slug, rec.Method, rec.VerifiedAt.Format(time.RFC3339), rec.Level)
 }
 
 // handleContract writes goals/<slug>/contract.json from an explicit command and

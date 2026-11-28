@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jadmadi/sila/internal/config"
 	"github.com/jadmadi/sila/internal/dream"
@@ -171,6 +172,7 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			OriginEntity string   `json:"origin_entity"`
 			ValidFrom    string   `json:"valid_from"`
 			ValidUntil   string   `json:"valid_until"`
+			TTLSeconds   int64    `json:"ttl_seconds"`
 		}
 		if len(rawArgs) > 0 {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -206,6 +208,7 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			ClientKind:   args.ClientKind,
 			OriginEntity: args.OriginEntity,
 			SessionRef:   s.sessionID,
+			TTLSeconds:   args.TTLSeconds,
 		})
 		if err != nil {
 			s.sendError(req.ID, -32603, "Internal error", err.Error())
@@ -235,6 +238,7 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			ToolName     string   `json:"tool_name"`
 			ClientKind   string   `json:"client_kind"`
 			OriginEntity string   `json:"origin_entity"`
+			TTLSeconds   int64    `json:"ttl_seconds"`
 		}
 		if len(rawArgs) > 0 {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -258,6 +262,7 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			ClientKind:   args.ClientKind,
 			OriginEntity: args.OriginEntity,
 			SessionRef:   s.sessionID,
+			TTLSeconds:   args.TTLSeconds,
 		})
 		if err != nil {
 			s.sendError(req.ID, -32603, "Internal error", err.Error())
@@ -280,6 +285,7 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			ToolName     string   `json:"tool_name"`
 			ClientKind   string   `json:"client_kind"`
 			OriginEntity string   `json:"origin_entity"`
+			TTLSeconds   int64    `json:"ttl_seconds"`
 		}
 		if len(rawArgs) > 0 {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -303,6 +309,7 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			ClientKind:   args.ClientKind,
 			OriginEntity: args.OriginEntity,
 			SessionRef:   s.sessionID,
+			TTLSeconds:   args.TTLSeconds,
 		})
 		if err != nil {
 			s.sendError(req.ID, -32603, "Internal error", err.Error())
@@ -630,6 +637,7 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			IncludeArchived bool   `json:"include_archived"`
 			ACLScoped       bool   `json:"acl_scoped"`
 			Compact         *bool  `json:"compact"`
+			MaxBytes        int    `json:"max_bytes"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			s.sendError(req.ID, -32602, "Invalid params", err.Error())
@@ -705,18 +713,21 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 				sb.WriteString(fmt.Sprintf("%d. %s (project: %s · %s)\n   %s\n\n", i+1, prefix, it.ProjectID, it.Timestamp, it.Content))
 			}
 		}
-		s.sendToolResult(req.ID, res, strings.TrimSpace(sb.String()))
+		text := truncateCommitFileList(strings.TrimSpace(sb.String()))
+		s.sendToolResult(req.ID, res, boundTextBytes(text, clampOmniMaxBytes(args.MaxBytes)))
 		return true
 
 	case "recall":
 		var args struct {
 			Query             string          `json:"query"`
 			Project           string          `json:"project"`
+			Global            bool            `json:"global"`
 			Limit             int             `json:"limit"`
 			Semantic          bool            `json:"semantic"`
 			MaxTokens         int             `json:"max_tokens"`
 			Context           json.RawMessage `json:"context"`
 			IncludeArchived   bool            `json:"include_archived"`
+			ExcludeStale      bool            `json:"exclude_stale"`
 			IncludeUnverified bool            `json:"include_unverified"`
 			IncludeStale      bool            `json:"include_stale"`
 			IncludeDisputed   bool            `json:"include_disputed"`
@@ -817,7 +828,32 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			return true
 		}
 		projectDir, _ := s.resolveTargetProjectDir(args.Project)
-		if projectID, resolveErr := s.resolveTargetProject(args.Project); resolveErr == nil && projectID != "" {
+		recallProject := strings.TrimSpace(args.Project)
+		projectOnly := false
+		if !args.Global {
+			if recallProject != "" {
+				if resolvedID, resolveErr := s.resolveTargetProject(recallProject); resolveErr == nil && resolvedID != "" {
+					recallProject = resolvedID
+				}
+				projectOnly = true
+			} else if projectDir != "" {
+				if proj, ok, pErr := s.store.ProjectForDir(projectDir); pErr == nil && ok && proj.ID != "" {
+					recallProject = proj.ID
+					projectOnly = true
+				}
+			}
+		} else if recallProject != "" {
+			if resolvedID, resolveErr := s.resolveTargetProject(recallProject); resolveErr == nil && resolvedID != "" {
+				recallProject = resolvedID
+			}
+		}
+		if checkProj := recallProject; checkProj != "" {
+			if excluded, excludedErr := s.store.CaptureExcluded(checkProj); excludedErr == nil && excluded {
+				s.sendToolResult(req.ID, map[string]any{"total": 0, "matches": []any{}},
+					"Found 0 prior resolutions: this project is forgotten; run sila resume to restore reads.")
+				return true
+			}
+		} else if projectID, resolveErr := s.resolveTargetProject(""); resolveErr == nil && projectID != "" {
 			if excluded, excludedErr := s.store.CaptureExcluded(projectID); excludedErr == nil && excluded {
 				s.sendToolResult(req.ID, map[string]any{"total": 0, "matches": []any{}},
 					"Found 0 prior resolutions: this project is forgotten; run sila resume to restore reads.")
@@ -837,14 +873,18 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			}
 			ctxPtr = &normalized
 		}
+		excludeStale := args.ExcludeStale && !args.IncludeStale
 		res, err := dream.RecallSolutions(s.store, args.Query, dream.RecallOptions{
-			Project:         args.Project,
+			Project:         recallProject,
 			ProjectDir:      projectDir,
+			ProjectOnly:     projectOnly,
+			Global:          args.Global,
 			Limit:           clampLimit(args.Limit, 5, 50),
 			Semantic:        args.Semantic,
 			Context:         ctxPtr,
 			BudgetTokens:    args.MaxTokens,
 			IncludeArchived: args.IncludeArchived,
+			ExcludeStale:    excludeStale,
 		})
 		if err != nil {
 			s.sendError(req.ID, -32603, "Internal error", err.Error())
@@ -893,7 +933,11 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 		rb.WriteString(fmt.Sprintf("Found %d prior resolutions for %q (lessons & cases first):\n\n", res.Total, args.Query))
 		if projectID, resolveErr := s.resolveTargetProject(args.Project); resolveErr == nil && projectID != "" {
 			if counts, countErr := s.store.FactCounts(projectID, time.Now().UTC(), store.DefaultFactTTL); countErr == nil {
-				rb.WriteString(fmt.Sprintf("Hidden (verified-only default): unverified=%d stale=%d disputed=%d\n\n", counts.Unverified, counts.Stale, counts.Disputed))
+				if excludeStale {
+					rb.WriteString(fmt.Sprintf("Hidden (exclude_stale=true): unverified=%d stale=%d disputed=%d\n\n", counts.Unverified, counts.Stale, counts.Disputed))
+				} else {
+					rb.WriteString(fmt.Sprintf("Store fact counts (stale badged inline): unverified=%d stale=%d disputed=%d\n\n", counts.Unverified, counts.Stale, counts.Disputed))
+				}
 			}
 		}
 		for _, w := range res.Warnings {
@@ -905,7 +949,7 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 		if res.Pack != nil {
 			rb.WriteString(fmt.Sprintf("pack: %d items / %d tokens (%d omitted)\n", len(res.Pack.Items), res.Pack.Tokens, res.Pack.Omitted))
 			if res.Pack.RetrievalID != "" {
-				rb.WriteString("retrieval: " + res.Pack.RetrievalID + " (cite it with memory_feedback)\n")
+				rb.WriteString("retrieval: " + res.Pack.RetrievalID + RecallFeedbackCitation(s.Profile()) + "\n")
 			}
 			if len(res.Pack.Items) == 0 {
 				rb.WriteString("empty: " + res.Pack.EmptyReason + "\n")
@@ -921,7 +965,19 @@ func (s *Server) handleKnowledgeTool(req JSONRPCRequest, name string, rawArgs js
 			if h.MemoryID != "" {
 				memory = " · " + h.MemoryID
 			}
-			rb.WriteString(fmt.Sprintf("%d. [%s] %s · %s · %s%s\n   %s\n   %s\n\n", i+1, strings.ToUpper(h.Kind), h.ProjectID, h.Timestamp, ground, memory, h.Resolution, h.SourceRef))
+			staleTag := ""
+			if h.Stale {
+				staleTag = " · [STALE"
+				if h.StaleReason != "" {
+					staleTag += ": " + h.StaleReason
+				}
+				staleTag += "]"
+			}
+			whyLine := ""
+			if len(h.MatchReasons) > 0 {
+				whyLine = "\n   why: " + strings.Join(h.MatchReasons, ", ")
+			}
+			rb.WriteString(fmt.Sprintf("%d. [%s] %s · %s · %s%s%s\n   %s%s\n   %s\n\n", i+1, strings.ToUpper(h.Kind), h.ProjectID, h.Timestamp, ground, memory, staleTag, h.Resolution, whyLine, h.SourceRef))
 		}
 		s.sendToolResult(req.ID, res, strings.TrimSpace(rb.String()))
 		return true
@@ -1518,4 +1574,59 @@ func compactEnabled(arg *bool) bool {
 		return cfg.Recall.CompactDefault
 	}
 	return false
+}
+
+// clampOmniMaxBytes bounds the optional max_bytes argument.
+func clampOmniMaxBytes(n int) int {
+	if n <= 0 {
+		return 4096
+	}
+	if n > 65536 {
+		return 65536
+	}
+	return n
+}
+
+// truncateCommitFileList caps each Modified Files block at eight entries.
+func truncateCommitFileList(text string) string {
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		out = append(out, lines[i])
+		if strings.TrimSpace(lines[i]) != "Modified Files:" {
+			continue
+		}
+		start := i + 1
+		end := start
+		for end < len(lines) && strings.HasPrefix(lines[end], "- ") {
+			end++
+		}
+		if end-start <= 8 {
+			continue
+		}
+		out = append(out, lines[start:start+8]...)
+		out = append(out, fmt.Sprintf("- ... (+%d more files)", end-start-8))
+		i = end - 1
+	}
+	return strings.Join(out, "\n")
+}
+
+// boundTextBytes cuts text at a UTF-8 boundary and appends a truncation hint.
+func boundTextBytes(text string, max int) string {
+	if max <= 0 || len(text) <= max {
+		return text
+	}
+	hint := fmt.Sprintf("\n… truncated to %d bytes; pass max_bytes to raise", max)
+	if len(hint) >= max {
+		cut := max
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		return text[:cut]
+	}
+	cut := max - len(hint)
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + hint
 }

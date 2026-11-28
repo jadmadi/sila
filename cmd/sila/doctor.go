@@ -29,6 +29,10 @@ var doctorMemory bool
 var doctorAdoption bool
 
 func runDoctor(ui render.UI, dbPath, project string, repair, dryRun, jsonOut, toonOut, skills, covenant, edge, debtFlag, mcpOnly bool) {
+	runDoctorWithStale(ui, dbPath, project, repair, dryRun, jsonOut, toonOut, skills, covenant, edge, debtFlag, mcpOnly, false, false, false)
+}
+
+func runDoctorWithStale(ui render.UI, dbPath, project string, repair, dryRun, jsonOut, toonOut, skills, covenant, edge, debtFlag, mcpOnly, restartStale, force, allProfiles bool) {
 	if doctorAdoption {
 		st, _, err := openReadStore(dbPath)
 		if err != nil {
@@ -88,7 +92,7 @@ func runDoctor(ui render.UI, dbPath, project string, repair, dryRun, jsonOut, to
 		rep := &store.DoctorReport{Timestamp: time.Now().UTC()}
 		appendMCPFreshnessCheck(rep)
 		bridge := buildMCPBridgeDiagnostic(os.Getenv("HOME"))
-		daemonReport := daemon.RunMCPDoctor(daemon.MCPDoctorOptions{Repair: repair, DryRun: dryRun})
+		daemonReport := daemon.RunMCPDoctor(daemon.MCPDoctorOptions{Repair: repair, DryRun: dryRun, RestartStale: restartStale, Force: restartStale && force})
 		if jsonOut || toonOut {
 			emitJSON(map[string]any{
 				"freshness": rep.MCP,
@@ -165,7 +169,7 @@ func runDoctor(ui render.UI, dbPath, project string, repair, dryRun, jsonOut, to
 	defer st.Close()
 
 	if skills {
-		runDoctorSkills(ui, st, project, jsonOut, toonOut)
+		runDoctorSkills(ui, st, project, jsonOut, toonOut, allProfiles)
 		return
 	}
 
@@ -180,7 +184,7 @@ func runDoctor(ui render.UI, dbPath, project string, repair, dryRun, jsonOut, to
 	appendAssistanceDoctorCheck(rep)
 	appendToolchainDoctorCheck(rep, repair)
 	appendStorageBloatDoctorCheck(rep, repair)
-	appendSkillsDoctorCheck(rep, st, project)
+	appendSkillsDoctorCheck(rep, st, project, allProfiles)
 	appendCovenantDoctorCheck(rep, dbPath)
 	appendEdgeDoctorCheck(rep, cwd)
 	appendCFCleanDoctorCheck(rep, cwd, repair)
@@ -188,6 +192,7 @@ func runDoctor(ui render.UI, dbPath, project string, repair, dryRun, jsonOut, to
 	appendDebtDoctorCheck(rep, cwd)
 	appendWorkspaceRubbishDoctorCheck(rep, st, cwd, repair, dryRun)
 	appendNegativeSignalsDoctorCheck(rep, st, project, cwd)
+	appendFileRefDriftDoctorCheck(rep, st, project, cwd)
 	recallGateDoctorCheck(rep, targetDir)
 	appendImportManifestDoctorCheck(rep, cwd)
 
@@ -282,16 +287,20 @@ func appendImportManifestDoctorCheck(rep *store.DoctorReport, cwd string) {
 	rep.Finalize()
 }
 
-func runDoctorSkills(ui render.UI, st *store.Store, project string, jsonOut, toonOut bool) {
+func runDoctorSkills(ui render.UI, st *store.Store, project string, jsonOut, toonOut, allProfiles bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	cwd, _ := os.Getwd()
+	profile := "continuity"
+	if allProfiles {
+		profile = "full"
+	}
 	audit, err := assess.AuditSkillBloat(ctx, st, assess.AuditOptions{
 		ProjectID:    project,
 		ProjectDir:   cwd,
 		AuditPeriod:  30 * 24 * time.Hour,
-		BuiltinTools: defaultSilaRegisteredTools(),
+		BuiltinTools: defaultSilaRegisteredToolsForProfile(profile),
 	})
 	if err != nil {
 		if jsonOut {
@@ -300,6 +309,17 @@ func runDoctorSkills(ui render.UI, st *store.Store, project string, jsonOut, too
 			fmt.Fprintf(os.Stderr, "%s %v\n", ui.Red("✖"), err)
 		}
 		os.Exit(1)
+	}
+	audit.Profile = profile
+	audit.ActiveProfileDormant = audit.DormantCount
+	audit.CatalogDormant = audit.DormantCount
+	if !allProfiles {
+		if catalog, cerr := assess.AuditSkillBloat(ctx, st, assess.AuditOptions{
+			ProjectID: project, ProjectDir: cwd, AuditPeriod: 30 * 24 * time.Hour,
+			BuiltinTools: defaultSilaRegisteredTools(),
+		}); cerr == nil {
+			audit.CatalogDormant = catalog.DormantCount
+		}
 	}
 
 	if jsonOut {
@@ -392,16 +412,20 @@ func runDoctorSkills(ui render.UI, st *store.Store, project string, jsonOut, too
 	}
 }
 
-func appendSkillsDoctorCheck(rep *store.DoctorReport, st *store.Store, project string) {
+func appendSkillsDoctorCheck(rep *store.DoctorReport, st *store.Store, project string, allProfiles bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	cwd, _ := os.Getwd()
+	profile := "continuity"
+	if allProfiles {
+		profile = "full"
+	}
 	audit, err := assess.AuditSkillBloat(ctx, st, assess.AuditOptions{
 		ProjectID:    project,
 		ProjectDir:   cwd,
 		AuditPeriod:  30 * 24 * time.Hour,
-		BuiltinTools: defaultSilaRegisteredTools(),
+		BuiltinTools: defaultSilaRegisteredToolsForProfile(profile),
 	})
 	if err != nil {
 		rep.AddCheck("Skills", "Agent Skill & MCP Bloat", store.StatusWarn,
@@ -410,10 +434,19 @@ func appendSkillsDoctorCheck(rep *store.DoctorReport, st *store.Store, project s
 		return
 	}
 
+	catalogDormant := audit.DormantCount
+	if !allProfiles {
+		if catalog, cerr := assess.AuditSkillBloat(ctx, st, assess.AuditOptions{
+			ProjectID: project, ProjectDir: cwd, AuditPeriod: 30 * 24 * time.Hour,
+			BuiltinTools: defaultSilaRegisteredTools(),
+		}); cerr == nil {
+			catalogDormant = catalog.DormantCount
+		}
+	}
 	if audit.DormantCount > 0 {
-		detail := fmt.Sprintf("%d dormant tools (~%d wasted tok/turn across %d registered tools).",
-			audit.DormantCount, audit.WastedTokensTurn, audit.TotalRegistered)
-		repair := "Run `sila doctor --skills` to inspect and prune dormant tools."
+		detail := fmt.Sprintf("active profile %s: %d dormant (~%d wasted tok/turn across %d tools); full catalog: %d dormant.",
+			profile, audit.DormantCount, audit.WastedTokensTurn, audit.TotalRegistered, catalogDormant)
+		repair := "Run `sila doctor --skills` to inspect the active profile, or --all-profiles for the catalog."
 		rep.AddCheck("Skills", "Agent Skill & MCP Bloat", store.StatusWarn,
 			fmt.Sprintf("%d dormant MCP tools/skills detected (~%d tokens/turn wasted context).", audit.DormantCount, audit.WastedTokensTurn),
 			detail, repair)
@@ -583,6 +616,21 @@ func renderSkillsAuditTOON(audit *assess.SkillBloatAudit) string {
 	return b.String()
 }
 
+// defaultSilaRegisteredToolsForProfile returns only the built-in tools served
+// by the selected MCP profile.
+func defaultSilaRegisteredToolsForProfile(profile string) []assess.RegisteredTool {
+	defs := mcp.FilterToolsByProfile(mcp.ToolDefinitions(), profile)
+	tools := make([]assess.RegisteredTool, 0, len(defs))
+	for _, t := range defs {
+		b, _ := json.Marshal(t)
+		tools = append(tools, assess.RegisteredTool{
+			ServerName: "sila", ToolName: t.Name, SourceConfig: "builtin/sila",
+			SchemaBytes: len(b), EstimatedTokens: assess.EstimateTokens(len(b)),
+		})
+	}
+	return tools
+}
+
 func defaultSilaRegisteredTools() []assess.RegisteredTool {
 	var tools []assess.RegisteredTool
 	for _, t := range mcp.ToolDefinitions() {
@@ -734,12 +782,12 @@ func appendCFCleanDoctorCheck(rep *store.DoctorReport, targetDir string, repair 
 		smudgeVal := strings.TrimSpace(string(outSmudge))
 
 		msg := "cfclean is installed on PATH but git filter is not configured in .gitattributes or git config"
-		if smudgeVal == "cat" || smudgeVal == "" {
-			msg = "cfclean is installed on PATH but smudge filter is not configured (or set to cat; hydration disabled)"
+		if smudgeVal == "" {
+			msg = "cfclean is installed on PATH but the smudge filter is unset; clean-only mode uses smudge=cat"
 		}
 		rep.AddCheck("Hygiene", "Cloudflare Credential Sanitizer (cfclean)", store.StatusWarn,
 			msg,
-			"", "Run `sila heal` or `cfclean setup --smudge` to configure git filter.")
+			"", "Run `sila heal` to configure clean-only cfclean (smudge=cat).")
 	} else {
 		rep.AddCheck("Hygiene", "Cloudflare Credential Sanitizer (cfclean)", store.StatusPass,
 			"cfclean is installed and configured as git filter in .gitattributes and git config.",
@@ -890,6 +938,38 @@ func appendRulesBudgetDoctorCheck(rep *store.DoctorReport, cwd string, repair bo
 	rep.Finalize()
 }
 
+func appendFileRefDriftDoctorCheck(rep *store.DoctorReport, st *store.Store, project, cwd string) {
+	for _, c := range rep.Checks {
+		if c.Name == "File Reference Drift" {
+			return
+		}
+	}
+	if st == nil {
+		return
+	}
+	proj, err := st.ResolveScope(project, cwd)
+	if err != nil {
+		return
+	}
+	missing, err := st.CountMissingFileRefs(proj.ID)
+	if err != nil {
+		rep.AddCheck("Epistemic", "File Reference Drift", store.StatusWarn,
+			fmt.Sprintf("Failed to count missing file references: %v", err), "", "")
+		rep.Finalize()
+		return
+	}
+	if missing == 0 {
+		rep.AddCheck("Epistemic", "File Reference Drift", store.StatusPass,
+			"All referenced files exist on disk.", "", "")
+	} else {
+		rep.AddCheck("Epistemic", "File Reference Drift", store.StatusWarn,
+			fmt.Sprintf("%d fact(s) reference files that no longer exist", missing),
+			"",
+			"sila facts recheck-refs --project="+proj.ID)
+	}
+	rep.Finalize()
+}
+
 func appendNegativeSignalsDoctorCheck(rep *store.DoctorReport, st *store.Store, project, cwd string) {
 	for _, c := range rep.Checks {
 		if c.Name == "Epistemic Liveness & Negative Drift" {
@@ -904,26 +984,31 @@ func appendNegativeSignalsDoctorCheck(rep *store.DoctorReport, st *store.Store, 
 		return
 	}
 
-	signals, err := st.DetectNegativeSignals(context.Background(), proj.ID, 7*24*time.Hour)
+	report, err := st.DetectNegativeSignalReport(context.Background(), proj.ID, 7*24*time.Hour)
 	if err != nil {
 		rep.AddCheck("Epistemic", "Epistemic Liveness & Negative Drift", store.StatusWarn,
 			fmt.Sprintf("Failed to query negative signals: %v", err), "", "")
 		rep.Finalize()
 		return
 	}
+	signals := report.Signals
+	durable := report.DurableExempted
 
 	if len(signals) == 0 {
+		empty := []store.NegativeSignal{}
 		rep.AddCheck("Epistemic", "Epistemic Liveness & Negative Drift", store.StatusPass,
-			"All architectural invariants and semantic rules have recent verification assertions.", "", "")
+			fmt.Sprintf("All architectural invariants and semantic rules have recent verification assertions (%d durable memories exempted).", durable), "", "")
+		rep.Checks[len(rep.Checks)-1].Signals = &empty
 	} else {
 		var msgs []string
 		for _, s := range signals {
 			msgs = append(msgs, fmt.Sprintf("%s (%s, %.1fd ago): %s", s.RuleID, s.Status, s.DaysSinceAssertion, s.RuleText))
 		}
 		rep.AddCheck("Epistemic", "Epistemic Liveness & Negative Drift", store.StatusWarn,
-			fmt.Sprintf("%d architectural invariant(s) lack recent verification assertions (negative drift detected)", len(signals)),
+			fmt.Sprintf("%d architectural invariant(s) lack recent verification assertions; %d durable memories exempted (negative drift detected)", len(signals), durable),
 			strings.Join(msgs, "\n"),
 			"Run verification or emit epistemic heartbeats for silenced invariants.")
+		rep.Checks[len(rep.Checks)-1].Signals = &signals
 	}
 	rep.Finalize()
 }

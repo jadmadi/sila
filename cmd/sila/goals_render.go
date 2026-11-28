@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/jadmadi/sila/internal/goals"
@@ -313,7 +315,7 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 	if checkMode {
 		if err := goals.CheckReadmeSync(targetDir, res); err != nil {
 			if jsonOut {
-				emitJSON(map[string]any{
+				payload := map[string]any{
 					"in_sync":     false,
 					"error":       err.Error(),
 					"total":       res.Total,
@@ -324,14 +326,18 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 					"unbound":     res.UnboundCount,
 					"claimed":     res.ClaimedCount,
 					"pending":     res.PendingCount,
-				})
+				}
+				if len(res.StaleByReason) > 0 {
+					payload["stale_by_reason"] = res.StaleByReason
+				}
+				emitJSON(payload)
 			} else {
 				fmt.Fprintf(os.Stderr, "%s sila goals --check: %v\n", ui.Red("✖"), err)
 			}
 			os.Exit(1)
 		}
 		if jsonOut {
-			emitJSON(map[string]any{
+			payload := map[string]any{
 				"in_sync":     true,
 				"total":       res.Total,
 				"implemented": res.ImplementedCount,
@@ -341,10 +347,17 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 				"unbound":     res.UnboundCount,
 				"claimed":     res.ClaimedCount,
 				"pending":     res.PendingCount,
-			})
+			}
+			if len(res.StaleByReason) > 0 {
+				payload["stale_by_reason"] = res.StaleByReason
+			}
+			emitJSON(payload)
 			return
 		}
 		goals.PrintAuditTable(ui, res, filterMode, showAll)
+		if !outModes.quiet {
+			renderStaleReasonSummary(os.Stdout, ui, res, gc.ascii)
+		}
 		fmt.Fprintln(os.Stdout, ui.Green("\n✔")+" goals/README.md is in sync with roadmap state (check passed)")
 		return
 	}
@@ -357,6 +370,9 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 		fmt.Fprintf(os.Stdout, "%s goals/README.md will be reconciled after this report (use --no-sync to preview only)\n\n", ui.Dim(marker))
 	}
 	goals.PrintAuditTable(ui, res, filterMode, showAll, gc.ascii)
+	if !outModes.quiet {
+		renderStaleReasonSummary(os.Stdout, ui, res, gc.ascii)
+	}
 	if syncPerformed && !outModes.quiet {
 		if len(clearedClaims) > 0 {
 			fmt.Fprintf(os.Stdout, "\n🔓 Cleared %d closed claim %s\n", len(clearedClaims), plural(int64(len(clearedClaims)), "record"))
@@ -389,4 +405,45 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 // reconciliation intent before printing.
 func goalsSyncNotice(noSync, machineRead, quiet bool, filterMode string, total int) bool {
 	return !noSync && !machineRead && !quiet && filterMode == "" && total > 0
+}
+
+func formatStaleByReason(byReason map[string]int) string {
+	if len(byReason) == 0 {
+		return ""
+	}
+	type bucket struct {
+		reason string
+		count  int
+	}
+	items := make([]bucket, 0, len(byReason))
+	for r, c := range byReason {
+		if c > 0 {
+			items = append(items, bucket{reason: r, count: c})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].count != items[j].count {
+			return items[i].count > items[j].count
+		}
+		return items[i].reason < items[j].reason
+	})
+	parts := make([]string, 0, len(items))
+	for _, it := range items {
+		parts = append(parts, fmt.Sprintf("%s=%d", it.reason, it.count))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func renderStaleReasonSummary(w io.Writer, ui render.UI, res *goals.AuditResult, ascii bool) {
+	if res == nil || len(res.StaleByReason) == 0 {
+		return
+	}
+	marker := "▲"
+	if ascii {
+		marker = "[!]"
+	}
+	fmt.Fprintf(w, "\n%s Stale by reason (%d): %s\n", ui.Yellow(marker), res.StaleCount, formatStaleByReason(res.StaleByReason))
+	if res.StaleByReason["dependency"] > 0 || res.StaleByReason["docs"] > 0 || res.StaleByReason["shared_surface"] > 0 {
+		fmt.Fprintf(w, "  %s\n", ui.Dim("hint: rebind shared-only drift with `sila goals reverify --all --shared-only --dry-run`"))
+	}
 }

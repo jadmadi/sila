@@ -33,6 +33,7 @@ func BuildBwrapArgs(sandboxDir, homeDir, cacheDir string, cleanEnv []string, com
 		"--unshare-all",
 		"--unshare-net",
 		"--clearenv",
+		"--tmpfs", "/",
 		"--proc", "/proc",
 		"--dev", "/dev",
 		"--dir", "/tmp",
@@ -128,6 +129,10 @@ func ExecuteInNamespace(ctx context.Context, sandbox *BlindfoldSandbox, cmd []st
 }
 
 func injectReadOnlyToolchainBinds(bwrapArgs, combinedEnv []string, sandboxDir string) []string {
+	return injectReadOnlyToolchainBindsWithLstat(bwrapArgs, combinedEnv, sandboxDir, os.Lstat)
+}
+
+func injectReadOnlyToolchainBindsWithLstat(bwrapArgs, combinedEnv []string, sandboxDir string, lstat func(string) (os.FileInfo, error)) []string {
 	var extraBinds []string
 	seen := make(map[string]bool)
 	addBind := func(dir string) {
@@ -137,7 +142,7 @@ func injectReadOnlyToolchainBinds(bwrapArgs, combinedEnv []string, sandboxDir st
 		}
 		// bwrap refuses to mount over a symlink destination. Optional host
 		// toolchain shims (for example mise's "latest" links) are skipped.
-		if info, err := os.Lstat(dir); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		if info, err := lstat(dir); err != nil || info.Mode()&os.ModeSymlink != 0 {
 			return
 		}
 		for _, std := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/tmp", "/proc", "/dev"} {

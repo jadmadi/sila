@@ -580,3 +580,108 @@ func TestMCPGraphFilesSlice(t *testing.T) {
 		t.Fatalf("slice = %+v", result)
 	}
 }
+
+func TestMCPGraphToolSchemasExposeFilters(t *testing.T) {
+	for _, def := range graphToolDefinitions() {
+		switch def.Name {
+		case "query_graph", "shortest_path":
+			for _, key := range []string{"include_ambiguous", "min_confidence"} {
+				if _, ok := def.InputSchema.Properties[key]; !ok {
+					t.Fatalf("%s schema missing %s", def.Name, key)
+				}
+			}
+		}
+	}
+}
+
+func TestMCPGraphStructuredToolErrors(t *testing.T) {
+	resetGraphCaches()
+	defer resetGraphCaches()
+	st, err := store.Open(filepath.Join(t.TempDir(), "graph-errors.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	run := func(calls []string) []JSONRPCResponse {
+		t.Helper()
+		var out bytes.Buffer
+		if err := NewServer(st, strings.NewReader(strings.Join(calls, "\n")+"\n"), &out).Run(); err != nil {
+			t.Fatal(err)
+		}
+		var responses []JSONRPCResponse
+		for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+			var resp JSONRPCResponse
+			if err := json.Unmarshal([]byte(line), &resp); err != nil {
+				t.Fatalf("decode: %v\n%s", err, line)
+			}
+			responses = append(responses, resp)
+		}
+		return responses
+	}
+	checkToolError := func(resp JSONRPCResponse, code string) {
+		t.Helper()
+		if resp.Error != nil {
+			t.Fatalf("expected tool error, got RPC error %+v", resp.Error)
+		}
+		result, ok := resp.Result.(map[string]any)
+		if !ok {
+			t.Fatalf("result = %T", resp.Result)
+		}
+		if result["isError"] != true {
+			t.Fatalf("isError = %v", result["isError"])
+		}
+		data, ok := result["structuredData"].(map[string]any)
+		if !ok || data["error"] != code {
+			t.Fatalf("structuredData = %#v, want %s", result["structuredData"], code)
+		}
+	}
+
+	t.Setenv("SILA_GRAPH_ALLOW_ANY_PROJECT", "0")
+	outside := t.TempDir()
+	responses := run([]string{
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query_graph","arguments":{"question":"x","project_dir":%q}}}`, outside),
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shortest_path","arguments":{"source":"a","target":"b","project_dir":%q}}}`, outside),
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"graph_report","arguments":{"project_dir":%q}}}`, outside),
+	})
+	for _, resp := range responses {
+		checkToolError(resp, "outside_project_scope")
+	}
+
+	resetGraphCaches()
+	t.Setenv("SILA_GRAPH_ALLOW_ANY_PROJECT", "1")
+	sizeRepo := t.TempDir()
+	if err := graph.SaveGraph(filepath.Join(sizeRepo, graph.GraphPath), &graph.Graph{Version: 1}, graph.BuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SILA_GRAPH_MAX_BYTES", "1")
+	responses = run([]string{fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"query_graph","arguments":{"question":"x","project_dir":%q}}}`, sizeRepo)})
+	checkToolError(responses[0], "graph_size_exceeded")
+
+	resetGraphCaches()
+	oldTimeout, oldBuild := graphBuildTimeout, buildGraphForTool
+	defer func() {
+		graphBuildTimeout = oldTimeout
+		buildGraphForTool = oldBuild
+	}()
+	graphBuildTimeout = 20 * time.Millisecond
+	buildGraphForTool = func(ctx context.Context, abs string, st *store.Store) (*graph.Graph, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	t.Setenv("SILA_GRAPH_MAX_BYTES", "")
+	timeoutRepo := t.TempDir()
+	responses = run([]string{fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"query_graph","arguments":{"question":"x","project_dir":%q}}}`, timeoutRepo)})
+	checkToolError(responses[0], "graph_timeout")
+
+	// Negative: missing required params stay JSON-RPC -32602.
+	responses = run([]string{
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"query_graph","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"shortest_path","arguments":{"source":"","target":""}}}`,
+	})
+	for _, resp := range responses {
+		if resp.Error == nil || resp.Error.Code != -32602 || resp.Result != nil {
+			t.Fatalf("negative params = %+v", resp)
+		}
+	}
+}

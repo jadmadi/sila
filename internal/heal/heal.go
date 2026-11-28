@@ -84,6 +84,18 @@ func BuildPlan(st *store.Store, repoRoot string) (*Plan, error) {
 		}
 	}
 
+	// 1b. A repository that moved into a child directory left its old parent
+	// registration behind. This is a judgment step: merging two registrations
+	// is destructive, so heal proposes the exact command and never runs it.
+	if st != nil {
+		if childID, staleID, ok := detectMovedRegistration(st, repoRoot); ok {
+			plan.Steps = append(plan.Steps, judgmentStep("moved-repo",
+				"Repair stale registration for moved repository",
+				fmt.Sprintf("sila projects merge %s %s --force", childID, staleID),
+				fmt.Sprintf("the repository root is %s, but %s is still registered as a separate project; merge keeps one registration and moves its records", repoRoot, staleID)))
+		}
+	}
+
 	// 2. Wiring and knowledge gaps for this repository.
 	rep := onboard.CheckWithOptions(st, repoRoot, plan.Project, false, true)
 	plan.GoalsScan = rep.GoalsScan
@@ -265,6 +277,76 @@ func sameDir(registered, local string) bool {
 		return false
 	}
 	return filepath.Clean(ra) == filepath.Clean(rb)
+}
+
+// detectMovedRegistration finds an ancestor project registration that looks
+// like the old location of repoRoot. It requires repoRoot to be a git root,
+// the ancestor to be a non-git directory, and exactly one direct git-root
+// child under that ancestor.
+func detectMovedRegistration(st *store.Store, repoRoot string) (childID, staleID string, ok bool) {
+	if st == nil || strings.TrimSpace(repoRoot) == "" {
+		return "", "", false
+	}
+	absRoot, err := filepath.Abs(repoRoot)
+	if err != nil {
+		return "", "", false
+	}
+	if !isGitRoot(absRoot) {
+		return "", "", false
+	}
+	projects, err := st.Projects()
+	if err != nil {
+		return "", "", false
+	}
+	for _, p := range projects {
+		if sameDir(p.Path, absRoot) {
+			childID = p.ID
+			break
+		}
+	}
+	if childID == "" {
+		return "", "", false
+	}
+	for _, p := range projects {
+		if p.ID == "" || p.ID == childID || strings.TrimSpace(p.Path) == "" {
+			continue
+		}
+		absParent, err := filepath.Abs(p.Path)
+		if err != nil || absParent == absRoot {
+			continue
+		}
+		rel, err := filepath.Rel(absParent, absRoot)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if isGitRoot(absParent) || !exactlyOneGitChild(absParent) {
+			continue
+		}
+		return childID, p.ID, true
+	}
+	return "", "", false
+}
+
+// isGitRoot reports whether dir contains a .git entry.
+func isGitRoot(dir string) bool {
+	fi, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil && fi.IsDir()
+}
+
+// exactlyOneGitChild reports whether parent has exactly one direct child that
+// is a git root.
+func exactlyOneGitChild(parent string) bool {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return false
+	}
+	count := 0
+	for _, e := range entries {
+		if e.IsDir() && isGitRoot(filepath.Join(parent, e.Name())) {
+			count++
+		}
+	}
+	return count == 1
 }
 
 func plural(n int, word string) string {

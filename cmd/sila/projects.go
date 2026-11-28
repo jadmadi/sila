@@ -310,7 +310,7 @@ func runProjectsPrune(ui render.UI, dbPath string, force, dryRun, jsonOut bool) 
 		os.Exit(1)
 	}
 	defer st.Close()
-	dead, err := st.DeadTempProjects()
+	dead, err := st.MissingPathProjects()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila projects prune: %v\n", err)
 		os.Exit(1)
@@ -341,8 +341,8 @@ func runProjectsPrune(ui render.UI, dbPath string, force, dryRun, jsonOut bool) 
 		fmt.Fprintf(os.Stdout, "  %s %s\n", ui.Bold(d.ID), ui.Dim(d.Path))
 	}
 	if apply {
-		fmt.Fprintf(os.Stdout, "%s Pruned %d projects (%d messages, %d claims) and re-chained the fact ledger.\n", ui.Green("✔"), len(dead), msgs, facts)
+		fmt.Fprintf(os.Stdout, "%s Pruned %d project registrations (messages and facts preserved).\n", ui.Green("✔"), len(dead))
 		return
 	}
-	fmt.Fprintf(os.Stdout, "%s Would prune %d projects (%d messages, %d claims). Run with --force to apply.\n", ui.Yellow("▲"), len(dead), msgs, facts)
+	fmt.Fprintf(os.Stdout, "%s Would prune %d project registrations (messages and facts preserved). Run with --force to apply.\n", ui.Yellow("▲"), len(dead))
 }

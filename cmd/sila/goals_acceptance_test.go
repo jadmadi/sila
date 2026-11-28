@@ -494,8 +494,8 @@ func TestStructuredCertifyEntryPoints(t *testing.T) {
 		t.Fatalf("accept failed with exit %d", acceptExit)
 	}
 
-	// AC-011: Complete structured goal certifies once
-	stdoutCert, stderrCert, exitCert := runAcceptCLI(t, repoDir, true, "certify", slug, "--json")
+	// AC-011: Complete structured goal certifies once (using --allow-uncommitted since closing commit hasn't landed yet)
+	stdoutCert, stderrCert, exitCert := runAcceptCLI(t, repoDir, true, "certify", slug, "--allow-uncommitted", "--json")
 	if exitCert != 0 {
 		t.Fatalf("expected complete goal to certify with exit 0, got %d. stderr: %s, stdout: %s", exitCert, stderrCert, stdoutCert)
 	}

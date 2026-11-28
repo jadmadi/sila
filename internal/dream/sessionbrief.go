@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/hookconfig"
 	"github.com/jadmadi/sila/internal/store"
 )
@@ -27,10 +28,16 @@ type SessionStartBrief struct {
 	ActiveGoal            string   `json:"active_goal,omitempty"`
 	SessionID             string   `json:"session_id,omitempty"`
 	HandoffSummary        string   `json:"handoff_summary,omitempty"`
+	HandoffStale          bool     `json:"handoff_stale,omitempty"`
+	HandoffStaleReason    string   `json:"handoff_stale_reason,omitempty"`
+	HandoffAge            string   `json:"handoff_age,omitempty"`
+	HandoffHead           string   `json:"handoff_head,omitempty"`
 	OpenItems             []string `json:"open_items,omitempty"`
 	Memory                []string `json:"memory"`
+	HooksManaged          bool     `json:"hooks_managed,omitempty"`
 	NextGoal              string   `json:"next_goal,omitempty"`
 	MemoryUnavailable     bool     `json:"memory_unavailable,omitempty"`
+	ProjectUnregistered   bool     `json:"project_unregistered,omitempty"`
 	MemoryContractVersion string   `json:"memory_contract_version"`
 	Bytes                 int      `json:"bytes"`
 	Markdown              string   `json:"markdown,omitempty"`
@@ -64,21 +71,32 @@ func BuildSessionStartBrief(st *store.Store, projectSel, projectDir, sessionID s
 		budget = MaxSessionBriefBudget
 	}
 
+	hooksManaged := hasInstalledHooks(projectDir)
+	memoryContract := []string{
+		`1. Prime: sila prime (or MCP prime_context)`,
+		`2. Before web/grep: sila recall "<symptom>" or sila search "<query>" --omni`,
+		`3. Decision made: sila memo "<directive>" (or MCP save_memo)`,
+		`4. Fix proven: sila lesson "<symptom>" --cause=... --fix=... (or MCP save_lesson)`,
+		`5. Before closure: sila facts verify; sila gate`,
+		`6. Session end: sila handoff "<summary>" --open="..." (or MCP save_handoff)`,
+	}
+	if hooksManaged {
+		memoryContract = []string{
+			`Hooks manage sila prime and sila handoff automatically.`,
+			`Before web/grep: sila recall "<symptom>" or sila search "<query>" --omni`,
+			`Record decisions/fixes with sila memo / sila lesson, then run sila check before commit.`,
+		}
+	}
+
 	brief := &SessionStartBrief{
 		Schema:                MemoryContractVersion,
 		MemoryContractVersion: MemoryContractVersion,
 		SessionID:             sessionID,
 		ProjectDir:            projectDir,
 		ActiveGoal:            strings.TrimSpace(os.Getenv("SILA_ACTIVE_GOAL")),
-		Memory: []string{
-			`1. Prime: sila prime (or MCP prime_context)`,
-			`2. Before web/grep: sila recall "<symptom>" or sila search "<query>" --omni`,
-			`3. Decision made: sila memo "<directive>" (or MCP save_memo)`,
-			`4. Fix proven: sila lesson "<symptom>" --cause=... --fix=... (or MCP save_lesson)`,
-			`5. Before closure: sila facts verify; sila gate`,
-			`6. Session end: sila handoff "<summary>" --open="..." (or MCP save_handoff)`,
-		},
-		NextGoal: "next: sila goals ready",
+		HooksManaged:          hooksManaged,
+		Memory:                memoryContract,
+		NextGoal:              "next: sila goals ready",
 	}
 
 	// Resolve the active project without letting an empty store fail the brief.
@@ -96,7 +114,10 @@ func BuildSessionStartBrief(st *store.Store, projectSel, projectDir, sessionID s
 			}
 		} else {
 			brief.Project = store.ProjectID(projectDir)
-			brief.MemoryUnavailable = true
+			brief.ProjectUnregistered = true
+		}
+		if _, ok, perr := st.ProjectForDir(projectDir); perr != nil || !ok {
+			brief.ProjectUnregistered = true
 		}
 	} else {
 		brief.Project = store.ProjectID(projectDir)
@@ -112,6 +133,9 @@ func BuildSessionStartBrief(st *store.Store, projectSel, projectDir, sessionID s
 	brief.ContextSource = "resolved"
 	if st != nil && sessionID != "" {
 		if sess, err := st.GetAgentSession(sessionID); err == nil && sess != nil {
+			if brief.ActiveGoal == "" && strings.TrimSpace(sess.ActiveGoal) != "" {
+				brief.ActiveGoal = strings.TrimSpace(sess.ActiveGoal)
+			}
 			if sess.Branch != "" || sess.Head != "" {
 				brief.Branch = sess.Branch
 				brief.Head = sess.Head
@@ -122,10 +146,21 @@ func BuildSessionStartBrief(st *store.Store, projectSel, projectDir, sessionID s
 			}
 		}
 	}
+	if brief.ActiveGoal == "" && sessionID != "" {
+		if bound := goals.ResolveSessionActiveGoal(projectDir, sessionID); bound != "" {
+			brief.ActiveGoal = bound
+		}
+	}
 
 	if st != nil {
 		if handoff, err := st.LatestHandoff(brief.Project); err == nil && handoff != nil {
 			brief.HandoffSummary = handoff.Summary
+			brief.HandoffAge = HandoffAge(handoff.CreatedAt)
+			brief.HandoffHead = handoff.HeadSHA
+			if stale, reason := store.CheckHandoffFreshness(handoff, projectDir, brief.Head, time.Now().UTC()); stale {
+				brief.HandoffStale = true
+				brief.HandoffStaleReason = reason
+			}
 			for _, item := range handoff.OpenItems {
 				if !strings.HasPrefix(item, "- [x]") && !strings.HasPrefix(item, "[x]") {
 					brief.OpenItems = append(brief.OpenItems, item)
@@ -156,6 +191,8 @@ func renderSessionBrief(brief *SessionStartBrief, budget int) string {
 	mandatory = append(mandatory, header)
 	if brief.MemoryUnavailable {
 		mandatory = append(mandatory, "memory: unavailable (run sila heal or sila install)")
+	} else if brief.ProjectUnregistered {
+		mandatory = append(mandatory, "workspace: unregistered (run sila heal to register this directory)")
 	}
 	mandatory = append(mandatory, "Memory required ("+MemoryContractVersion+"):")
 	mandatory = append(mandatory, brief.Memory...)
@@ -172,7 +209,18 @@ func renderSessionBrief(brief *SessionStartBrief, budget int) string {
 		}
 	}
 	if brief.HandoffSummary != "" {
-		optional = append(optional, "Last handoff: "+brief.HandoffSummary)
+		label := "Last handoff"
+		if brief.HandoffAge != "" && brief.HandoffAge != "unknown" {
+			label += " (" + brief.HandoffAge + " ago)"
+		}
+		if brief.HandoffStale {
+			reason := brief.HandoffStaleReason
+			if reason == "" {
+				reason = "stale"
+			}
+			label += " [STALE: " + reason + "]"
+		}
+		optional = append(optional, label+": "+brief.HandoffSummary)
 	}
 
 	var b strings.Builder
@@ -218,6 +266,20 @@ func renderSessionBrief(brief *SessionStartBrief, budget int) string {
 		}
 	}
 	return b.String()
+}
+
+// hasInstalledHooks returns true when any supported AI harness has hooks
+// installed in projectDir or user config so SessionStart can emit a concise brief.
+func hasInstalledHooks(projectDir string) bool {
+	if strings.TrimSpace(projectDir) == "" {
+		return false
+	}
+	for _, st := range hookconfig.StatusAll(projectDir) {
+		if st.Installed {
+			return true
+		}
+	}
+	return false
 }
 
 // HandoffAge returns a human-readable age for a handoff timestamp.

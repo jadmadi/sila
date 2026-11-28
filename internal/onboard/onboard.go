@@ -97,6 +97,10 @@ func probeWithGoals(repoRoot string, preScanned *goals.AuditResult) (*Report, er
 		}
 	}
 
+	// Executable plans under docs/ are invisible to the goal registry. Flag
+	// them so a docs-only plan cannot masquerade as registered work.
+	scanExecutablePlans(repoRoot, deferrals, add)
+
 	// Goal packages and scaffolding.
 	goalsDir := filepath.Join(repoRoot, "goals")
 	if fi, err := os.Stat(goalsDir); err == nil && fi.IsDir() {
@@ -230,9 +234,15 @@ func DetectProjectStack(repoRoot string) StackInfo {
 		manifests = append(manifests, "pyproject.toml")
 	}
 	if fileExists(filepath.Join(repoRoot, "wrangler.jsonc")) || fileExists(filepath.Join(repoRoot, "wrangler.toml")) {
-		hasCF = true
 		manifests = append(manifests, "wrangler.jsonc")
+		if data, err := os.ReadFile(filepath.Join(repoRoot, "wrangler.jsonc")); err == nil {
+			hasCF = wranglerDeclaresWorker(string(data))
+		} else if data, err := os.ReadFile(filepath.Join(repoRoot, "wrangler.toml")); err == nil {
+			hasCF = wranglerDeclaresWorker(string(data))
+		}
 	}
+	hasVite := false
+	assetsOnlyWrangler := !hasCF && (fileExists(filepath.Join(repoRoot, "wrangler.jsonc")) || fileExists(filepath.Join(repoRoot, "wrangler.toml")))
 	pkgPath := filepath.Join(repoRoot, "package.json")
 	if fileExists(pkgPath) {
 		hasNode = true
@@ -242,10 +252,18 @@ func DetectProjectStack(repoRoot string) StackInfo {
 			if strings.Contains(content, "\"astro\"") {
 				hasAstro = true
 			}
-			if strings.Contains(content, "\"wrangler\"") || strings.Contains(content, "@cloudflare/workers-types") {
+			if strings.Contains(content, "\"vite\"") {
+				hasVite = true
+			}
+			if strings.Contains(content, "@cloudflare/workers-types") {
 				hasCF = true
 			}
 		}
+	}
+	// An assets-only wrangler config is Cloudflare Pages unless a frontend
+	// framework owns the build. A Worker entry or binding always wins.
+	if assetsOnlyWrangler && !hasVite && !hasAstro {
+		hasCF = true
 	}
 	if fileExists(filepath.Join(repoRoot, "astro.config.mjs")) || fileExists(filepath.Join(repoRoot, "astro.config.ts")) {
 		hasAstro = true
@@ -263,6 +281,9 @@ func DetectProjectStack(repoRoot string) StackInfo {
 		info.Framework = "cloudflare"
 	case hasNode && !hasGo && !hasPython && !hasRust:
 		info.Primary = "node"
+		if hasVite {
+			info.Framework = "vite"
+		}
 	case hasGo && !hasNode && !hasPython && !hasRust:
 		info.Primary = "go"
 	case hasPython && !hasGo && !hasNode && !hasRust:
@@ -278,6 +299,84 @@ func DetectProjectStack(repoRoot string) StackInfo {
 	}
 
 	return info
+}
+
+// wranglerDeclaresWorker reports whether a wrangler config declares a Worker
+// entry or a storage binding. An assets-only Pages config returns false.
+func wranglerDeclaresWorker(content string) bool {
+	jsonMarkers := []string{
+		`"main"`, `"worker"`, `"d1_databases"`, `"kv_namespaces"`, `"r2_buckets"`,
+		`"queues"`, `"durable_objects"`, `"services"`, `"vectorize"`, `"hyperdrive"`,
+		`"analytics_engine_datasets"`,
+	}
+	for _, m := range jsonMarkers {
+		if strings.Contains(content, m) {
+			return true
+		}
+	}
+	lower := strings.ToLower(content)
+	for _, line := range strings.Split(lower, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "main =") || strings.HasPrefix(line, "main=") ||
+			strings.HasPrefix(line, "[d1_databases]") || strings.HasPrefix(line, "[[d1_databases]]") ||
+			strings.HasPrefix(line, "[kv_namespaces]") || strings.HasPrefix(line, "[[kv_namespaces]]") ||
+			strings.HasPrefix(line, "[r2_buckets]") || strings.HasPrefix(line, "[[r2_buckets]]") ||
+			strings.HasPrefix(line, "[queues]") || strings.HasPrefix(line, "[[queues]]") ||
+			strings.HasPrefix(line, "[durable_objects]") || strings.HasPrefix(line, "[[durable_objects]]") {
+			return true
+		}
+	}
+	return false
+}
+
+// scanExecutablePlans walks docs/ for markdown task plans that are not linked
+// to a registered goal. Files with fewer than three open checkboxes and files
+// already linked to goals/ are ignored.
+func scanExecutablePlans(repoRoot string, deferrals []Deferral, add func(kind, path, state, detail, proposal string)) {
+	docsDir := filepath.Join(repoRoot, "docs")
+	fi, err := os.Stat(docsDir)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	_ = filepath.WalkDir(docsDir, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil
+		}
+		content := string(data)
+		open := countOpenCheckboxes(path)
+		if open < 3 {
+			return nil
+		}
+		if strings.Contains(content, "goals/") {
+			return nil
+		}
+		rel, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			rel = path
+		}
+		rel = filepath.ToSlash(rel)
+		if deferred, reason := IsSurfaceDeferred(rel, deferrals); deferred {
+			add("plan", path, "deferred", fmt.Sprintf("executable plan (deferred: %s)", reason), "review deferrals via sila onboard")
+			return nil
+		}
+		add("plan", path, "unmanaged", fmt.Sprintf("%d open checkboxes", open),
+			"sila goals adopt --from="+rel)
+		return nil
+	})
 }
 
 func fileExists(path string) bool {
@@ -550,7 +649,7 @@ func CheckWithOptions(st *store.Store, repoRoot, project string, strict, skipAli
 			storeDefs = LoadStoreDeferrals(st, project)
 		}
 		for _, s := range probe.Surfaces {
-			if s.Kind == "brain" || s.Kind == "tasks" {
+			if s.Kind == "brain" || s.Kind == "tasks" || s.Kind == "plan" {
 				if s.State == "unmanaged" {
 					if len(storeDefs) > 0 {
 						if def, _ := IsSurfaceDeferred(s.Path, storeDefs); def {

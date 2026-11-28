@@ -44,6 +44,8 @@ func runDream(ui render.UI, dbPath, project, tool string, refsExistOnly, staleOn
 			return
 		case "compact":
 			runDreamCompact(ui, st, project, dryRun, jsonOut, toonOut, verbose, rest[1:])
+		case "assert":
+			runDreamAssert(ui, st, project, jsonOut, rest[1:])
 			return
 		}
 	}
@@ -553,3 +555,50 @@ func projSelStr(id, sel string) bool {
 // the id column already shows the repo basename, so this shows where it lives
 // — "~" for home, front-elided when still too long. Full path is available via
 // --verbose.
+
+// runDreamAssert records an assertion for a fact against a file or commit.
+func runDreamAssert(ui render.UI, st *store.Store, project string, jsonOut bool, rest []string) {
+	id := ""
+	evidence := ""
+	evidenceType := "file"
+	for _, a := range rest {
+		switch {
+		case strings.HasPrefix(a, "--evidence="):
+			evidence = strings.TrimPrefix(a, "--evidence=")
+		case strings.HasPrefix(a, "--type="):
+			evidenceType = strings.TrimPrefix(a, "--type=")
+		case !strings.HasPrefix(a, "-") && id == "":
+			id = a
+		}
+	}
+	if id == "" {
+		fmt.Fprintln(os.Stderr, "Usage: sila dream assert <fact-id> [--evidence=<path|sha>] [--type=file|git_commit]")
+		os.Exit(2)
+	}
+	if evidence == "" {
+		if fact, _ := st.FactByID(id); fact != nil && len(fact.RepoFiles) > 0 {
+			evidence = fact.RepoFiles[0]
+		}
+	}
+	if evidence == "" {
+		fmt.Fprintln(os.Stderr, "sila dream assert: no evidence; pass --evidence=<path|sha>")
+		os.Exit(2)
+	}
+	a, err := st.AssertFact(id, evidenceType, evidence)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila dream assert: %v\n", err)
+		os.Exit(1)
+	}
+	if jsonOut {
+		emitJSON(a)
+		return
+	}
+	status := "recorded"
+	if a.Verified {
+		status = "verified"
+	}
+	fmt.Fprintf(os.Stdout, "%s Assertion %s for %s (%s %s)\n", ui.Green("✔"), status, ui.Bold(id), evidenceType, evidence)
+	if a.VerificationError != "" {
+		fmt.Fprintf(os.Stdout, "  Verification: %s\n", a.VerificationError)
+	}
+}

@@ -37,7 +37,7 @@ func (s *Store) QueryFactsFiltered(projectID string, filter FactFilter, now time
 	var read FactRead
 	query := `SELECT id, project_id, claim, kind, confidence, file_refs_exist, repo_files, tools, session_ref,
 		first_seen, promoted_at, refs_checked_at, fact_hash, prev_hash, is_stale, stale_reason, disputed_by,
-		review_status, supersedes_id, valid_from, valid_until, visibility
+		review_status, supersedes_id, valid_from, valid_until, visibility, head_sha, branch, ttl_seconds
 		FROM facts
 		WHERE COALESCE(review_status, '') != 'archived'
 		  AND id NOT IN (SELECT supersedes_id FROM facts WHERE COALESCE(supersedes_id, '') != '')`
@@ -58,7 +58,8 @@ func (s *Store) QueryFactsFiltered(projectID string, filter FactFilter, now time
 		var fileRefs, stale int
 		if err := rows.Scan(&f.ID, &f.ProjectID, &f.Claim, &f.Kind, &f.Confidence, &fileRefs, &repoJSON, &toolsJSON,
 			&f.SessionRef, &f.FirstSeen, &f.PromotedAt, &f.RefsCheckedAt, &f.FactHash, &f.PrevHash, &stale,
-			&f.StaleReason, &f.DisputedBy, &f.ReviewStatus, &f.SupersedesID, &f.ValidFrom, &f.ValidUntil, &f.Visibility); err != nil {
+			&f.StaleReason, &f.DisputedBy, &f.ReviewStatus, &f.SupersedesID, &f.ValidFrom, &f.ValidUntil, &f.Visibility,
+			&f.HeadSHA, &f.Branch, &f.TTLSeconds); err != nil {
 			return read, err
 		}
 		f.FileRefsExist = fileRefs == 1

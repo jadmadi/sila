@@ -67,7 +67,36 @@ func stripHeredocBodies(command string) string {
 }
 
 func heredocMarker(line string) (string, bool) {
-	idx := strings.Index(line, "<<")
+	idx := -1
+	inSingle, inDouble := false, false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '\\':
+			if inDouble && i+1 < len(line) {
+				i++
+			}
+		case '<':
+			if inSingle || inDouble || i+1 >= len(line) || line[i+1] != '<' {
+				continue
+			}
+			if i+2 < len(line) && line[i+2] == '<' {
+				// Here-string (<<<), not a heredoc.
+				return "", false
+			}
+			idx = i
+		}
+		if idx >= 0 {
+			break
+		}
+	}
 	if idx < 0 {
 		return "", false
 	}

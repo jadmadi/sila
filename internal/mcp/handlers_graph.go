@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -142,13 +143,15 @@ func (s *Server) handleGraphTool(req JSONRPCRequest, name string, rawArgs json.R
 	switch name {
 	case "query_graph":
 		var args struct {
-			Question    string   `json:"question"`
-			ProjectDir  string   `json:"project_dir"`
-			MaxDepth    int      `json:"max_depth"`
-			TokenBudget int      `json:"token_budget"`
-			MaxNodes    int      `json:"max_nodes"`
-			MaxBytes    int      `json:"max_bytes"`
-			Files       []string `json:"files"`
+			Question         string   `json:"question"`
+			ProjectDir       string   `json:"project_dir"`
+			MaxDepth         int      `json:"max_depth"`
+			TokenBudget      int      `json:"token_budget"`
+			MaxNodes         int      `json:"max_nodes"`
+			MaxBytes         int      `json:"max_bytes"`
+			IncludeAmbiguous bool     `json:"include_ambiguous"`
+			MinConfidence    float64  `json:"min_confidence"`
+			Files            []string `json:"files"`
 		}
 		if len(rawArgs) > 0 {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -162,7 +165,7 @@ func (s *Server) handleGraphTool(req JSONRPCRequest, name string, rawArgs json.R
 		}
 		g, err := s.loadGraphForTool(args.ProjectDir, false)
 		if err != nil {
-			s.sendError(req.ID, -32603, "Internal error", err.Error())
+			s.sendGraphToolError(req.ID, name, err)
 			return true
 		}
 		maxNodes := args.MaxNodes
@@ -176,9 +179,9 @@ func (s *Server) handleGraphTool(req JSONRPCRequest, name string, rawArgs json.R
 		if maxBytes <= 0 {
 			maxBytes = graphDefaultMaxBytes
 		}
-		result, err := graph.SliceGraph(g, args.Question, args.Files, maxNodes)
+		result, err := graph.SliceGraphWithOptions(g, args.Question, args.Files, maxNodes, args.MaxDepth, args.IncludeAmbiguous, args.MinConfidence)
 		if err != nil {
-			s.sendError(req.ID, -32603, "Internal error", err.Error())
+			s.sendGraphToolError(req.ID, name, err)
 			return true
 		}
 		fresh := graph.CheckFreshness(g, graphProjectDir(args.ProjectDir))
@@ -201,11 +204,13 @@ func (s *Server) handleGraphTool(req JSONRPCRequest, name string, rawArgs json.R
 
 	case "shortest_path":
 		var args struct {
-			Source     string `json:"source"`
-			Target     string `json:"target"`
-			ProjectDir string `json:"project_dir"`
-			MaxHops    int    `json:"max_hops"`
-			CodeOnly   bool   `json:"code_only"`
+			Source           string  `json:"source"`
+			Target           string  `json:"target"`
+			ProjectDir       string  `json:"project_dir"`
+			MaxHops          int     `json:"max_hops"`
+			CodeOnly         bool    `json:"code_only"`
+			IncludeAmbiguous bool    `json:"include_ambiguous"`
+			MinConfidence    float64 `json:"min_confidence"`
 		}
 		if len(rawArgs) > 0 {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -219,10 +224,10 @@ func (s *Server) handleGraphTool(req JSONRPCRequest, name string, rawArgs json.R
 		}
 		g, err := s.loadGraphForTool(args.ProjectDir, false)
 		if err != nil {
-			s.sendError(req.ID, -32603, "Internal error", err.Error())
+			s.sendGraphToolError(req.ID, name, err)
 			return true
 		}
-		result, err := graph.WeakestShortestPathWithOptions(g, args.Source, args.Target, graph.PathOptions{MaxHops: args.MaxHops, CodeOnly: args.CodeOnly})
+		result, err := graph.WeakestShortestPathWithOptions(g, args.Source, args.Target, graph.PathOptions{MaxHops: args.MaxHops, CodeOnly: args.CodeOnly, IncludeAmbiguous: args.IncludeAmbiguous, MinPathConfidence: args.MinConfidence})
 		if err != nil {
 			var ambiguous *graph.AmbiguousNodeError
 			if errors.As(err, &ambiguous) {
@@ -268,7 +273,7 @@ func (s *Server) handleGraphTool(req JSONRPCRequest, name string, rawArgs json.R
 		}
 		g, err := s.loadGraphForTool(args.ProjectDir, args.Rebuild)
 		if err != nil {
-			s.sendError(req.ID, -32603, "Internal error", err.Error())
+			s.sendGraphToolError(req.ID, name, err)
 			return true
 		}
 		_, _, reportKey := graphCacheTarget(args.ProjectDir)
@@ -304,6 +309,35 @@ func (s *Server) handleGraphTool(req JSONRPCRequest, name string, rawArgs json.R
 		return true
 	}
 	return false
+}
+
+// sendGraphToolError returns a standard MCP tool error with a stable code
+// that hosts can display without reading JSON-RPC error.data.
+func (s *Server) sendGraphToolError(id any, tool string, err error) {
+	code, hint := classifyGraphToolError(err)
+	payload := map[string]any{
+		"ok": false, "error": code, "tool": tool,
+		"message": err.Error(), "hint": hint,
+	}
+	s.sendToolError(id, payload, fmt.Sprintf("%s: %s (%s)", tool, err.Error(), hint))
+}
+
+// classifyGraphToolError maps transport and build failures to stable codes.
+func classifyGraphToolError(err error) (code, hint string) {
+	if err == nil {
+		return "graph_load_error", "retry the tool call"
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "outside the current repository"):
+		return "outside_project_scope", "use a project inside the repository or set SILA_GRAPH_ALLOW_ANY_PROJECT=1"
+	case strings.Contains(msg, "SILA_GRAPH_MAX_BYTES") || strings.Contains(msg, "byte cap") || strings.Contains(msg, "exceeds the") || strings.Contains(msg, "over the"):
+		return "graph_size_exceeded", "raise SILA_GRAPH_MAX_BYTES or rebuild a smaller graph"
+	case errors.Is(err, context.DeadlineExceeded), strings.Contains(strings.ToLower(msg), "deadline"), strings.Contains(strings.ToLower(msg), "timed out"):
+		return "graph_timeout", "reduce the project scope or raise the graph build timeout"
+	default:
+		return "graph_load_error", "run sila graph build for the project and retry"
+	}
 }
 
 func (s *Server) loadGraphForTool(projectDir string, rebuild bool) (*graph.Graph, error) {

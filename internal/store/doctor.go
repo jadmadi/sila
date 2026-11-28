@@ -21,12 +21,13 @@ const (
 
 // CheckResult represents a single diagnostic check.
 type CheckResult struct {
-	Category string      `json:"category"`
-	Name     string      `json:"name"`
-	Status   CheckStatus `json:"status"`
-	Message  string      `json:"message"`
-	Detail   string      `json:"detail,omitempty"`
-	Repair   string      `json:"repair,omitempty"`
+	Category string            `json:"category"`
+	Name     string            `json:"name"`
+	Status   CheckStatus       `json:"status"`
+	Message  string            `json:"message"`
+	Detail   string            `json:"detail,omitempty"`
+	Repair   string            `json:"repair,omitempty"`
+	Signals  *[]NegativeSignal `json:"signals,omitempty"`
 }
 
 // DefaultContinuityToolCount mirrors mcp.ContinuityToolCount. It lives here so

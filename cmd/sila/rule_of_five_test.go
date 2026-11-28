@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -105,5 +106,120 @@ func TestGateRuleOfFiveCompletion_DetectsBlastRadiusViolation(t *testing.T) {
 	}
 	if len(rep.BlastRadius.CollateralLeaks) != 1 || rep.BlastRadius.CollateralLeaks[0] != "worker/unauthorized.ts" {
 		t.Errorf("expected collateral leak worker/unauthorized.ts, got: %v", rep.BlastRadius.CollateralLeaks)
+	}
+}
+
+func TestRuleOfFive_GlobAndDirectoryPrefixReconciliation(t *testing.T) {
+	tempDir := t.TempDir()
+	goalSlug := "test-glob-dir-reconcile"
+	goalDir := filepath.Join(tempDir, "goals", goalSlug)
+	if err := os.MkdirAll(goalDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create matching glob target and directory prefix target on disk.
+	verFile := filepath.Join(tempDir, "goals", "sample-goal", "verification.json")
+	if err := os.MkdirAll(filepath.Dir(verFile), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verFile, []byte(`{"verified":true}`+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	charterFile := filepath.Join(tempDir, "internal", "goals", "charter.go")
+	if err := os.MkdirAll(filepath.Dir(charterFile), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(charterFile, []byte("package goals\n\nfunc Ready() bool { return true }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	goalMD := `# Goal: Glob and Directory Prefix
+
+## Files to Touch
+- goals/*/verification.json
+- internal/goals/
+`
+	factsMD := "# Facts\n\n## Observed Defect\nProse with `handoff.deferred` and `isDeferredHandoff(mw.Handoff`.\n"
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goalMD), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte(factsMD), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	charter, err := goals.CreateCharter(tempDir, goalSlug, "@test-agent", "sess-1", nil, nil, nil, 30*time.Minute)
+	if err != nil {
+		t.Fatalf("CreateCharter failed: %v", err)
+	}
+	for _, p := range charter.AllowPaths {
+		if p == "handoff.deferred" || p == "isDeferredHandoff(mw.Handoff" {
+			t.Fatalf("charter.AllowPaths contains bogus prose token %q: %v", p, charter.AllowPaths)
+		}
+	}
+	if err := goals.SaveCharter(tempDir, charter); err != nil {
+		t.Fatalf("SaveCharter failed: %v", err)
+	}
+
+	stagedFiles := []string{
+		"internal/goals/charter.go",
+		"goals/sample-goal/verification.json",
+	}
+	rep := assess.VerifyRuleOfFive(tempDir, goalSlug, "ok  \tinternal/goals\t0.01s\n", "", stagedFiles, assess.RuleOfFiveOptions{})
+	if !rep.Clean {
+		t.Fatalf("expected clean Rule-of-Five report, got violations: %v", rep.Violations)
+	}
+	if !rep.Reconciliation.Passed || len(rep.Reconciliation.MissingTouchedFiles) != 0 {
+		t.Errorf("expected Reconciliation.Passed=true with empty MissingTouchedFiles, got passed=%v missing=%v",
+			rep.Reconciliation.Passed, rep.Reconciliation.MissingTouchedFiles)
+	}
+	if !rep.BlastRadius.Passed {
+		t.Errorf("expected BlastRadius.Passed = true, got leaks: %v", rep.BlastRadius.CollateralLeaks)
+	}
+
+	gateRep, err := assess.CheckRuleOfFiveCompletion(tempDir, goalSlug, stagedFiles)
+	if err != nil {
+		t.Fatalf("CheckRuleOfFiveCompletion error: %v", err)
+	}
+	if !gateRep.Reconciliation.Passed || len(gateRep.Reconciliation.MissingTouchedFiles) != 0 {
+		t.Errorf("expected CheckRuleOfFiveCompletion reconciliation pass, got passed=%v missing=%v",
+			gateRep.Reconciliation.Passed, gateRep.Reconciliation.MissingTouchedFiles)
+	}
+	if !gateRep.BlastRadius.Passed {
+		t.Errorf("expected CheckRuleOfFiveCompletion blast radius pass, got leaks: %v", gateRep.BlastRadius.CollateralLeaks)
+	}
+}
+
+func TestRuleOfFive_RejectsUnmatchedGlobAndMissingFile(t *testing.T) {
+	tempDir := t.TempDir()
+	goalSlug := "test-unmatched-glob-neg"
+	goalDir := filepath.Join(tempDir, "goals", goalSlug)
+	if err := os.MkdirAll(goalDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	goalMD := `# Goal: Negative Glob Check
+
+## Files to Touch
+- does-not-exist/*/file.json
+- internal/missing.go
+`
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goalMD), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := assess.CheckRuleOfFiveCompletion(tempDir, goalSlug, nil)
+	if err != nil {
+		t.Fatalf("CheckRuleOfFiveCompletion error: %v", err)
+	}
+	if rep == nil || rep.Clean {
+		t.Fatalf("expected Rule-of-Five to fail for unmatched glob and missing literal file")
+	}
+	if rep.Reconciliation.Passed {
+		t.Fatalf("expected Reconciliation.Passed = false")
+	}
+	wantMissing := []string{"does-not-exist/*/file.json", "internal/missing.go"}
+	if !slices.Equal(rep.Reconciliation.MissingTouchedFiles, wantMissing) {
+		t.Errorf("MissingTouchedFiles = %v, want %v", rep.Reconciliation.MissingTouchedFiles, wantMissing)
 	}
 }

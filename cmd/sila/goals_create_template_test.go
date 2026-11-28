@@ -147,3 +147,43 @@ Team: Core Platform
 		t.Errorf("scanned slug = %s, want flag-templated", parsed.Goals[0].Slug)
 	}
 }
+
+func TestGoalsCreateNoTemplateScanCLI(t *testing.T) {
+	dir := initClosureGitRepo(t)
+	t.Setenv("SILA_DB", filepath.Join(dir, "sila.db"))
+	for _, slug := range []string{"one", "two"} {
+		goalDir := filepath.Join(dir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "# Goal: " + slug + "\n\nLast touch base: 2026-01-01\n"
+		if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitClosureFixture(t, dir, "chore: header fixtures")
+
+	_, stderr, code := runGoalsClosureCLI(t, dir, "goals", "--project="+dir, "create", "scanned", "--files=a.go", "--no-sync")
+	if code != 0 {
+		t.Fatalf("create scanned exit=%d stderr=%s", code, stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "goals", "scanned", "goal.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "Last touch base:") {
+		t.Fatalf("detected header missing:\n%s", data)
+	}
+
+	_, stderr, code = runGoalsClosureCLI(t, dir, "goals", "--project="+dir, "create", "unscanned", "--files=a.go", "--no-sync", "--no-template-scan")
+	if code != 0 {
+		t.Fatalf("create unscanned exit=%d stderr=%s", code, stderr)
+	}
+	data, err = os.ReadFile(filepath.Join(dir, "goals", "unscanned", "goal.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "Last touch base:") {
+		t.Fatalf("--no-template-scan must skip detection:\n%s", data)
+	}
+}

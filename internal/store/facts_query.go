@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,7 +95,10 @@ func (s *Store) FactByID(id string) (*Fact, error) {
 // project has no messages).
 func (s *Store) LatestMessageID(projectID string) (int64, error) {
 	var id int64
-	err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM messages WHERE project_id=?`, projectID).Scan(&id)
+	err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM messages INDEXED BY idx_messages_project WHERE project_id=?`, projectID).Scan(&id)
+	if err != nil {
+		err = s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM messages WHERE project_id=?`, projectID).Scan(&id)
+	}
 	return id, err
 }
 
@@ -482,4 +488,150 @@ func (s *Store) GetCompactionCandidates(projectID string, limit int) ([]Fact, er
 		args = append(args, limit)
 	}
 	return s.facts(q, args...)
+}
+
+// FileRefRecheckResult summarizes a file-reference recheck.
+type FileRefRecheckResult struct {
+	Checked    int  `json:"checked"`
+	Grounded   int  `json:"grounded"`
+	Missing    int  `json:"missing"`
+	Recovered  int  `json:"recovered"`
+	NewlyStale int  `json:"newly_stale"`
+	DryRun     bool `json:"dry_run"`
+}
+
+// RecheckFileRefs recomputes file_refs_exist for active facts with repo files.
+// It never deletes or rewrites a claim. Missing refs mark the fact stale with
+// "referenced files missing"; recovering refs clear only that marker.
+func (s *Store) RecheckFileRefs(projectSel string, dryRun bool) (FileRefRecheckResult, error) {
+	res := FileRefRecheckResult{DryRun: dryRun}
+	projects, err := s.Projects()
+	if err != nil {
+		return res, err
+	}
+	paths := map[string]string{}
+	var ids []string
+	if strings.TrimSpace(projectSel) == "" || projectSel == "*" {
+		for _, p := range projects {
+			ids = append(ids, p.ID)
+			paths[p.ID] = p.Path
+		}
+	} else {
+		matched, err := s.MatchingProjectIDs(projectSel)
+		if err != nil {
+			return res, err
+		}
+		set := map[string]bool{}
+		for _, id := range matched {
+			set[id] = true
+		}
+		for _, p := range projects {
+			if set[p.ID] {
+				ids = append(ids, p.ID)
+				paths[p.ID] = p.Path
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return res, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := s.DB.Query(`SELECT id, project_id, repo_files, file_refs_exist, is_stale, COALESCE(stale_reason, '')
+		FROM facts
+		WHERE COALESCE(review_status, '') != 'archived'
+		  AND repo_files NOT IN ('', '[]')
+		  AND project_id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return res, fmt.Errorf("recheck file refs: %w", err)
+	}
+	type factRow struct {
+		id, projectID, repoFiles, staleReason string
+		refsExist, isStale                    int
+	}
+	var records []factRow
+	for rows.Next() {
+		var rec factRow
+		if err := rows.Scan(&rec.id, &rec.projectID, &rec.repoFiles, &rec.refsExist, &rec.isStale, &rec.staleReason); err != nil {
+			rows.Close()
+			return res, err
+		}
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return res, err
+	}
+	rows.Close()
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, rec := range records {
+		id, projectID, repoFiles := rec.id, rec.projectID, rec.repoFiles
+		refsExist := rec.refsExist
+		var files []string
+		if err := json.Unmarshal([]byte(repoFiles), &files); err != nil {
+			continue
+		}
+		grounded := len(files) > 0
+		for _, f := range files {
+			f = strings.TrimSpace(f)
+			if f == "" {
+				continue
+			}
+			full := f
+			if base := paths[projectID]; base != "" && !filepath.IsAbs(full) {
+				full = filepath.Join(base, f)
+			}
+			fi, statErr := os.Stat(full)
+			if statErr != nil || fi.IsDir() {
+				grounded = false
+				break
+			}
+		}
+		res.Checked++
+		if grounded {
+			res.Grounded++
+		} else {
+			res.Missing++
+		}
+		if grounded && refsExist == 0 {
+			res.Recovered++
+		}
+		if !grounded && refsExist != 0 {
+			res.NewlyStale++
+		}
+		if dryRun {
+			continue
+		}
+		if grounded {
+			if _, err := s.DB.Exec(`UPDATE facts SET file_refs_exist = 1, refs_checked_at = ?,
+				is_stale = CASE WHEN stale_reason = 'referenced files missing' THEN 0 ELSE is_stale END,
+				stale_reason = CASE WHEN stale_reason = 'referenced files missing' THEN '' ELSE stale_reason END
+				WHERE id = ?`, now, id); err != nil {
+				return res, err
+			}
+		} else {
+			if _, err := s.DB.Exec(`UPDATE facts SET file_refs_exist = 0, refs_checked_at = ?,
+				is_stale = 1,
+				stale_reason = CASE WHEN stale_reason = '' OR stale_reason = 'referenced files missing' THEN 'referenced files missing' ELSE stale_reason END
+				WHERE id = ?`, now, id); err != nil {
+				return res, err
+			}
+		}
+	}
+	return res, rows.Err()
+}
+
+// CountMissingFileRefs counts active facts whose file references no longer
+// exist. It is the doctor's read-only drift signal.
+func (s *Store) CountMissingFileRefs(projectID string) (int, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT COUNT(*) FROM facts
+		WHERE COALESCE(review_status, '') != 'archived'
+		  AND repo_files NOT IN ('', '[]')
+		  AND file_refs_exist = 0
+		  AND (? = '' OR project_id = ?)`, projectID, projectID).Scan(&n)
+	return n, err
 }

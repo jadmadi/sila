@@ -120,3 +120,54 @@ func TestBuildDigestAndCache(t *testing.T) {
 		t.Fatalf("file sha = %q, err = %v", sha, err)
 	}
 }
+
+func TestBuildDigestIncludesGoalFiles(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module goaldigest\n\ngo 1.26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "goals", "one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goalPath := filepath.Join(repo, "goals", "one", "goal.md")
+	if err := os.WriteFile(goalPath, []byte("# Goal: one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err := BuildDigest(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goalPath, []byte("# Goal: one changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, err := BuildDigest(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("goal edit did not change the digest")
+	}
+}
+
+func TestNewestSourceMtimeIncludesGoalFiles(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "goals", "one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	newer := time.Now().Add(-time.Hour)
+	source := filepath.Join(repo, "a.go")
+	if err := os.WriteFile(source, []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(source, old, old)
+	goalPath := filepath.Join(repo, "goals", "one", "goal.md")
+	if err := os.WriteFile(goalPath, []byte("# Goal\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(goalPath, newer, newer)
+	got := newestSourceMtime(repo)
+	if got.Sub(newer).Abs() > time.Second {
+		t.Fatalf("newest mtime = %v, want goal mtime %v", got, newer)
+	}
+}

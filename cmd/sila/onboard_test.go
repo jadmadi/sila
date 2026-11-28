@@ -498,6 +498,8 @@ func TestHealScaffoldedGoalRequiresMemoryAndLegacyCertifyStdout(t *testing.T) {
 	if err := os.WriteFile(evPath, []byte(`{"facts":[{"id":"f1","fact":"ok","passed":true,"verified":true}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	runGit(repo, "add", "goals/legacy-demo")
+	runGit(repo, "commit", "-m", "feat: implement legacy-demo (goals/legacy-demo/goal.md)")
 	code, stdout, stderr = runSila(repo, "goals", "certify", "legacy-demo", "--evidence="+evPath, "--no-color")
 	if code != 0 {
 		t.Fatalf("certify legacy-demo failed: exit=%d stdout=%q stderr=%q", code, stdout, stderr)

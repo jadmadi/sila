@@ -44,30 +44,40 @@ const (
 	StatusGateFailed CrewmateStatus = "gate_failed"
 )
 
+// EscalationReport captures the exact failed checks when the review cap is hit.
+type EscalationReport struct {
+	Round        int       `json:"round"`
+	MaxRounds    int       `json:"max_rounds"`
+	FailedChecks []string  `json:"failed_checks"`
+	NextAction   string    `json:"next_action"`
+	EscalatedAt  time.Time `json:"escalated_at"`
+}
+
 // Crewmate is one spawned agent in the crew.
 type Crewmate struct {
-	ID               string         `json:"id"`
-	Harness          string         `json:"harness"`      // devin, claude, agy, opencode, codex, mimocode
-	GoalSlug         string         `json:"goal_slug"`    // goal package being worked on
-	Worktree         string         `json:"worktree"`     // path to disposable worktree
-	Branch           string         `json:"branch"`       // sila/crew-<id> branch
-	TmuxSession      string         `json:"tmux_session"` // tmux session name
-	TmuxWindow       string         `json:"tmux_window"`  // tmux window name
-	PID              int            `json:"pid"`          // process ID of the spawned agent
-	Status           CrewmateStatus `json:"status"`
-	SpawnedAt        time.Time      `json:"spawned_at"`
-	LastChecked      time.Time      `json:"last_checked"`
-	CompletedAt      time.Time      `json:"completed_at"`
-	GateResult       string         `json:"gate_result,omitempty"` // summary of sila gate pipeline result
-	ErrorMsg         string         `json:"error,omitempty"`
-	RetryCount       int            `json:"retry_count,omitempty"`
-	MaxRetries       int            `json:"max_retries,omitempty"`
-	RoleClass        AgentRoleClass `json:"role_class,omitempty"`
-	AuditorVerdict   string         `json:"auditor_verdict,omitempty"`
-	VetoReason       string         `json:"veto_reason,omitempty"`
-	WriteSurface     *WriteSurface  `json:"write_surface,omitempty"`
-	AssignedPersonas []string       `json:"assigned_personas,omitempty"`
-	ContextHash      string         `json:"context_hash,omitempty"`
+	ID               string            `json:"id"`
+	Harness          string            `json:"harness"`      // devin, claude, agy, opencode, codex, mimocode
+	GoalSlug         string            `json:"goal_slug"`    // goal package being worked on
+	Worktree         string            `json:"worktree"`     // path to disposable worktree
+	Branch           string            `json:"branch"`       // sila/crew-<id> branch
+	TmuxSession      string            `json:"tmux_session"` // tmux session name
+	TmuxWindow       string            `json:"tmux_window"`  // tmux window name
+	PID              int               `json:"pid"`          // process ID of the spawned agent
+	Status           CrewmateStatus    `json:"status"`
+	SpawnedAt        time.Time         `json:"spawned_at"`
+	LastChecked      time.Time         `json:"last_checked"`
+	CompletedAt      time.Time         `json:"completed_at"`
+	GateResult       string            `json:"gate_result,omitempty"` // summary of sila gate pipeline result
+	ErrorMsg         string            `json:"error,omitempty"`
+	RetryCount       int               `json:"retry_count,omitempty"`
+	MaxRetries       int               `json:"max_retries,omitempty"`
+	RoleClass        AgentRoleClass    `json:"role_class,omitempty"`
+	AuditorVerdict   string            `json:"auditor_verdict,omitempty"`
+	VetoReason       string            `json:"veto_reason,omitempty"`
+	WriteSurface     *WriteSurface     `json:"write_surface,omitempty"`
+	AssignedPersonas []string          `json:"assigned_personas,omitempty"`
+	ContextHash      string            `json:"context_hash,omitempty"`
+	Escalation       *EscalationReport `json:"escalation,omitempty"`
 }
 
 // IsReviewer returns true if the crewmate is an independent auditor.

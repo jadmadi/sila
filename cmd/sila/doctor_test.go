@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jadmadi/sila/internal/assess"
 	"github.com/jadmadi/sila/internal/render"
 	"github.com/jadmadi/sila/internal/store"
 )
@@ -152,7 +154,7 @@ func TestDoctorSkillsHumanOutput(t *testing.T) {
 	ui := render.New(nil, false)
 
 	humanOut := captureStdout(t, func() {
-		runDoctorSkills(ui, st, p.ID, false, false)
+		runDoctorSkills(ui, st, p.ID, false, false, false)
 	})
 	st.Close()
 
@@ -324,7 +326,7 @@ func TestDoctor_CFCleanAudit(t *testing.T) {
 		t.Errorf("expected warn for unconfigured worker repo, got %s: %s", chkWarn.Status, chkWarn.Message)
 	}
 
-	// 4. Set clean but leave smudge as cat -> warns about smudge/hydration
+	// 4. Clean + cat is the supported clean-only configuration -> pass
 	_ = exec.Command("git", "-C", tempDir, "config", "filter.cfclean.clean", "cfclean").Run()
 	_ = exec.Command("git", "-C", tempDir, "config", "filter.cfclean.smudge", "cat").Run()
 	_ = os.WriteFile(filepath.Join(tempDir, ".gitattributes"), []byte("wrangler.jsonc filter=cfclean\n"), 0644)
@@ -332,15 +334,22 @@ func TestDoctor_CFCleanAudit(t *testing.T) {
 	repSmudgeWarn := &store.DoctorReport{Checks: make([]store.CheckResult, 0)}
 	appendCFCleanDoctorCheck(repSmudgeWarn, tempDir, false)
 	chkSmudgeWarn, _ := findCheck(repSmudgeWarn, "Cloudflare Credential Sanitizer (cfclean)")
-	if chkSmudgeWarn.Status != store.StatusWarn {
-		t.Errorf("expected warn when smudge is set to cat, got %s", chkSmudgeWarn.Status)
-	}
-	if !strings.Contains(chkSmudgeWarn.Message, "smudge filter is not configured") &&
-		!strings.Contains(chkSmudgeWarn.Message, "hydration disabled") {
-		t.Errorf("expected message to mention smudge filter or hydration, got: %s", chkSmudgeWarn.Message)
+	if chkSmudgeWarn.Status != store.StatusPass {
+		t.Errorf("expected pass for clean-only smudge=cat, got %s: %s", chkSmudgeWarn.Status, chkSmudgeWarn.Message)
 	}
 
-	// 5. Run with repair=true -> repairs to pass
+	// 5. Unset smudge -> warn; repair=true repairs to clean-only cat -> pass
+	_ = exec.Command("git", "-C", tempDir, "config", "--unset", "filter.cfclean.smudge").Run()
+	repMissing := &store.DoctorReport{Checks: make([]store.CheckResult, 0)}
+	appendCFCleanDoctorCheck(repMissing, tempDir, false)
+	chkMissing, _ := findCheck(repMissing, "Cloudflare Credential Sanitizer (cfclean)")
+	if chkMissing.Status != store.StatusWarn {
+		t.Errorf("expected warn when smudge is unset, got %s", chkMissing.Status)
+	}
+	if !strings.Contains(chkMissing.Message, "smudge filter is unset") {
+		t.Errorf("expected message to mention the unset smudge filter, got: %s", chkMissing.Message)
+	}
+
 	repRepair := &store.DoctorReport{Checks: make([]store.CheckResult, 0)}
 	appendCFCleanDoctorCheck(repRepair, tempDir, true)
 	if !repRepair.RepairExecuted {
@@ -429,5 +438,54 @@ func TestDoctorDebtCLI(t *testing.T) {
 	}
 	if !strings.Contains(humanOut, "queue-stream") {
 		t.Errorf("expected linked goal queue-stream in human output, got: %s", humanOut)
+	}
+}
+
+func TestDoctorCheckSignalsJSONShape(t *testing.T) {
+	empty := []store.NegativeSignal{}
+	b, err := json.Marshal(store.CheckResult{Name: "Epistemic Liveness & Negative Drift", Signals: &empty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"signals":[]`) {
+		t.Fatalf("empty cohort must emit [] not null: %s", b)
+	}
+	one := []store.NegativeSignal{{RuleID: "fact_1", RuleText: "Rule: x"}}
+	b, err = json.Marshal(store.CheckResult{Name: "Epistemic Liveness & Negative Drift", Signals: &one})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"fact_1"`) {
+		t.Fatalf("typed signal missing: %s", b)
+	}
+}
+
+func TestDoctorSkillsProfileAware(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	st, err := store.Open(filepath.Join(t.TempDir(), "skills.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ui := render.New(os.Stdout, true)
+
+	run := func(allProfiles bool) assess.SkillBloatAudit {
+		out := captureStdout(t, func() {
+			runDoctorSkills(ui, st, "", true, false, allProfiles)
+		})
+		var audit assess.SkillBloatAudit
+		if err := json.Unmarshal([]byte(out), &audit); err != nil {
+			t.Fatalf("skills JSON: %v\n%s", err, out)
+		}
+		return audit
+	}
+
+	active := run(false)
+	if active.Profile != "continuity" || active.ActiveProfileDormant != 10 || active.CatalogDormant != 90 {
+		t.Fatalf("continuity audit = profile %q active %d catalog %d", active.Profile, active.ActiveProfileDormant, active.CatalogDormant)
+	}
+	full := run(true)
+	if full.Profile != "full" || full.ActiveProfileDormant != 90 || full.CatalogDormant != 90 {
+		t.Fatalf("full audit = profile %q active %d catalog %d", full.Profile, full.ActiveProfileDormant, full.CatalogDormant)
 	}
 }

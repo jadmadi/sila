@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -59,6 +60,7 @@ func ContinuityTools(tools []Tool) ([]Tool, error) {
 	if err != nil {
 		return nil, err
 	}
+	out = stripDeprecatedSchemaAliases(out)
 	for _, raw := range strings.Split(os.Getenv("SILA_MCP_EXTRA_TOOLS"), ",") {
 		name := strings.TrimSpace(raw)
 		if name == "" || ContinuityToolNames[name] {
@@ -89,7 +91,45 @@ func FilterToolsByProfile(tools []Tool, profile string) []Tool {
 	if err != nil {
 		return nil
 	}
-	return curated
+	return stripDeprecatedSchemaAliases(curated)
+}
+
+// curatedHiddenAliases lists deprecated parameter aliases hidden from curated
+// profile schemas. Handlers still decode them for backwards compatibility.
+var curatedHiddenAliases = map[string][]string{
+	"save_memo":         {"repo_files"},
+	"save_lesson":       {"repo_files"},
+	"save_handoff":      {"repo_files"},
+	"get_project_facts": {"verified_only"},
+	"list_goals":        {"pending_only"},
+	"prime_context":     {"budget"},
+	"query_graph":       {"token_budget"},
+}
+
+// stripDeprecatedSchemaAliases clones curated tools and removes advertised
+// deprecated aliases without mutating the shared definition table.
+func stripDeprecatedSchemaAliases(tools []Tool) []Tool {
+	out := make([]Tool, len(tools))
+	for i, tool := range tools {
+		out[i] = tool
+		hidden := curatedHiddenAliases[tool.Name]
+		if len(hidden) == 0 || tool.InputSchema.Properties == nil {
+			continue
+		}
+		props := make(map[string]PropertySchema, len(tool.InputSchema.Properties))
+		for name, prop := range tool.InputSchema.Properties {
+			props[name] = prop
+		}
+		for _, alias := range hidden {
+			delete(props, alias)
+		}
+		if files, ok := props["files"]; ok {
+			files.Description = strings.ReplaceAll(files.Description, " (alias: repo_files)", "")
+			props["files"] = files
+		}
+		out[i].InputSchema.Properties = props
+	}
+	return out
 }
 
 // filterToolsByOrder returns the named tools in the requested order.
@@ -327,12 +367,12 @@ func coreToolDefinitions() []Tool {
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]PropertySchema{
-					"project":         {Type: "string", Description: "Optional project ID or alias (default: active workspace)"},
-					"refs_exist_only": {Type: "boolean", Description: "Filter by claims whose referenced files exist on disk"},
+					"project":         {Type: "string", Description: "Project ID or alias"},
+					"refs_exist_only": {Type: "boolean", Description: "Filter by existing files on disk"},
 					"verified_only":   {Type: "boolean", Description: "Deprecated alias for refs_exist_only"},
-					"facts_only":      {Type: "boolean", Description: "Filter by promoted, LLM-distilled facts only"},
-					"limit":           {Type: "integer", Description: "Maximum number of results to return (default all)"},
-					"offset":          {Type: "integer", Description: "Number of results to skip (default 0)"},
+					"facts_only":      {Type: "boolean", Description: "Promoted distilled facts only"},
+					"limit":           {Type: "integer", Description: "Max results (default all)"},
+					"offset":          {Type: "integer", Description: "Results to skip (default 0)"},
 				},
 			},
 		},
@@ -386,7 +426,8 @@ func coreToolDefinitions() []Tool {
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]PropertySchema{
-					"project":  {Type: "string", Description: "Optional project ID or directory slug (empty to reconcile all projects)"},
+					"project":  {Type: "string", Description: "Optional project ID or directory slug (defaults to active workspace project unless global is true)"},
+					"global":   {Type: "boolean", Description: "Optional cross-project mode; if true, reconciles all registered projects instead of the active project (default: false)"},
 					"dry_run":  {Type: "boolean", Description: "Optional simulation mode; if true, audits drift without writing updates to SQLite (default: false)"},
 					"semantic": {Type: "boolean", Description: "Optional System One semantic verification; evaluates whether referenced code excerpts substantiate or contradict stored claims (default: false)"},
 				},
@@ -419,17 +460,18 @@ func coreToolDefinitions() []Tool {
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]PropertySchema{
-					"project":       {Type: "string", Description: "Optional project ID or directory name (default: active workspace)"},
+					"project":       {Type: "string", Description: "Project ID or dir"},
 					"summary":       {Type: "string", Description: "Summary of work completed and current state"},
 					"open_items":    {Type: "array", Description: "List of open tasks and pending items"},
 					"decisions":     {Type: "array", Description: "Key decisions or constraints established"},
 					"branch":        {Type: "string", Description: "Active git branch name"},
 					"agent":         {Type: "string", Description: "Agent or tool identifier (e.g. claude-code, devin)"},
-					"repo_files":    {Type: "array", Description: "Key repository files touched or referenced (alias: files)"},
-					"files":         {Type: "array", Description: "Key repository files touched or referenced (alias: repo_files)"},
-					"tool_name":     {Type: "string", Description: "Client or tool name (e.g. antigravity, cursor, claude-code)"},
-					"client_kind":   {Type: "string", Description: "Client runtime kind (e.g. ai_agent, human, ci_job)"},
-					"origin_entity": {Type: "string", Description: "Attribution identity or organization (e.g. org:waqftech, pat:personal, system)"},
+					"repo_files":    {Type: "array", Description: "Referenced repo files (alias: files)"},
+					"files":         {Type: "array", Description: "Referenced repo files (alias: repo_files)"},
+					"tool_name":     {Type: "string", Description: "Tool name"},
+					"client_kind":   {Type: "string", Description: "Client kind (ai_agent|human)"},
+					"origin_entity": {Type: "string", Description: "Attribution org/identity"},
+					"ttl_seconds":   {Type: "integer", Description: "TTL seconds (default 86400)"},
 				},
 				Required: []string{"summary"},
 			},
@@ -476,15 +518,16 @@ func coreToolDefinitions() []Tool {
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]PropertySchema{
-					"project":       {Type: "string", Description: "Optional project ID or directory name (default: active workspace)"},
+					"project":       {Type: "string", Description: "Project ID or dir"},
 					"content":       {Type: "string", Description: "Architectural decision or memo content"},
-					"agent":         {Type: "string", Description: "Agent or author identifier (default: user)"},
-					"repo_files":    {Type: "array", Description: "Referenced repository files (alias: files)"},
-					"files":         {Type: "array", Description: "Referenced repository files (alias: repo_files)"},
-					"tool_name":     {Type: "string", Description: "Client or tool name (e.g. antigravity, cursor, claude-code)"},
-					"client_kind":   {Type: "string", Description: "Client runtime kind (e.g. ai_agent, human, ci_job)"},
-					"origin_entity": {Type: "string", Description: "Attribution identity or organization (e.g. org:waqftech, pat:personal, system)"},
-					"decision":      {Type: "string", Description: "Optional associated addressed decision identifier (e.g. 'D1')"},
+					"agent":         {Type: "string", Description: "Author identifier (default: user)"},
+					"repo_files":    {Type: "array", Description: "Referenced repo files (alias: files)"},
+					"files":         {Type: "array", Description: "Referenced repo files (alias: repo_files)"},
+					"tool_name":     {Type: "string", Description: "Tool name"},
+					"client_kind":   {Type: "string", Description: "Client kind (ai_agent|human)"},
+					"origin_entity": {Type: "string", Description: "Attribution org/identity"},
+					"decision":      {Type: "string", Description: "Addressed decision ID (e.g. D1)"},
+					"ttl_seconds":   {Type: "integer", Description: "TTL seconds (0 disables expiry)"},
 				},
 				Required: []string{"content"},
 			},
@@ -495,17 +538,18 @@ func coreToolDefinitions() []Tool {
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]PropertySchema{
-					"project":       {Type: "string", Description: "Optional project ID or directory name (default: active workspace)"},
-					"symptom":       {Type: "string", Description: "What went wrong, in the words someone would search for"},
+					"project":       {Type: "string", Description: "Project ID or dir"},
+					"symptom":       {Type: "string", Description: "What went wrong, in searchable terms"},
 					"cause":         {Type: "string", Description: "Root cause, when known"},
-					"fix":           {Type: "string", Description: "What actually fixed it"},
+					"fix":           {Type: "string", Description: "What fixed it"},
 					"tags":          {Type: "string", Description: "Comma-separated tags"},
-					"files":         {Type: "array", Description: "Evidence files that show the fix (alias: repo_files)"},
-					"repo_files":    {Type: "array", Description: "Evidence files that show the fix (alias: files)"},
-					"agent":         {Type: "string", Description: "Agent or author identifier (default: user)"},
-					"tool_name":     {Type: "string", Description: "Client or tool name (e.g. antigravity, cursor, claude-code)"},
-					"client_kind":   {Type: "string", Description: "Client runtime kind (e.g. ai_agent, human, ci_job)"},
-					"origin_entity": {Type: "string", Description: "Attribution identity or organization (e.g. org:waqftech, pat:personal, system)"},
+					"files":         {Type: "array", Description: "Evidence files (alias: repo_files)"},
+					"repo_files":    {Type: "array", Description: "Evidence files (alias: files)"},
+					"agent":         {Type: "string", Description: "Author identifier (default: user)"},
+					"tool_name":     {Type: "string", Description: "Tool name"},
+					"client_kind":   {Type: "string", Description: "Client kind (ai_agent|human)"},
+					"origin_entity": {Type: "string", Description: "Attribution org/identity"},
+					"ttl_seconds":   {Type: "integer", Description: "TTL seconds (0 disables expiry)"},
 				},
 				Required: []string{"symptom"},
 			},
@@ -527,6 +571,7 @@ func coreToolDefinitions() []Tool {
 					"tool_name":     {Type: "string", Description: "Client or tool name (e.g. antigravity, cursor, claude-code)"},
 					"client_kind":   {Type: "string", Description: "Client runtime kind (e.g. ai_agent, human, ci_job)"},
 					"origin_entity": {Type: "string", Description: "Attribution identity or organization (e.g. org:waqftech, pat:personal, system)"},
+					"ttl_seconds":   {Type: "integer", Description: "TTL seconds (0 disables expiry)"},
 				},
 				Required: []string{"intent"},
 			},
@@ -824,6 +869,8 @@ func coreToolDefinitions() []Tool {
 					"since":            {Type: "string", Description: "RFC3339 lower bound on result timestamps"},
 					"semantic":         {Type: "boolean", Description: "Optional: if true, reranks candidates using TypeSafe System One assistance while preserving evidentiary tiers"},
 					"include_archived": {Type: "boolean", Description: "Include archived and superseded memories (default false)"},
+					"compact":          {Type: "boolean", Description: "Compact, default false"},
+					"max_bytes":        {Type: "integer", Description: "Non-compact text byte budget (default 4096, max 65536)"},
 				},
 				Required: []string{"query"},
 			},
@@ -835,11 +882,13 @@ func coreToolDefinitions() []Tool {
 				Type: "object",
 				Properties: map[string]PropertySchema{
 					"query":            {Type: "string", Description: "Symptom, error message, package name, or API in the words you would search"},
-					"project":          {Type: "string", Description: "Optional project selector; ranks its hits first, never filters them out"},
+					"project":          {Type: "string", Description: "Optional project selector; default scopes to active workspace project"},
+					"global":           {Type: "boolean", Description: "Search across all projects instead of active project (default false)"},
 					"limit":            {Type: "integer", Description: "Maximum hits to return (default 5, max 50)"},
 					"semantic":         {Type: "boolean", Description: "Optional: rerank within tiers using TypeSafe System One assistance"},
 					"max_tokens":       {Type: "integer", Description: "Estimated token budget for the recall pack (256-8192, default 1200)"},
 					"context":          {Type: "object", Description: "Optional task context object: {task, paths[], branch, head, symbols[]}. A JSON-encoded object string is also accepted. Unknown fields are rejected."},
+					"exclude_stale":    {Type: "boolean", Description: "Drop stale TTL/HEAD memories (default false)"},
 					"include_archived": {Type: "boolean", Description: "Include archived and superseded memories (default false)"},
 				},
 				Required: []string{"query"},
@@ -965,4 +1014,57 @@ func attachAsOfFields(tools []Tool) {
 			tools[i].InputSchema.Properties["as_of"] = PropertySchema{Type: "string", Description: "As-of timestamp"}
 		}
 	}
+}
+
+var mcpToolRefRE = regexp.MustCompile("MCP `([a-z_]+)`")
+
+// ProfileExposesTool reports whether the active profile advertises name.
+// SILA_MCP_EXTRA_TOOLS is honored for curated profiles.
+func ProfileExposesTool(profile, name string) bool {
+	if profile == "" || strings.EqualFold(profile, ProfileFull) {
+		return true
+	}
+	tools := FilterToolsByProfile(ToolDefinitions(), profile)
+	for _, raw := range strings.Split(os.Getenv("SILA_MCP_EXTRA_TOOLS"), ",") {
+		extra := strings.TrimSpace(raw)
+		if extra == name {
+			return true
+		}
+		for _, tool := range ToolDefinitions() {
+			if tool.Name == extra && tool.Name == name {
+				return true
+			}
+		}
+	}
+	for _, tool := range tools {
+		if tool.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// FilterProfileToolReferences removes MCP tool references that the active
+// profile does not expose, so prime and recall text never name a callable the
+// agent cannot make.
+func FilterProfileToolReferences(text, profile string) string {
+	if profile == "" || strings.EqualFold(profile, ProfileFull) {
+		return text
+	}
+	return mcpToolRefRE.ReplaceAllStringFunc(text, func(match string) string {
+		sub := mcpToolRefRE.FindStringSubmatch(match)
+		if len(sub) != 2 || ProfileExposesTool(profile, sub[1]) {
+			return match
+		}
+		return "the CLI"
+	})
+}
+
+// RecallFeedbackCitation returns the MCP citation suffix when the profile
+// exposes memory_feedback.
+func RecallFeedbackCitation(profile string) string {
+	if ProfileExposesTool(profile, "memory_feedback") {
+		return " (cite it with memory_feedback)"
+	}
+	return ""
 }

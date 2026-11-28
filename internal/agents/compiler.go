@@ -233,7 +233,10 @@ func (c *Compiler) Compile(opts CompileOptions) (string, error) {
 
 	// 3b. Stack-specific standards
 	if normStack != "" && normStack != "polyglot" && normStack != "unknown" {
-		stackRules := StackRules(normStack)
+		stackRules, stackErr := StackRulesForRepo(normStack, opts.RepoRoot)
+		if stackErr != nil {
+			return "", stackErr
+		}
 		if len(stackRules) > 0 {
 			sb.WriteString(fmt.Sprintf("## Stack-Specific Standards (%s)\n\n", strings.Title(normStack)))
 			for _, r := range stackRules {
@@ -295,7 +298,10 @@ func (c *Compiler) CompileProjectManagedBlock(opts CompileOptions) (string, erro
 		normStack = DetectStack(opts.RepoRoot)
 	}
 	if normStack != "" && normStack != "polyglot" && normStack != "unknown" {
-		stackRules := StackRules(normStack)
+		stackRules, stackErr := StackRulesForRepo(normStack, opts.RepoRoot)
+		if stackErr != nil {
+			return "", stackErr
+		}
 		if len(stackRules) > 0 {
 			sb.WriteString(fmt.Sprintf("## Stack-Specific Standards (%s)\n\n", strings.Title(normStack)))
 			for _, r := range stackRules {

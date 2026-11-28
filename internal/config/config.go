@@ -357,6 +357,42 @@ func DefaultUpstreamMCPServers() map[string]UpstreamMCPServer {
 			Prefix:     "cf",
 			AutoIngest: true,
 		},
+		"cloudflare-docs": {
+			ServerURL:  "https://docs.mcp.cloudflare.com/mcp",
+			Prefix:     "cfdocs",
+			AutoIngest: true,
+			OnDemand:   true,
+		},
+		"cloudflare-bindings": {
+			ServerURL:  "https://bindings.mcp.cloudflare.com/mcp",
+			Prefix:     "cfbindings",
+			AutoIngest: false,
+			OnDemand:   true,
+		},
+		"cloudflare-browser": {
+			ServerURL:  "https://browser.mcp.cloudflare.com/mcp",
+			Prefix:     "cfbrowser",
+			AutoIngest: true,
+			OnDemand:   true,
+		},
+		"cloudflare-containers": {
+			ServerURL:  "https://containers.mcp.cloudflare.com/mcp",
+			Prefix:     "cfcontainers",
+			AutoIngest: false,
+			OnDemand:   true,
+		},
+		"cloudflare-blog": {
+			ServerURL:  "https://blog.mcp.cloudflare.com/mcp",
+			Prefix:     "cfblog",
+			AutoIngest: true,
+			OnDemand:   true,
+		},
+		"cloudflare-casb": {
+			ServerURL:  "https://casb.mcp.cloudflare.com/mcp",
+			Prefix:     "cfcasb",
+			AutoIngest: false,
+			OnDemand:   true,
+		},
 		"drizzle": {
 			Command:    "npx",
 			Args:       []string{"--min-release-age=0", "-y", "drizzle-docs-mcp"},

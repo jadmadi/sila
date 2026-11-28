@@ -14,9 +14,14 @@ const trigramGuardFrac = 0.10
 
 // QueryOptions controls subgraph expansion.
 type QueryOptions struct {
-	MaxDepth    int
-	TokenBudget int
+	MaxDepth         int
+	TokenBudget      int
+	IncludeAmbiguous bool
+	MinConfidence    float64
 }
+
+// MaxSubgraphNodes caps the expanded subgraph regardless of TokenBudget.
+const MaxSubgraphNodes = 1000
 
 // SubgraphResult is a scored and expanded subgraph.
 type SubgraphResult struct {
@@ -95,6 +100,9 @@ func QuerySubgraph(g *Graph, q string, opts QueryOptions) (*SubgraphResult, erro
 	}
 	if opts.TokenBudget <= 0 {
 		opts.TokenBudget = 4000
+	}
+	if opts.TokenBudget > MaxSubgraphNodes {
+		opts.TokenBudget = MaxSubgraphNodes
 	}
 	texts := make([]string, len(g.Nodes))
 	df := map[string]int{}
@@ -252,6 +260,12 @@ func QuerySubgraph(g *Graph, q string, opts QueryOptions) (*SubgraphResult, erro
 	}
 	adjacency := map[string][]string{}
 	for _, edge := range g.Edges {
+		if edge.Confidence == ConfidenceAmbiguous && !opts.IncludeAmbiguous {
+			continue
+		}
+		if opts.MinConfidence > 0 && edge.Confidence.ClampScore(edge.ConfidenceScore) < opts.MinConfidence {
+			continue
+		}
 		adjacency[edge.Source] = append(adjacency[edge.Source], edge.Target)
 		adjacency[edge.Target] = append(adjacency[edge.Target], edge.Source)
 	}
@@ -501,7 +515,34 @@ func WeakestShortestPathWithOptions(g *Graph, srcQuery, dstQuery string, opts Pa
 		adjacency[edge.Source] = append(adjacency[edge.Source], graphHop{to: edge.Target, edge: edge})
 		adjacency[edge.Target] = append(adjacency[edge.Target], graphHop{to: edge.Source, edge: edge})
 	}
-	best := map[string]pathState{}
+	// Keep a Pareto frontier per node: lower cost and fewer hops are both
+	// useful, so a cheap long route must not prune a shorter valid route.
+	best := map[string][]pathState{}
+	dominates := func(a, b pathState) bool {
+		return a.cost <= b.cost+1e-9 && a.hops <= b.hops &&
+			(a.cost < b.cost-1e-9 || a.hops < b.hops)
+	}
+	isDominated := func(node string, candidate pathState) bool {
+		for _, existing := range best[node] {
+			if math.Abs(existing.cost-candidate.cost) <= 1e-9 && existing.hops == candidate.hops {
+				return true
+			}
+			if dominates(existing, candidate) {
+				return true
+			}
+		}
+		return false
+	}
+	pruneAndAdd := func(node string, candidate pathState) {
+		var kept []pathState
+		for _, existing := range best[node] {
+			if dominates(candidate, existing) {
+				continue
+			}
+			kept = append(kept, existing)
+		}
+		best[node] = append(kept, candidate)
+	}
 	start := pathState{node: src.ID, cost: 0, hops: 0, minC: 1, nodes: []string{src.ID}}
 	queue := &pathQueue{start}
 	heap.Init(queue)
@@ -510,13 +551,10 @@ func WeakestShortestPathWithOptions(g *Graph, srcQuery, dstQuery string, opts Pa
 		if state.hops > opts.MaxHops {
 			continue
 		}
-		if prev, ok := best[state.node]; ok && state.cost > prev.cost+1e-12 {
+		if isDominated(state.node, state) {
 			continue
 		}
-		best[state.node] = state
-		if state.node == dst.ID && state.hops > 0 {
-			break
-		}
+		pruneAndAdd(state.node, state)
 		for _, hop := range adjacency[state.node] {
 			edge := hop.edge
 			neighbor := hop.to
@@ -541,21 +579,24 @@ func WeakestShortestPathWithOptions(g *Graph, srcQuery, dstQuery string, opts Pa
 			if next.hops > opts.MaxHops {
 				continue
 			}
-			if prev, ok := best[neighbor]; ok {
-				if next.cost > prev.cost+1e-9 {
-					continue
-				}
-				if math.Abs(next.cost-prev.cost) <= 1e-9 {
-					if next.hops > prev.hops || (next.hops == prev.hops && next.minC < prev.minC-1e-12) {
-						continue
-					}
-				}
+			if isDominated(neighbor, next) {
+				continue
 			}
 			heap.Push(queue, next)
 		}
 	}
-	final, ok := best[dst.ID]
-	if !ok || final.hops == 0 {
+	labels := best[dst.ID]
+	if len(labels) == 0 {
+		return nil, ErrNoConfidentPath
+	}
+	final := labels[0]
+	for _, candidate := range labels[1:] {
+		if candidate.cost < final.cost-1e-9 ||
+			(math.Abs(candidate.cost-final.cost) <= 1e-9 && candidate.hops < final.hops) {
+			final = candidate
+		}
+	}
+	if final.hops == 0 {
 		return nil, ErrNoConfidentPath
 	}
 	pathConfidence := math.Exp(-final.cost)
@@ -566,7 +607,7 @@ func WeakestShortestPathWithOptions(g *Graph, srcQuery, dstQuery string, opts Pa
 	for _, id := range final.nodes {
 		result.Nodes = append(result.Nodes, byID[id])
 	}
-	result.Edges = FoldEdge(final.edges)
+	result.Edges = foldPathEdges(final.edges)
 	return result, nil
 }
 
@@ -636,6 +677,11 @@ var ErrNoSliceInput = errors.New("graph slice needs a query or file")
 
 // SliceGraph returns a bounded neighbourhood for a query and/or files.
 func SliceGraph(g *Graph, query string, files []string, budget int) (*SubgraphResult, error) {
+	return SliceGraphWithOptions(g, query, files, budget, 2, false, 0)
+}
+
+// SliceGraphWithOptions adds depth and confidence controls to SliceGraph.
+func SliceGraphWithOptions(g *Graph, query string, files []string, budget, maxDepth int, includeAmbiguous bool, minConfidence float64) (*SubgraphResult, error) {
 	if g == nil {
 		return nil, fmt.Errorf("graph is nil")
 	}
@@ -648,7 +694,10 @@ func SliceGraph(g *Graph, query string, files []string, budget int) (*SubgraphRe
 	}
 	result := &SubgraphResult{Query: query, Scores: map[string]float64{}}
 	if query != "" {
-		queried, err := QuerySubgraph(g, query, QueryOptions{MaxDepth: 2, TokenBudget: budget})
+		if maxDepth <= 0 {
+			maxDepth = 2
+		}
+		queried, err := QuerySubgraph(g, query, QueryOptions{MaxDepth: maxDepth, TokenBudget: budget, IncludeAmbiguous: includeAmbiguous, MinConfidence: minConfidence})
 		if err != nil {
 			return nil, err
 		}
@@ -703,4 +752,21 @@ func SliceGraph(g *Graph, query string, files []string, budget int) (*SubgraphRe
 		result.Seeds = result.Seeds[:20]
 	}
 	return result, nil
+}
+
+// foldPathEdges merges duplicate edges while preserving traversal order.
+func foldPathEdges(edges []Edge) []Edge {
+	var out []Edge
+	index := map[string]int{}
+	for _, edge := range edges {
+		edge.ConfidenceScore = edge.Confidence.ClampScore(edge.ConfidenceScore)
+		key := edge.Source + "\x00" + edge.Target + "\x00" + edge.Relation
+		if i, ok := index[key]; ok {
+			out[i] = mergeEdges(out[i], edge)
+			continue
+		}
+		index[key] = len(out)
+		out = append(out, edge)
+	}
+	return out
 }

@@ -9,7 +9,19 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+)
+
+type agySummariesCacheEntry struct {
+	modNano, size, walModNano, walSize int64
+	wsMap                              map[string]string
+	summaries                          []agySummary
+}
+
+var (
+	agySummariesMu    sync.RWMutex
+	agySummariesCache = make(map[string]agySummariesCacheEntry)
 )
 
 type agyRecord struct {
@@ -79,6 +91,27 @@ func parseAgyTime(raw string) (time.Time, string) {
 }
 
 func loadAgySummaries(dbPath string) (map[string]string, []agySummary, error) {
+	cleanPath := filepath.Clean(dbPath)
+	modNano, size, walModNano, walSize, statOK := sqliteStatSignature(cleanPath)
+	if statOK {
+		agySummariesMu.RLock()
+		cached, found := agySummariesCache[cleanPath]
+		agySummariesMu.RUnlock()
+		if found &&
+			cached.modNano == modNano &&
+			cached.size == size &&
+			cached.walModNano == walModNano &&
+			cached.walSize == walSize {
+			wsCopy := make(map[string]string, len(cached.wsMap))
+			for k, v := range cached.wsMap {
+				wsCopy[k] = v
+			}
+			sumsCopy := make([]agySummary, len(cached.summaries))
+			copy(sumsCopy, cached.summaries)
+			return wsCopy, sumsCopy, nil
+		}
+	}
+
 	wsMap := make(map[string]string)
 	var summaries []agySummary
 
@@ -108,6 +141,24 @@ func loadAgySummaries(dbPath string) (map[string]string, []agySummary, error) {
 			wsMap[s.ConversationID] = s.WorkspaceDir
 		}
 		summaries = append(summaries, s)
+	}
+	if statOK {
+		wsCached := make(map[string]string, len(wsMap))
+		for k, v := range wsMap {
+			wsCached[k] = v
+		}
+		sumsCached := make([]agySummary, len(summaries))
+		copy(sumsCached, summaries)
+		agySummariesMu.Lock()
+		agySummariesCache[cleanPath] = agySummariesCacheEntry{
+			modNano:    modNano,
+			size:       size,
+			walModNano: walModNano,
+			walSize:    walSize,
+			wsMap:      wsCached,
+			summaries:  sumsCached,
+		}
+		agySummariesMu.Unlock()
 	}
 	return wsMap, summaries, nil
 }
@@ -352,7 +403,16 @@ func agyTranscripts(roots ...string) ([]string, error) {
 			if err != nil {
 				return err
 			}
-			if !d.IsDir() && d.Name() == "transcript.jsonl" {
+			if d.IsDir() {
+				switch d.Name() {
+				case "steps", "tasks", "scratch", "cache", "worktrees", "browser_recordings",
+					"conversations", "mcp", "annotations", "presence", "implicit",
+					"sidecar_data", "builtin", "log", ".git", "node_modules":
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Name() == "transcript.jsonl" {
 				if !seen[p] {
 					seen[p] = true
 					out = append(out, p)
@@ -411,6 +471,12 @@ func classifyAgyRole(r agyRecord) string {
 // loadAgyStream ingests one transcript.jsonl; watermark is the max created_at
 // (ISO string, lexically ordered) already processed.
 func loadAgyStream(path string, project *string, watermark string, wsMap map[string]string) ([]Message, string, error) {
+	wmTime, _ := parseAgyTime(watermark)
+	modNano, size, skip := shouldSkipUnchangedFileTime("agy", path, project, watermark, wmTime)
+	if skip {
+		return nil, watermark, nil
+	}
+
 	sessionID := parseAgySessionID(path)
 	workspace := wsMap[sessionID]
 
@@ -463,6 +529,8 @@ func loadAgyStream(path string, project *string, watermark string, wsMap map[str
 			Content:    content,
 		})
 	}
+	maxTime, _ := parseAgyTime(maxTS)
+	recordFileStatTime("agy", path, project, modNano, size, maxTS, maxTime)
 	return msgs, maxTS, nil
 }
 

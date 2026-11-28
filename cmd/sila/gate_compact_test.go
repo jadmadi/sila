@@ -120,18 +120,40 @@ func TestGateReceiptTruncatesLargeOutput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("large output")
 	}
+	// Assert the truncation contract at its exact boundary. The redactor runs
+	// over whatever this returns, so probing the cap with a full 10 MiB payload
+	// costs ~150 s under -race and buys no extra coverage.
+	exact := strings.Repeat("x", gateReceiptMaxBytes)
+	if got := truncateGateStream(exact); got != exact {
+		t.Fatalf("output at the cap was modified (len %d)", len(got))
+	}
+	over := strings.Repeat("x", gateReceiptMaxBytes+1024)
+	got := truncateGateStream(over)
+	if !strings.HasSuffix(got, "\n[truncated at 10 MiB]\n") {
+		t.Fatalf("missing truncation marker: %q", got[max(0, len(got)-40):])
+	}
+	if len(got) != gateReceiptMaxBytes+len("\n[truncated at 10 MiB]\n") {
+		t.Fatalf("truncated length = %d", len(got))
+	}
+
+	// The receipt writer must also bound the file it persists. Use a small
+	// oversize payload so the end-to-end path stays cheap under -race; the cap
+	// itself is asserted exactly above.
 	cwd := t.TempDir()
-	big := strings.Repeat("x", gateReceiptMaxBytes+1024)
-	path := writeGateRunReceipt(cwd, []gateCheck{{Name: "tests", Status: "fail", Output: big}}, gateVerdict{Clean: false})
+	body := strings.Repeat("fail: assertion mismatch\n", 4096)
+	path := writeGateRunReceipt(cwd, []gateCheck{{Name: "tests", Status: "fail", Output: body}}, gateVerdict{Clean: false})
+	if path == "" {
+		t.Fatal("no receipt written")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "[truncated at 10 MiB]") {
-		t.Fatal("missing truncation marker")
-	}
 	if len(data) > gateReceiptMaxBytes+(1<<20) {
 		t.Fatalf("receipt is %d bytes", len(data))
+	}
+	if !strings.Contains(string(data), "fail: assertion mismatch") {
+		t.Fatal("receipt lost the check output")
 	}
 }
 

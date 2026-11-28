@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/jadmadi/sila/internal/config"
 	"github.com/jadmadi/sila/internal/dream"
-	"github.com/jadmadi/sila/internal/git"
 	"github.com/jadmadi/sila/internal/harness/contract"
 	"github.com/jadmadi/sila/internal/harness/registry"
 	"github.com/jadmadi/sila/internal/hookconfig"
@@ -127,6 +125,14 @@ func runHookWithOptions(ui render.UI, dbPath, project, eventFlag, agentFlag, ses
 	opts, args = parseHookArgs(opts, args)
 	if opts.JSON {
 		jsonOut = true
+	}
+	if len(args) > 0 && strings.EqualFold(args[0], "commit-msg") {
+		cwd := cwdFlag
+		if cwd == "" {
+			cwd, _ = os.Getwd()
+		}
+		runHookCommitMsg(ui, cwd, jsonOut, args[1:])
+		return
 	}
 	spooler, err := loaders.NewSpooler("")
 	if err != nil {
@@ -247,39 +253,7 @@ func runHookWithOptions(ui render.UI, dbPath, project, eventFlag, agentFlag, ses
 			}
 			os.Exit(1)
 		}
-		mgr, err := git.NewManager(cwd)
-		if err != nil {
-			if jsonOut {
-				emitJSON(map[string]any{"error": err.Error()})
-			} else {
-				fmt.Fprintf(os.Stderr, "sila hook install: %v\n", err)
-			}
-			os.Exit(1)
-		}
-		h, err := mgr.InstallPreCommitHook()
-		if errors.Is(err, git.ErrForeignHook) {
-			msg := "existing pre-commit hook is not sila-managed; left untouched"
-			if jsonOut {
-				emitJSON(map[string]any{"error": msg, "status": "refused"})
-			} else {
-				fmt.Fprintf(os.Stderr, "sila hook install: %s\n", msg)
-			}
-			os.Exit(1)
-		}
-		if err != nil {
-			if jsonOut {
-				emitJSON(map[string]any{"error": err.Error()})
-			} else {
-				fmt.Fprintf(os.Stderr, "sila hook install: %v\n", err)
-			}
-			os.Exit(1)
-		}
-		if jsonOut {
-			emitJSON(map[string]any{"installed": []string{h}, "status": "installed"})
-			return
-		}
-		fmt.Fprintln(os.Stdout, ui.Cyan(ui.Bold("sila · hook install")))
-		fmt.Fprintf(os.Stdout, "  %s installed hook: %s\n", ui.Green("✔"), ui.Dim(h))
+		runHookInstallGitHooks(ui, cwd, jsonOut)
 		return
 	case "drain":
 		runHookDrain(ui, dbPath, project, spooler, jsonOut)

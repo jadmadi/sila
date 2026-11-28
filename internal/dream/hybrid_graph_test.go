@@ -131,3 +131,51 @@ func TestHybridGraphAmbiguousOnlyLinkIsNoOp(t *testing.T) {
 		t.Fatal("an AMBIGUOUS-only link must not promote")
 	}
 }
+
+func TestApplyHybridGraphBlendWithoutContext(t *testing.T) {
+	dir := t.TempDir()
+	writeHybridGraph(t, dir, &graph.Graph{
+		Version: 1,
+		Nodes: []graph.Node{
+			{ID: "func:Auth", Label: "Auth", Kind: "func", SourceFile: "auth.go"},
+			{ID: "func:Billing", Label: "Billing", Kind: "func", SourceFile: "billing.go"},
+		},
+		Edges: []graph.Edge{
+			{Source: "func:Auth", Target: "func:Billing", Relation: "calls", Confidence: graph.ConfidenceExtracted, ConfidenceScore: 1},
+		},
+	})
+	hits := []RecallHit{
+		{Kind: "fact", ID: "f1", Score: 600, RepoFiles: []string{"auth.go"}},
+		{Kind: "fact", ID: "f2", Score: 550, RepoFiles: []string{"billing.go"}},
+	}
+	out, changed := ApplyHybridGraphBlend(hits, "Auth", nil, dir)
+	if !changed {
+		t.Fatal("a project graph must blend even without a recall context")
+	}
+	if out[0].Score <= out[1].Score {
+		t.Fatalf("auth hit should outrank billing: %+v", out)
+	}
+}
+
+func TestHybridGraphNormBindsSymbolToHit(t *testing.T) {
+	g := &graph.Graph{Nodes: []graph.Node{
+		{ID: "func:Auth", Label: "Auth", Kind: "func", SourceFile: "auth.go"},
+	}}
+	subIDs := map[string]bool{"func:Auth": true}
+	subFiles := map[string]string{"auth.go": "func:Auth"}
+	incident := map[string]float64{"func:Auth": 1.0}
+	ctx := &RecallContext{Symbols: []string{"Auth"}}
+
+	touching := RecallHit{Kind: "fact", ID: "f1", RepoFiles: []string{"auth.go"}}
+	if got := hybridGraphNorm(touching, ctx, g, subIDs, subFiles, incident); got <= 0 {
+		t.Fatalf("file-touching hit must get a boost, got %v", got)
+	}
+	unrelated := RecallHit{Kind: "fact", ID: "f2", RepoFiles: []string{"billing.go"}}
+	if got := hybridGraphNorm(unrelated, ctx, g, subIDs, subFiles, incident); got != 0 {
+		t.Fatalf("unrelated hit must not get a symbol boost, got %v", got)
+	}
+	mentioning := RecallHit{Kind: "fact", ID: "f3", RepoFiles: []string{"billing.go"}, Symptom: "Auth rotates tokens too often"}
+	if got := hybridGraphNorm(mentioning, ctx, g, subIDs, subFiles, incident); got != 1.0 {
+		t.Fatalf("text-mentioning hit norm = %v", got)
+	}
+}

@@ -144,9 +144,20 @@ func ClassifyFact(f Fact, now time.Time, ttl time.Duration) VerificationState {
 	if f.PrevHash == "" && f.FactHash != "" && f.FactHash != GenesisHash {
 		return VerificationStale
 	}
+	effectiveTTL := ttl
+	if f.TTLSeconds > 0 {
+		effectiveTTL = time.Duration(f.TTLSeconds) * time.Second
+	} else if f.TTLSeconds < 0 {
+		effectiveTTL = 0
+	}
 	checked := time.Time{}
 	if strings.TrimSpace(f.RefsCheckedAt) != "" {
 		if parsed, err := time.Parse(time.RFC3339, f.RefsCheckedAt); err == nil {
+			checked = parsed.UTC()
+		}
+	}
+	if checked.IsZero() && f.TTLSeconds > 0 && strings.TrimSpace(f.FirstSeen) != "" {
+		if parsed, err := time.Parse(time.RFC3339, f.FirstSeen); err == nil {
 			checked = parsed.UTC()
 		}
 	}
@@ -154,7 +165,7 @@ func ClassifyFact(f Fact, now time.Time, ttl time.Duration) VerificationState {
 		if checked.After(now) {
 			checked = now
 		}
-		if ttl > 0 && now.Sub(checked) > ttl {
+		if effectiveTTL > 0 && now.Sub(checked) > effectiveTTL {
 			return VerificationStale
 		}
 	}
@@ -168,7 +179,7 @@ func ClassifyFact(f Fact, now time.Time, ttl time.Duration) VerificationState {
 func (s *Store) FactCounts(projectID string, now time.Time, ttl time.Duration) (FactCounts, error) {
 	var counts FactCounts
 	query := `SELECT id, claim, kind, confidence, confidence, file_refs_exist, repo_files, tools, session_ref,
-		first_seen, promoted_at, refs_checked_at, fact_hash, prev_hash, is_stale, disputed_by
+		first_seen, promoted_at, refs_checked_at, fact_hash, prev_hash, is_stale, disputed_by, ttl_seconds
 		FROM facts WHERE 1=1`
 	args := []any{}
 	if projectID != "" {
@@ -186,7 +197,7 @@ func (s *Store) FactCounts(projectID string, now time.Time, ttl time.Duration) (
 		var fileRefs, stale int
 		var disputed string
 		if err := rows.Scan(&f.ID, &f.Claim, &f.Kind, &f.Confidence, &f.Corroboration, &fileRefs, &repoJSON, &toolsJSON,
-			&f.SessionRef, &f.FirstSeen, &f.PromotedAt, &f.RefsCheckedAt, &f.FactHash, &f.PrevHash, &stale, &disputed); err != nil {
+			&f.SessionRef, &f.FirstSeen, &f.PromotedAt, &f.RefsCheckedAt, &f.FactHash, &f.PrevHash, &stale, &disputed, &f.TTLSeconds); err != nil {
 			return counts, err
 		}
 		f.FileRefsExist = fileRefs == 1

@@ -71,6 +71,7 @@ func TestClassifyDocInput(t *testing.T) {
 
 func TestRunDocDashboard(t *testing.T) {
 	tmp := t.TempDir()
+	t.Chdir(tmp)
 	dbPath := filepath.Join(tmp, "k.db")
 	st, err := store.Open(dbPath)
 	if err != nil {
@@ -128,6 +129,7 @@ func TestRunDocDashboard(t *testing.T) {
 
 func TestRunDocSearchQueryRouting(t *testing.T) {
 	tmp := t.TempDir()
+	t.Chdir(tmp)
 	dbPath := filepath.Join(tmp, "k.db")
 	st, err := store.Open(dbPath)
 	if err != nil {

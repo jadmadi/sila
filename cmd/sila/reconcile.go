@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jadmadi/sila/internal/assist"
@@ -12,7 +13,23 @@ import (
 	"github.com/jadmadi/sila/internal/store"
 )
 
+var reconcileGlobalMode bool
+
+func resolveDefaultReconcileProject(st *store.Store, project string, global bool) string {
+	project = strings.TrimSpace(project)
+	if global || project != "" || st == nil {
+		return project
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		if p, ok, pErr := st.ProjectForDir(cwd); pErr == nil && ok && p.ID != "" {
+			return p.ID
+		}
+	}
+	return ""
+}
+
 func runReconcile(ui render.UI, st *store.Store, project string, dryRun, semantic, jsonOut, verbose bool) {
+	project = resolveDefaultReconcileProject(st, project, reconcileGlobalMode)
 	if semantic {
 		provider := assist.ActiveProviderFor("verify", project)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

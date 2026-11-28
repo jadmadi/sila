@@ -130,20 +130,21 @@ func isWorkerTestFile(path string) bool {
 // Regex patterns for Rule 1: cf-secret-500-masking
 // Catches responses or error throws returning 500 when validating secrets, tokens, or auth.
 var (
-	// Matches: return c.text("Unauthorized", 500), return c.json({ error: "missing secret" }, 500),
-	// return new Response("...", { status: 500 }), etc., in connection with secret/auth/unauthorized
-	reSecret500Return1 = regexp.MustCompile(`(?i)(?:return|status:\s*500).*?(?:status:\s*500|HTTPException\(500|,\s*500\b).*?(?:unauthoriz|forbidden|secret|token|api[_-]?key|bearer|auth|access\s+denied)`)
-	reSecret500Return2 = regexp.MustCompile(`(?i)(?:unauthoriz|forbidden|secret|token|api[_-]?key|bearer|auth|access\s+denied).*?(?:status:\s*500|HTTPException\(500|,\s*500\b)`)
-
-	// Matches: throw new Error("unauthorized" | "invalid secret" | "missing token" | "forbidden")
-	reSecretThrowError = regexp.MustCompile(`(?i)throw\s+new\s+(?:Error|TypeError)\s*\(\s*['"](?:[^'"]*\b(?:unauthorized|forbidden|invalid\s+(?:secret|token|key|auth|api_key)|missing\s+(?:secret|token|key|auth|api_key)|access\s+denied)\b[^'"]*)['"]\s*\)`)
-
-	// Matches: throw new HTTPException(500, ...) with auth/secret
-	reSecretThrowHTTP500 = regexp.MustCompile(`(?i)throw\s+new\s+HTTPException\s*\(\s*500\b`)
-
+	// re500Signal matches an explicit 500 status or an HTTP response helper
+	// whose status argument is 500. A bare numeric argument such as
+	// verify(password, secret, 500) does not match.
+	re500Signal = regexp.MustCompile(`(?i)(?:status\s*[:=]\s*500\b|HTTPException\s*\(\s*500\b|(?:c\.text|c\.json|new\s+Response|Response\.json|json)\s*\([^)]*,\s*500\b)`)
+	// reAuthSignal matches auth or secret vocabulary on the same line.
+	reAuthSignal = regexp.MustCompile(`(?i)(?:unauthoriz|forbidden|\bsecret\b|\btoken\b|api[_-]?key|\bbearer\b|\bauth\b|access\s+denied)`)
 	// Matches: process.env.NODE_ENV
 	reTestNodeEnv = regexp.MustCompile(`\bprocess\.env\.NODE_ENV\b`)
 )
+
+// isSecret500Mask reports a line that both returns 500 and names an auth or
+// secret concept. A plain unauthorized throw is not a 500 mask.
+func isSecret500Mask(line string) bool {
+	return re500Signal.MatchString(line) && reAuthSignal.MatchString(line)
+}
 
 // ScanCFWorkerDiff inspects unified git diff additions for Cloudflare Worker anti-patterns.
 func ScanCFWorkerDiff(diffContent string) []CFSentryViolation {
@@ -211,7 +212,7 @@ func ScanCFWorkerDiff(diffContent string) []CFSentryViolation {
 
 			if isWorkerSourceFile(currentFile) {
 				// Rule 1: Check for secret/auth 500 masking
-				if reSecret500Return1.MatchString(trimmed) || reSecret500Return2.MatchString(trimmed) || reSecretThrowError.MatchString(trimmed) || reSecretThrowHTTP500.MatchString(trimmed) {
+				if isSecret500Mask(trimmed) {
 					addViolation(CFSentryViolation{
 						RuleID:      "cf-secret-500-masking",
 						File:        currentFile,
@@ -261,7 +262,7 @@ func ScanCFWorkerFile(filePath, content string) []CFSentryViolation {
 		lineNum := i + 1
 
 		// Rule 1: Check for secret/auth 500 masking
-		if reSecret500Return1.MatchString(trimmed) || reSecret500Return2.MatchString(trimmed) || reSecretThrowError.MatchString(trimmed) || reSecretThrowHTTP500.MatchString(trimmed) {
+		if isSecret500Mask(trimmed) {
 			violations = append(violations, CFSentryViolation{
 				RuleID:      "cf-secret-500-masking",
 				File:        filePath,
@@ -311,37 +312,58 @@ func RunCFWorkerSentry(dir string, diffContent string) CFSentryResult {
 		res.Violations = append(res.Violations, diffViolations...)
 	}
 
-	// 2. If no violations found from diff, or if diff was empty, optionally scan workspace source files
-	if len(res.Violations) == 0 && strings.TrimSpace(diffContent) == "" {
-		filesScanned := 0
-		_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return nil
-			}
-			if info.IsDir() {
-				name := info.Name()
-				if strings.HasPrefix(name, ".") || name == "node_modules" || name == "dist" || name == "build" || name == "vendor" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if isWorkerSourceFile(path) {
-				filesScanned++
-				data, readErr := os.ReadFile(path)
-				if readErr == nil {
-					rel, _ := filepath.Rel(dir, path)
-					if rel == "" {
-						rel = path
-					}
-					v := ScanCFWorkerFile(rel, string(data))
-					res.Violations = append(res.Violations, v...)
-				}
-			}
-			return nil
-		})
-		res.FilesScanned = filesScanned
+	// 2. A clean tree has no subject to audit. Never fall back to a
+	// whole-workspace walk: it changes the verdict after a commit.
+	if strings.TrimSpace(diffContent) == "" {
+		res.Skipped = true
+		res.SkipReason = "no changed Worker source paths"
+		res.Duration = time.Since(start)
+		return res
 	}
 
+	if len(res.Violations) > 0 {
+		res.Clean = false
+	}
+	res.Duration = time.Since(start)
+	return res
+}
+
+// RunCFWorkerSentryForPaths audits the changed Worker source files in full so
+// the verdict is identical before and after a commit. Only the changed paths
+// are read; there is no workspace walk.
+func RunCFWorkerSentryForPaths(dir string, paths []string) CFSentryResult {
+	start := time.Now()
+	res := CFSentryResult{
+		Clean:      true,
+		Violations: []CFSentryViolation{},
+	}
+
+	if !IsCFWorkerProject(dir) {
+		res.Skipped = true
+		res.SkipReason = "no Cloudflare Worker configuration (wrangler.json/jsonc/toml) detected"
+		res.Duration = time.Since(start)
+		return res
+	}
+
+	seen := map[string]bool{}
+	for _, raw := range paths {
+		rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
+		if rel == "" || rel == "." || strings.HasPrefix(rel, "..") || seen[rel] || !isWorkerSourceFile(rel) {
+			continue
+		}
+		seen[rel] = true
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		res.FilesScanned++
+		res.Violations = append(res.Violations, ScanCFWorkerFile(rel, string(data))...)
+	}
+
+	if res.FilesScanned == 0 {
+		res.Skipped = true
+		res.SkipReason = "no changed Worker source paths"
+	}
 	if len(res.Violations) > 0 {
 		res.Clean = false
 	}

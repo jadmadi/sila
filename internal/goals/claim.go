@@ -35,6 +35,7 @@ type GoalClaim struct {
 	Hostname            string    `json:"hostname,omitempty"`
 	PID                 int       `json:"pid,omitempty"`
 	SessionID           string    `json:"session_id,omitempty"`
+	WorktreePath        string    `json:"worktree_path,omitempty"`
 	Status              string    `json:"status,omitempty"`         // "in_progress", "evaluating", "blocked"
 	Note                string    `json:"note,omitempty"`           // Live status or progress report
 	FilesToTouch        []string  `json:"files_to_touch,omitempty"` // Files/directories locked under this claim
@@ -247,6 +248,29 @@ func acquireGoalLockWithTimeout(goalDir string, timeout time.Duration) (func(), 
 		return nil, fmt.Errorf("create goal dir %s: %w", goalDir, err)
 	}
 	if flockSupported {
+		slug := filepath.Base(goalDir)
+		repoRoot := filepath.Dir(filepath.Dir(goalDir))
+		if slug != "" && slug != "." && isGitRepository(repoRoot) {
+			lockDir := LockDir(repoRoot)
+			if err := os.MkdirAll(lockDir, 0755); err != nil {
+				return nil, fmt.Errorf("create shared lock dir %s: %w", lockDir, err)
+			}
+			ensureEphemeralDirGitignore(lockDir)
+			sharedLock := filepath.Join(lockDir, "claim-"+slug+".flock")
+			unlockShared, _, err := acquireFlockFile(sharedLock, timeout)
+			if err != nil {
+				return nil, err
+			}
+			unlockLocal, err := acquireFlockLock(goalDir, timeout)
+			if err != nil {
+				unlockShared()
+				return nil, err
+			}
+			return func() {
+				unlockLocal()
+				unlockShared()
+			}, nil
+		}
 		return acquireFlockLock(goalDir, timeout)
 	}
 	return acquireSentinelLock(goalDir, timeout)
@@ -334,7 +358,6 @@ func acquireFlockFile(lockFile string, timeout time.Duration) (func(), string, e
 						_ = f.Close()
 						return nil, "", werr
 					}
-					_ = f.Sync()
 				}
 				unlock := func() {
 					data, readErr := os.ReadFile(lockFile)
@@ -408,7 +431,6 @@ func acquireSentinelLock(goalDir string, timeout time.Duration) (func(), error) 
 		if err == nil {
 			// Successfully created lock file
 			_, writeErr := f.Write(infoBytes)
-			_ = f.Sync()
 			_ = f.Close()
 			if writeErr != nil {
 				_ = os.Remove(lockFile)
@@ -553,31 +575,43 @@ func evictStaleLock(lockFile, expectedToken string) {
 }
 
 // SessionBoundGoal returns the slug of the goal whose claim carries the given
-// session id, or an empty string when no goal is bound to it.
+// session id (checking both worktree-local and shared common-dir claims), or an
+// empty string when no goal is bound to it.
 func SessionBoundGoal(rootDir, session string) string {
 	session = strings.TrimSpace(session)
 	if session == "" {
 		return ""
 	}
 	rootDir = resolveGoalsRootDir(rootDir)
-	entries, err := os.ReadDir(filepath.Join(rootDir, "goals"))
-	if err != nil {
-		return ""
+	seen := make(map[string]bool)
+	var slugs []string
+	if entries, err := os.ReadDir(filepath.Join(rootDir, "goals")); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && !seen[e.Name()] {
+				seen[e.Name()] = true
+				slugs = append(slugs, e.Name())
+			}
+		}
 	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+	if sharedEntries, err := os.ReadDir(ClaimsDir(rootDir)); err == nil {
+		for _, e := range sharedEntries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+				slug := strings.TrimSuffix(e.Name(), ".json")
+				if slug != "" && !seen[slug] {
+					seen[slug] = true
+					slugs = append(slugs, slug)
+				}
+			}
 		}
-		claimPath := filepath.Join(rootDir, "goals", e.Name(), "claim.json")
-		if !fileExists(claimPath) {
-			continue
-		}
-		claim, err := readClaim(claimPath)
+	}
+	sort.Strings(slugs)
+	for _, slug := range slugs {
+		claim, err := LoadEffectiveClaim(rootDir, slug)
 		if err != nil || claim == nil {
 			continue
 		}
 		if claim.SessionID == session {
-			return e.Name()
+			return slug
 		}
 	}
 	return ""
@@ -595,11 +629,11 @@ func clearSessionBinding(rootDir, slug string) error {
 	}
 	defer unlock()
 
-	claim, err := readClaim(claimPath)
+	claim, err := LoadEffectiveClaim(rootDir, slug)
 	if err != nil {
 		return fmt.Errorf("read claim %s: %w", claimPath, err)
 	}
-	if claim.SessionID == "" {
+	if claim == nil || claim.SessionID == "" {
 		return nil
 	}
 	claim.SessionID = ""
@@ -608,7 +642,17 @@ func clearSessionBinding(rootDir, slug string) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWriteFile(claimPath, data, 0644)
+	if fileExists(claimPath) {
+		if err := AtomicWriteFile(claimPath, data, 0644); err != nil {
+			return err
+		}
+	}
+	if fileExists(SharedClaimPath(rootDir, slug)) {
+		if err := SaveSharedClaim(rootDir, slug, claim); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // FocusGoal deterministically binds an agent session to a goal and returns the
@@ -719,9 +763,10 @@ func RecordClaimIteration(rootDir, slug string, passed bool, failureReason strin
 	}
 
 	if tripped {
-		// Automatically release advisory claim lock and charter to prevent runaway agent loops
+		// Automatically release advisory claim lock, shared claim mirror, and charter to prevent runaway agent loops
 		lockPath := filepath.Join(goalDir, ".claim.lock")
 		_ = os.Remove(lockPath)
+		RemoveSharedClaim(cleanRoot, slug)
 		_ = RemoveCharter(cleanRoot, slug)
 	}
 
@@ -751,6 +796,11 @@ func SetGoalStopAtTask(rootDir, slug, stopAtTaskID string) (*GoalClaim, error) {
 	claimPath := filepath.Join(cleanRoot, "goals", slug, "claim.json")
 	if err := AtomicWriteFile(claimPath, data, 0644); err != nil {
 		return nil, fmt.Errorf("write claim.json: %w", err)
+	}
+	if fileExists(SharedClaimPath(cleanRoot, slug)) {
+		if err := SaveSharedClaim(cleanRoot, slug, claim); err != nil {
+			return nil, fmt.Errorf("write shared claim: %w", err)
+		}
 	}
 	return claim, nil
 }

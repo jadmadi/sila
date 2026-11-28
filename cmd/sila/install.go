@@ -33,6 +33,12 @@ type InstallResult struct {
 }
 
 func runInstall(ui render.UI, project, toolsFlag, policyPack string, noHooks, noMCP, withShim, dryRun, replace, jsonOut bool) {
+	runInstallWithOptions(ui, project, toolsFlag, policyPack, noHooks, noMCP, withShim, dryRun, replace, jsonOut, false)
+}
+
+// runInstallWithOptions adds the --trust-hooks opt-in for trust-required
+// harnesses such as muse.
+func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, noHooks, noMCP, withShim, dryRun, replace, jsonOut, trustHooks bool) {
 	cwd, _ := os.Getwd()
 	if project == "" {
 		project = store.ProjectID(cwd)
@@ -61,6 +67,7 @@ func runInstall(ui render.UI, project, toolsFlag, policyPack string, noHooks, no
 	}
 	ccExplicit := false
 	cursorExplicit := false
+	museExplicit := false
 	var requestedHarnesses []string
 	deployTools := make([]string, 0, len(tools)+2)
 	for _, t := range tools {
@@ -76,6 +83,9 @@ func runInstall(ui render.UI, project, toolsFlag, policyPack string, noHooks, no
 			deployTools = append(deployTools, t)
 		default:
 			if sp, ok := registry.Lookup(trimmed); ok {
+				if sp.ID == "muse" {
+					museExplicit = true
+				}
 				requestedHarnesses = append(requestedHarnesses, sp.ID)
 				switch sp.ID {
 				case "claude", "cursor", "devin":
@@ -138,6 +148,11 @@ func runInstall(ui render.UI, project, toolsFlag, policyPack string, noHooks, no
 					action = "update pre-commit hook (pre-push via 'sila gate install --hook')"
 				}
 				res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "write", Path: ".git/hooks/pre-commit", Detail: action})
+				cmAction := "install commit-msg memory-write hook"
+				if _, err := os.Stat(filepath.Join(cwd, ".git", "hooks", "commit-msg")); err == nil {
+					cmAction = "update commit-msg memory-write hook"
+				}
+				res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "write", Path: ".git/hooks/commit-msg", Detail: cmAction})
 			}
 		}
 		if !noMCP {
@@ -224,7 +239,7 @@ func runInstall(ui render.UI, project, toolsFlag, policyPack string, noHooks, no
 		res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "write", Path: ".agents/skills/sila/SKILL.md", Detail: "provision the canonical Sila skill; also writes ~/.agents/skills/sila/SKILL.md and harness discovery symlinks"})
 		if !noMCP {
 			home, _ := os.UserHomeDir()
-			for _, mcp := range onboard.MCPProvisionPlan(cwd, home) {
+			for _, mcp := range onboard.MCPProvisionPlanWithOptions(cwd, home, onboard.MCPProvisionOptions{IncludeMuse: museExplicit || trustHooks}) {
 				res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "merge", Path: mcp.Path, Detail: "MCP server sila with env SILA_AGENT=" + mcp.Agent})
 			}
 		}
@@ -278,6 +293,15 @@ func runInstall(ui render.UI, project, toolsFlag, policyPack string, noHooks, no
 			default:
 				res.Errors = append(res.Errors, fmt.Sprintf("pre-commit: %v", err))
 			}
+			cmh, cmErr := mgr.InstallCommitMsgHook()
+			switch {
+			case cmErr == nil:
+				res.Hooks = append(res.Hooks, cmh)
+			case errors.Is(cmErr, git.ErrForeignHook):
+				res.Notes = append(res.Notes, "existing commit-msg hook left in place; sila does not overwrite hooks it did not write")
+			default:
+				res.Errors = append(res.Errors, fmt.Sprintf("commit-msg: %v", cmErr))
+			}
 		}
 	} else if !noHooks {
 		res.Notes = append(res.Notes, "project git hooks left untouched (sila's hook runs 'sila gate', which checks the sila source repository)")
@@ -330,6 +354,17 @@ func runInstall(ui render.UI, project, toolsFlag, policyPack string, noHooks, no
 					content := "# Global AI Agent Operating Rules\n\nAlways read and strictly adhere to the universal agent operating rules and user preferences located at:\n- `~/.agents/AGENTS.md`\n"
 					if err := os.WriteFile(targetRule, []byte(content), 0644); err == nil {
 						res.RulesUpdated = append(res.RulesUpdated, "~/.config/zed/AGENTS.md")
+					}
+				}
+			}
+			if museExplicit || trustHooks {
+				museDir := filepath.Join(home, ".config", "muse")
+				if _, err := os.Stat(museDir); err == nil {
+					museSettings := filepath.Join(museDir, "settings.json")
+					if err := onboard.RegisterMCPServer(museSettings); err != nil {
+						res.Errors = append(res.Errors, fmt.Sprintf("muse mcp: %v", err))
+					} else {
+						res.MCPConfigs = append(res.MCPConfigs, "~/.config/muse/settings.json")
 					}
 				}
 			}

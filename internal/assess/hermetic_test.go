@@ -24,6 +24,7 @@ func TestBwrapCommandConstruction(t *testing.T) {
 		"--unshare-all",
 		"--unshare-net",
 		"--clearenv",
+		"--tmpfs", "/",
 		"--proc", "/proc",
 		"--dev", "/dev",
 		"--dir", "/tmp",
@@ -89,7 +90,13 @@ func TestBwrapHostNamespaceIsolation(t *testing.T) {
 		t.Skip("bubblewrap (bwrap) not installed, skipping namespace isolation test")
 	}
 
-	tmp := t.TempDir()
+	// Allocate under /tmp, not t.TempDir(): the gate may set GOTMPDIR under
+	// /mnt, and binding the sandbox there would intentionally expose /mnt.
+	tmp, err := os.MkdirTemp("/tmp", "sila-hermetic-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
 	home := filepath.Join(tmp, "home")
 	cache := filepath.Join(tmp, "cache")
 	sandboxDir := filepath.Join(tmp, "sandbox")

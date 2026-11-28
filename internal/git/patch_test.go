@@ -210,7 +210,8 @@ func TestComputeTreePatchIDBaselineExclusion(t *testing.T) {
 		t.Errorf("AC-006 violated: real source edit did not change patch ID")
 	}
 
-	// AC-006: goal.md change DOES alter hash
+	// Goal ledger/metadata edits under goals/* (goal.md, README.md, evidence.md)
+	// must NOT alter semantic code patch ID.
 	goalMD := filepath.Join(demoGoalDir, "goal.md")
 	if err := os.WriteFile(goalMD, []byte("# Goal: Demo\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -220,8 +221,25 @@ func TestComputeTreePatchIDBaselineExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ComputeTreePatchID after goal.md change failed: %v", err)
 	}
-	if resGoalMDChange.PatchID == resSourceChange.PatchID {
-		t.Errorf("AC-006 violated: goal.md edit did not alter patch ID")
+	if resGoalMDChange.PatchID != resSourceChange.PatchID {
+		t.Errorf("goals/demo/goal.md edit altered patch ID: got %s, want %s", resGoalMDChange.PatchID, resSourceChange.PatchID)
+	}
+
+	goalsReadme := filepath.Join(dir, "goals", "README.md")
+	if err := os.WriteFile(goalsReadme, []byte("# Goals\n- demo\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	evidenceMD := filepath.Join(demoGoalDir, "evidence.md")
+	if err := os.WriteFile(evidenceMD, []byte("Verdict: PASS\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", goalsReadme, evidenceMD)
+	resGoalLedger, err := ComputeTreePatchID(ctx, dir, "main", true)
+	if err != nil {
+		t.Fatalf("ComputeTreePatchID after goals/README.md and evidence.md failed: %v", err)
+	}
+	if resGoalLedger.PatchID != resSourceChange.PatchID {
+		t.Errorf("goals/README.md or evidence.md edit altered patch ID: got %s, want %s", resGoalLedger.PatchID, resSourceChange.PatchID)
 	}
 
 	// AC-006: Newly staged source file DOES alter hash
@@ -234,11 +252,11 @@ func TestComputeTreePatchIDBaselineExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ComputeTreePatchID after staging new file failed: %v", err)
 	}
-	if resNewFileChange.PatchID == resGoalMDChange.PatchID {
+	if resNewFileChange.PatchID == resGoalLedger.PatchID {
 		t.Errorf("AC-006 violated: newly staged source did not alter patch ID")
 	}
 
-	// AC-006: HEAD-only mode remains compatible
+	// AC-006: HEAD-only mode remains compatible and also excludes goals/*
 	run("commit", "-m", "feat: commit all changes")
 	resHeadOnly, err := ComputeTreePatchID(ctx, dir, "main", false)
 	if err != nil {
@@ -246,5 +264,19 @@ func TestComputeTreePatchIDBaselineExclusion(t *testing.T) {
 	}
 	if !resHeadOnly.HasDiff || resHeadOnly.PatchID == "" {
 		t.Errorf("expected non-empty patch ID in HEAD-only mode")
+	}
+
+	// Modifying only goals/README.md and committing must keep HEAD-only patch ID identical.
+	if err := os.WriteFile(goalsReadme, []byte("# Goals\n- demo (updated)\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", goalsReadme)
+	run("commit", "-m", "docs(goals): update registry")
+	resHeadOnlyAfterGoalCommit, err := ComputeTreePatchID(ctx, dir, "main", false)
+	if err != nil {
+		t.Fatalf("ComputeTreePatchID in HEAD-only mode after goal commit failed: %v", err)
+	}
+	if resHeadOnlyAfterGoalCommit.PatchID != resHeadOnly.PatchID {
+		t.Errorf("HEAD-only patch ID changed after goals/README.md commit: got %s, want %s", resHeadOnlyAfterGoalCommit.PatchID, resHeadOnly.PatchID)
 	}
 }

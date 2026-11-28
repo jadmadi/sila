@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -12,19 +13,37 @@ import (
 
 // NegativeSignal represents an unverified or silenced architectural invariant rule.
 type NegativeSignal struct {
-	RuleID             string  `json:"rule_id"`
-	RuleText           string  `json:"rule_text"`
-	RuleKind           string  `json:"rule_kind"`
-	LastAssertedAt     string  `json:"last_asserted_at,omitempty"`
-	DaysSinceAssertion float64 `json:"days_since_assertion"`
-	TotalAssertions    int     `json:"total_assertions"`
-	SuspicionScore     float64 `json:"suspicion_score"` // 0.0 to 1.0+ (Phi or normalized decay)
-	Status             string  `json:"status"`          // "silenced", "decaying", "never_asserted"
+	RuleID             string   `json:"rule_id"`
+	RuleText           string   `json:"rule_text"`
+	RuleKind           string   `json:"rule_kind"`
+	LastAssertedAt     string   `json:"last_asserted_at,omitempty"`
+	DaysSinceAssertion float64  `json:"days_since_assertion"`
+	TotalAssertions    int      `json:"total_assertions"`
+	SuspicionScore     float64  `json:"suspicion_score"` // 0.0 to 1.0+ (Phi or normalized decay)
+	Status             string   `json:"status"`          // "silenced", "decaying", "never_asserted"
+	RepoFiles          []string `json:"repo_files,omitempty"`
+}
+
+// NegativeSignalReport is the liveness census with the durable-memory
+// exemption count reported separately.
+type NegativeSignalReport struct {
+	Signals         []NegativeSignal `json:"signals"`
+	DurableExempted int              `json:"durable_exempted"`
 }
 
 // DetectNegativeSignals queries for architectural invariants and semantic rules that have not
 // received verification assertions or heartbeats within maxSilenceAge.
 func (s *Store) DetectNegativeSignals(ctx context.Context, projectID string, maxSilenceAge time.Duration) ([]NegativeSignal, error) {
+	report, err := s.DetectNegativeSignalReport(ctx, projectID, maxSilenceAge)
+	if err != nil {
+		return nil, err
+	}
+	return report.Signals, nil
+}
+
+// DetectNegativeSignalReport returns the signal cohort plus the number of
+// user-authored manual memories excluded as durable.
+func (s *Store) DetectNegativeSignalReport(ctx context.Context, projectID string, maxSilenceAge time.Duration) (*NegativeSignalReport, error) {
 	if maxSilenceAge <= 0 {
 		maxSilenceAge = 7 * 24 * time.Hour // default 7 days lookback
 	}
@@ -85,7 +104,8 @@ func (s *Store) DetectNegativeSignals(ctx context.Context, projectID string, max
 	query := `
 		SELECT f.id, f.claim, COALESCE(f.kind, 'invariant'), f.first_seen,
 		       COALESCE(MAX(a.created_at), '') as last_assertion,
-		       COUNT(a.id) as assertion_count
+		       COUNT(a.id) as assertion_count, COALESCE(f.repo_files, '[]'),
+		       COALESCE(f.origin_role, ''), COALESCE(f.session_ref, '')
 		FROM facts f
 		LEFT JOIN assertions a
 		  ON f.project_id = a.project_id
@@ -102,6 +122,7 @@ func (s *Store) DetectNegativeSignals(ctx context.Context, projectID string, max
 	defer rows.Close()
 
 	var signals []NegativeSignal
+	report := &NegativeSignalReport{}
 
 	for rows.Next() {
 		var (
@@ -111,9 +132,12 @@ func (s *Store) DetectNegativeSignals(ctx context.Context, projectID string, max
 			firstSeen      string
 			lastAssertion  string
 			assertionCount int
+			repoJSON       string
+			originRole     string
+			sessionRef     string
 		)
 
-		if err := rows.Scan(&ruleID, &claim, &kind, &firstSeen, &lastAssertion, &assertionCount); err != nil {
+		if err := rows.Scan(&ruleID, &claim, &kind, &firstSeen, &lastAssertion, &assertionCount, &repoJSON, &originRole, &sessionRef); err != nil {
 			return nil, err
 		}
 
@@ -168,6 +192,12 @@ func (s *Store) DetectNegativeSignals(ctx context.Context, projectID string, max
 			}
 		}
 
+		if originRole == "user" && sessionRef == "manual_memo" {
+			report.DurableExempted++
+			continue
+		}
+		var repoFiles []string
+		_ = json.Unmarshal([]byte(repoJSON), &repoFiles)
 		signals = append(signals, NegativeSignal{
 			RuleID:             ruleID,
 			RuleText:           claim,
@@ -177,14 +207,87 @@ func (s *Store) DetectNegativeSignals(ctx context.Context, projectID string, max
 			TotalAssertions:    totalCount,
 			SuspicionScore:     math.Round(suspicion*100) / 100,
 			Status:             status,
+			RepoFiles:          repoFiles,
 		})
 	}
 
-	return signals, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &NegativeSignalReport{Signals: signals, DurableExempted: report.DurableExempted}, nil
 }
 
 // QueryNegativeSignals is an alias for DetectNegativeSignals providing compatibility
 // with epistemic invariant auditing across harnesses.
 func (s *Store) QueryNegativeSignals(ctx context.Context, projectID string, maxSilenceAge time.Duration) ([]NegativeSignal, error) {
 	return s.DetectNegativeSignals(ctx, projectID, maxSilenceAge)
+}
+
+// RetireInvariant archives a fact with a reason and records an integrity
+// incident as the audit trail. The ledger chain stays intact because the
+// claim and hash fields are untouched.
+func (s *Store) RetireInvariant(id, reason, agent string) error {
+	id = strings.TrimSpace(id)
+	reason = strings.TrimSpace(reason)
+	if id == "" {
+		return fmt.Errorf("fact id is required")
+	}
+	if reason == "" {
+		return fmt.Errorf("--reason is required to retire a fact")
+	}
+	var projectID, claim string
+	if err := s.DB.QueryRow(`SELECT project_id, claim FROM facts WHERE id = ?`, id).Scan(&projectID, &claim); err != nil {
+		return fmt.Errorf("fact %q not found", id)
+	}
+	if agent == "" {
+		agent = "agent"
+	}
+	res, err := s.DB.Exec(`UPDATE facts SET review_status = 'archived', is_stale = 1, stale_reason = ?
+		WHERE id = ? AND COALESCE(review_status, '') != 'archived'`, "retired: "+reason, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	return s.RecordFactIncident(FactIncident{
+		FactID:       id,
+		IncidentType: "retirement",
+		Claim:        claim,
+		Details:      "retired by " + agent + ": " + reason,
+	})
+}
+
+// AssertFact records an assertion for a fact against a file or commit.
+func (s *Store) AssertFact(id, evidenceType, evidenceID string) (*Assertion, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, fmt.Errorf("fact id is required")
+	}
+	var projectID string
+	if err := s.DB.QueryRow(`SELECT project_id FROM facts WHERE id = ?`, id).Scan(&projectID); err != nil {
+		return nil, fmt.Errorf("fact %q not found", id)
+	}
+	if evidenceType == "" {
+		evidenceType = "file"
+	}
+	if evidenceID == "" {
+		return nil, fmt.Errorf("--evidence is required")
+	}
+	a := Assertion{
+		ProjectID:     projectID,
+		StatementID:   id,
+		StatementType: "fact",
+		EvidenceType:  evidenceType,
+		EvidenceID:    evidenceID,
+		Confidence:    "grounded",
+	}
+	if err := s.InsertAssertion(a); err != nil {
+		return nil, err
+	}
+	stored, err := s.AssertionsForStatement(id)
+	if err != nil || len(stored) == 0 {
+		return &a, err
+	}
+	return &stored[len(stored)-1], nil
 }

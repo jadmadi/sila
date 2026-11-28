@@ -281,6 +281,72 @@ func TestRecallCLIOutputPack(t *testing.T) {
 	if !strings.Contains(out, "pack:") || !strings.Contains(out, "tokens") {
 		t.Fatalf("human output missing pack metrics: %s", out)
 	}
+	if !strings.Contains(out, "why:") {
+		t.Fatalf("human output missing why: match reasons: %s", out)
+	}
+}
+
+func TestRecallCLIProjectFirstDefaultAndGlobal(t *testing.T) {
+	tmp := t.TempDir()
+	projA := t.TempDir()
+	projB := t.TempDir()
+	dbPath := tmp + "/recall_cli_scope.db"
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pA, err := st.EnsureProject(projA)
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	pB, err := st.EnsureProject(projB)
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	if _, err := st.InsertLesson(pA.ID, store.FormatLesson("cache eviction deadlock", "local lock", "drop lock before sweep", ""), "agent", projA, nil); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	if _, err := st.InsertLesson(pB.ID, store.FormatLesson("cache eviction storm", "other project", "tune ttl", ""), "agent", projB, nil); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	st.Close()
+
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(projA); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	ui := render.New(os.Stdout, true)
+	scopedOut := captureStdout(t, func() {
+		runRecallWithContext(ui, dbPath, "", 10, false, true, false, []string{"cache", "eviction"}, recallContextInput{})
+	})
+	if strings.Contains(scopedOut, pB.ID) || !strings.Contains(scopedOut, pA.ID) {
+		t.Fatalf("registered cwd should scope to %s only; got:\n%s", pA.ID, scopedOut)
+	}
+
+	globalOut := captureStdout(t, func() {
+		runRecallWithContext(ui, dbPath, "", 10, false, true, false, []string{"cache", "eviction"}, recallContextInput{Global: true})
+	})
+	if !strings.Contains(globalOut, pB.ID) || !strings.Contains(globalOut, pA.ID) {
+		t.Fatalf("--global should return both projects; got:\n%s", globalOut)
+	}
+
+	unregDir := t.TempDir()
+	if err := os.Chdir(unregDir); err != nil {
+		t.Fatal(err)
+	}
+	unregOut := captureStdout(t, func() {
+		runRecallWithContext(ui, dbPath, "", 10, false, true, false, []string{"cache", "eviction"}, recallContextInput{})
+	})
+	if !strings.Contains(unregOut, pB.ID) || !strings.Contains(unregOut, pA.ID) {
+		t.Fatalf("unregistered cwd should remain cross-project; got:\n%s", unregOut)
+	}
 }
 
 func TestRecallCLIOutputEmptyPack(t *testing.T) {

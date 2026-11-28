@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 	tasksOpt := gc.tasksOpt
 	workPackageOpt := gc.workPackageOpt
 	templateDirOpt := gc.templateDirOpt
+	noTemplateScan := false
 	specReviewOpt := gc.specReviewOpt
 	agent := gc.agent
 	force := gc.force
@@ -129,6 +131,8 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 			templateDirOpt = after
 		} else if after, ok := strings.CutPrefix(a, "-template="); ok {
 			templateDirOpt = after
+		} else if a == "--no-template-scan" {
+			noTemplateScan = true
 		} else if after, ok := strings.CutPrefix(a, "--spec-review="); ok {
 			specReviewOpt = after
 		} else if after, ok := strings.CutPrefix(a, "-spec-review="); ok {
@@ -283,26 +287,27 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		os.Exit(2)
 	}
 	g, err := goals.CreateGoal(goals.CreateGoalParams{
-		RootDir:      tDir,
-		Slug:         slug,
-		Title:        title,
-		Description:  desc,
-		DependsOn:    deps,
-		Independent:  indepPtr,
-		Sequence:     seq,
-		FilesToTouch: filesToTouch,
-		Overwrite:    force,
-		Shape:        shape,
-		Tier:         createTier,
-		Invariants:   parsedInvariants,
-		Tasks:        parsedTasks,
-		Personas:     parsedPersonas,
-		Status:       createStatus,
-		Commit:       createCommit,
-		Strict:       strictMode,
-		WorkPackage:  loadedWorkPackage,
-		SpecReview:   loadedSpecReview,
-		TemplateDir:  templateDirOpt,
+		RootDir:        tDir,
+		Slug:           slug,
+		Title:          title,
+		Description:    desc,
+		DependsOn:      deps,
+		Independent:    indepPtr,
+		Sequence:       seq,
+		FilesToTouch:   filesToTouch,
+		Overwrite:      force,
+		Shape:          shape,
+		Tier:           createTier,
+		Invariants:     parsedInvariants,
+		Tasks:          parsedTasks,
+		Personas:       parsedPersonas,
+		Status:         createStatus,
+		Commit:         createCommit,
+		Strict:         strictMode,
+		WorkPackage:    loadedWorkPackage,
+		SpecReview:     loadedSpecReview,
+		TemplateDir:    templateDirOpt,
+		NoTemplateScan: noTemplateScan,
 	})
 	if err != nil {
 		if jsonOut {
@@ -374,6 +379,10 @@ func (gc *goalsContext) handleReopen(tDir string, rArgs []string) {
 	stage := gc.stage
 	commitMsg := gc.commitMsg
 	jsonOut := gc.jsonOut
+	if len(rArgs) > 1 && rArgs[1] == "resolve" {
+		gc.handleReopenResolve(tDir, rArgs)
+		return
+	}
 	if len(rArgs) < 2 {
 		fmt.Fprintln(os.Stderr, "Usage: sila goals reopen <slug> [--reason=\"...\"] [--agent=<name>] [--claim]")
 		os.Exit(2)
@@ -449,6 +458,86 @@ func (gc *goalsContext) handleReopen(tDir string, rArgs []string) {
 	} else {
 		fmt.Fprintf(os.Stdout, "  Next:   %s\n", ui.Cyan("sila goals claim "+slug+" --agent=<name>"))
 	}
+}
+
+// handleReopenResolve is the explicit acknowledgment path for a reopen that a
+// passing audit cannot clear, such as a harness-caused false positive. It
+// requires a reason and either a passing audit receipt or --force.
+func (gc *goalsContext) handleReopenResolve(tDir string, rArgs []string) {
+	ui := gc.ui
+	st := gc.st
+	jsonOut := gc.jsonOut
+	slug := ""
+	reason := gc.reason
+	force := gc.force
+	receiptPath := ""
+	if len(rArgs) > 2 && !strings.HasPrefix(rArgs[2], "-") {
+		slug = rArgs[2]
+	}
+	for _, a := range rArgs[2:] {
+		switch {
+		case strings.HasPrefix(a, "--reason="):
+			reason = strings.TrimPrefix(a, "--reason=")
+		case strings.HasPrefix(a, "--note="):
+			reason = strings.TrimPrefix(a, "--note=")
+		case strings.HasPrefix(a, "--audit-receipt="):
+			receiptPath = strings.TrimPrefix(a, "--audit-receipt=")
+		case a == "--force":
+			force = true
+		}
+	}
+	if slug == "" || strings.TrimSpace(reason) == "" {
+		fmt.Fprintln(os.Stderr, "Usage: sila goals reopen resolve <slug> --reason=\"<harness cause>\" [--audit-receipt=<path>] [--force]")
+		os.Exit(2)
+	}
+	if tDir == "" {
+		tDir, _ = goals.ResolveProjectDir(st, "")
+	}
+	active, err := goals.GetActiveReopen(tDir, slug)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila goals reopen resolve error: %v\n", err)
+		os.Exit(1)
+	}
+	if active == nil || !active.Active {
+		fmt.Fprintf(os.Stderr, "sila goals reopen resolve: no active reopen for %q\n", slug)
+		os.Exit(1)
+	}
+	receiptOK := false
+	if receiptPath != "" {
+		data, rerr := os.ReadFile(receiptPath)
+		if rerr == nil {
+			var rec goals.AuditReceipt
+			if json.Unmarshal(data, &rec) == nil {
+				receiptOK = auditReceiptPassed(rec)
+			}
+		}
+	} else if rec, rerr := goals.GetActiveAuditReceipt(tDir, slug); rerr == nil && rec != nil {
+		receiptOK = auditReceiptPassed(*rec)
+	}
+	if !receiptOK && !force {
+		fmt.Fprintf(os.Stderr, "sila goals reopen resolve: no passing audit receipt for %q; pass --force to acknowledge a harness-caused reopen\n", slug)
+		os.Exit(1)
+	}
+	if err := goals.ResolveReopenWithReason(tDir, slug, "", reason); err != nil {
+		fmt.Fprintf(os.Stderr, "sila goals reopen resolve error: %v\n", err)
+		os.Exit(1)
+	}
+	if res, serr := goals.ScanGoals(tDir); serr == nil {
+		_ = goals.SyncReadme(tDir, res)
+	}
+	if jsonOut {
+		emitJSON(map[string]any{"slug": slug, "resolved": true, "reason": reason, "forced": !receiptOK})
+		return
+	}
+	fmt.Fprintf(os.Stdout, "%s Goal %s reopen resolved\n", ui.Green("✔"), ui.Bold(slug))
+	fmt.Fprintf(os.Stdout, "  Reason: %s\n", reason)
+	if !receiptOK {
+		fmt.Fprintf(os.Stdout, "  Notice: acknowledged without a passing audit receipt (--force)\n")
+	}
+}
+
+func auditReceiptPassed(rec goals.AuditReceipt) bool {
+	return rec.ProbesExecuted > 0 && rec.ProbesPassed == rec.ProbesExecuted && rec.CanaryPassed && rec.BlindfoldVerified
 }
 
 func (gc *goalsContext) handleUpdate(tDir string, uArgs []string) {
@@ -760,6 +849,14 @@ func (gc *goalsContext) handleUpdate(tDir string, uArgs []string) {
 
 	g, err := goals.UpdateGoal(params)
 	if err != nil {
+		if errors.Is(err, goals.ErrDependentNeedsDependency) {
+			if jsonOut {
+				emitJSON(map[string]any{"error": err.Error(), "slug": slug, "updated": false})
+			} else {
+				fmt.Fprintf(os.Stderr, "sila goals update error: %v\n", err)
+			}
+			os.Exit(2)
+		}
 		if jsonOut {
 			emitJSON(map[string]any{"error": err.Error(), "slug": slug, "updated": false})
 			return

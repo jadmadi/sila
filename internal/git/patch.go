@@ -51,14 +51,14 @@ func ComputeTreePatchID(ctx context.Context, repoDir, baseBranch string, include
 		mergeBase = baseRef
 	}
 
-	// 3. Obtain diff against merge base
+	// 3. Obtain diff against merge base, excluding goal package ledger/metadata churn
 	var diffArgs []string
 	if includeStaged {
-		// diff between mergeBase and current index / working tree, excluding goal runtime baselines
-		diffArgs = []string{"-C", repoDir, "diff", mergeBase, "--", ":(exclude)goals/*/baseline.json"}
+		// diff between mergeBase and current index / working tree
+		diffArgs = []string{"-C", repoDir, "diff", mergeBase, "--", ":(exclude)goals/*"}
 	} else {
 		// diff between mergeBase and HEAD
-		diffArgs = []string{"-C", repoDir, "diff", mergeBase + "...HEAD"}
+		diffArgs = []string{"-C", repoDir, "diff", mergeBase + "...HEAD", "--", ":(exclude)goals/*"}
 	}
 
 	diffCmd := exec.CommandContext(ctx, "git", diffArgs...)

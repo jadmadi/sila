@@ -14,7 +14,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/pprof"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +34,7 @@ import (
 	"github.com/jadmadi/sila/internal/onboard"
 	"github.com/jadmadi/sila/internal/render"
 	"github.com/jadmadi/sila/internal/sentry"
+	"github.com/jadmadi/sila/internal/session"
 	"github.com/jadmadi/sila/internal/store"
 	"github.com/jadmadi/sila/internal/testmatrix"
 	"github.com/jadmadi/sila/internal/version"
@@ -155,6 +158,8 @@ func gateRemediation(name string) string {
 		return "complete the goal contract or release the claim"
 	case "rebase-drift":
 		return "re-run the authoritative tests and update the baseline"
+	case "freshness":
+		return "refresh with sila handoff \"<summary>\" or update/archive stale staged-file facts"
 	case "constant-guard":
 		return "move the literal into a named constant"
 	}
@@ -200,10 +205,18 @@ func runGate(ui render.UI, jsonOut, toonOut, hookFlag, remoteFlag, scarTissueFla
 		runGateProvenanceStandalone(ui, jsonOut, toonOut)
 		return
 	}
+	if len(args) > 0 && (args[0] == "memory-write" || args[0] == "memory_write") {
+		runGateMemoryWriteStandalone(ui, jsonOut, toonOut, args[1:])
+		return
+	}
 
 	// Pre-commit fast path (<3s changed-package tests, formatting, secrets)
 	if preCommitFlag || (len(args) > 0 && (args[0] == "pre-commit" || args[0] == "quick" || args[0] == "fast")) {
 		runGatePreCommit(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
+		return
+	}
+	if len(args) > 0 && args[0] == "pre-push" {
+		runGatePrePush(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
 		return
 	}
 	if fullFlag || (len(args) > 0 && args[0] == "full") {
@@ -216,6 +229,10 @@ func runGate(ui render.UI, jsonOut, toonOut, hookFlag, remoteFlag, scarTissueFla
 			runGatePreCommit(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
 			return
 		}
+		if os.Getenv("SILA_GATE_TIER") == "pre-push" {
+			runGatePrePush(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
+			return
+		}
 		runGateDiscipline(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag)
 		return
 	}
@@ -226,6 +243,8 @@ func runGate(ui render.UI, jsonOut, toonOut, hookFlag, remoteFlag, scarTissueFla
 		runGateDiscipline(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag)
 	case "pre-commit", "quick", "fast":
 		runGatePreCommit(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
+	case "pre-push":
+		runGatePrePush(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
 	case "full":
 		runGateDiscipline(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag)
 	case "arch", "arch-sentry", "architecture":
@@ -264,27 +283,25 @@ func runGate(ui render.UI, jsonOut, toonOut, hookFlag, remoteFlag, scarTissueFla
 	}
 }
 
-// runGateDiscipline verifies the engineering-discipline MUSTs from AGENTS.md and
-// exits 1 when any check fails (so it can gate a pre-commit hook or CI step).
-func runGateDiscipline(ui render.UI, jsonOut, toonOut, skipArch, requireTests, strict bool) {
+// evaluateGateFull runs the full engineering discipline check suite without exiting.
+func evaluateGateFull(cwd string, skipArch, requireTests, strict bool) (gateReport, gateVerdict) {
 	if os.Getenv("SILA_SKIP_GATE") == "1" || os.Getenv("SILA_NO_GATE") == "1" || os.Getenv("SKIP_GATE") == "1" {
-		if jsonOut {
-			emitJSON(gateReport{Clean: true, Checks: []gateCheck{{Name: "gate", Status: "skip", Detail: "skipped via SILA_SKIP_GATE"}}})
-		} else if toonOut {
-			fmt.Fprint(os.Stdout, renderGateTOON([]gateCheck{{Name: "gate", Status: "skip", Detail: "skipped via SILA_SKIP_GATE"}}, true))
-		} else {
-			fmt.Fprintln(os.Stdout, ui.Yellow("⚠")+" quality gate skipped via SILA_SKIP_GATE")
-		}
-		return
+		rep := gateReport{Clean: true, Tier: "full", Checks: []gateCheck{{Name: "gate", Status: "skip", Detail: "skipped via SILA_SKIP_GATE"}}}
+		return rep, gateVerdict{Clean: true, ExitCode: 0}
 	}
-	cwd, _ := os.Getwd()
 	proj := store.ProjectID(cwd)
-
-	trustCheck := runGateTrustGuard(ui, jsonOut)
+	tc, refusal := trustCheck(cwd)
+	if tc.Status == "fail" {
+		if refusal != "" {
+			tc.Output = refusal
+		}
+		v := gateVerdict{Clean: false, Blockers: []gateCheck{tc}, Warnings: []gateCheck{}, Advisory: []gateCheck{}, Skipped: []gateCheck{}, ExitCode: 2}
+		return gateReport{Clean: false, Tier: "full", Checks: []gateCheck{tc}, Blockers: v.Blockers, Warnings: v.Warnings, Advisory: v.Advisory, Skipped: v.Skipped, ExitCode: 2}, v
+	}
 	var checks []gateCheck
 	if onboard.IsSilaSourceRepo(cwd) {
 		checks = []gateCheck{
-			trustCheck,
+			tc,
 			gateTests(),
 			gateCoverage(),
 			gateReportCard(),
@@ -308,41 +325,140 @@ func runGateDiscipline(ui render.UI, jsonOut, toonOut, skipArch, requireTests, s
 	if hasOxlint(cwd) {
 		checks = append(checks, gateEdgeOxlint(cwd))
 	}
-	checks = append(checks, gateCharterSentry(cwd))
-	checks = append(checks, gateSurfaceSentry(cwd))
-	checks = append(checks, gateReviewerVetoSentry(cwd))
-	checks = append(checks, gateRuleOfFiveCompletion(cwd))
-	checks = append(checks, gateRebaseDriftSentry(cwd))
-	checks = append(checks, gateDecisionSentry(cwd))
-	checks = append(checks, gateContractSentry(cwd))
-	checks = append(checks, gateHarnessContract(cwd))
-	checks = append(checks, gateTestSelectorSentry(cwd))
-	checks = append(checks, gateArchSentry(cwd, skipArch))
-	checks = append(checks, gateRTLSentry(cwd))
-	checks = append(checks, gateCFWorkerSentry(cwd))
-	checks = append(checks, gateCFCleanSentry(cwd))
-	checks = append(checks, gateRuleBudget(cwd))
-	checks = append(checks, gateProvenanceSentry(cwd))
-	checks = append(checks, gateSilenceSentry(cwd))
-	checks = append(checks, gateMemoryWriteSentry(cwd))
-	checks = append(checks, gatePrimeCanary(cwd))
-
+	checks = append(checks,
+		gateCharterSentry(cwd),
+		gateSurfaceSentry(cwd),
+		gateReviewerVetoSentry(cwd),
+		gateRuleOfFiveCompletion(cwd),
+		gateRebaseDriftSentry(cwd),
+		gateDecisionSentry(cwd),
+		gateContractSentry(cwd),
+		gateHarnessContract(cwd),
+		gateTestSelectorSentry(cwd),
+		gateArchSentry(cwd, skipArch),
+		gateRTLSentry(cwd),
+		gateCFWorkerSentry(cwd),
+		gateCFCleanSentry(cwd),
+		gateRuleBudget(cwd),
+		gateProvenanceSentry(cwd),
+		gateSilenceSentry(cwd),
+		gateFreshnessSentry(cwd),
+		gateMemoryWriteSentry(cwd),
+		gatePrimeCanary(cwd),
+	)
+	checks = append(checks, gateJustfileChecks(cwd)...)
 	if provider := assist.ActiveProviderFor("gate", proj); provider != nil {
 		checks = append(checks, gateSentry(provider))
 	}
 	verdict := computeGateVerdict(checks, requireTests, strict)
+	persistGateBaselineIfClean(cwd, verdict.Clean)
 	emitGateHeartbeats(cwd, checks)
-	if jsonOut {
-		emitJSON(gateReport{
-			Clean: verdict.Clean, Tier: "full", Checks: checks,
-			Blockers: verdict.Blockers, Warnings: verdict.Warnings,
-			Advisory: verdict.Advisory, Skipped: verdict.Skipped,
-			ExitCode: verdict.ExitCode,
-		})
-	} else if toonOut {
-		fmt.Fprint(os.Stdout, renderGateTOON(checks, verdict.Clean))
+	return gateReport{
+		Clean:    verdict.Clean,
+		Tier:     "full",
+		Checks:   checks,
+		Blockers: verdict.Blockers,
+		Warnings: verdict.Warnings,
+		Advisory: verdict.Advisory,
+		Skipped:  verdict.Skipped,
+		ExitCode: verdict.ExitCode,
+	}, verdict
+}
+
+// evaluateGatePreCommit runs the fast pre-commit check suite without exiting.
+func evaluateGatePreCommit(cwd string, skipArch, requireTests, strict bool) (gateReport, gateVerdict) {
+	if os.Getenv("SILA_SKIP_GATE") == "1" || os.Getenv("SILA_NO_GATE") == "1" || os.Getenv("SKIP_GATE") == "1" {
+		rep := gateReport{Clean: true, Tier: "pre-commit", Checks: []gateCheck{{Name: "gate", Status: "skip", Detail: "skipped via SILA_SKIP_GATE"}}}
+		return rep, gateVerdict{Clean: true, ExitCode: 0}
+	}
+	proj := store.ProjectID(cwd)
+	tc, refusal := trustCheck(cwd)
+	if tc.Status == "fail" {
+		if refusal != "" {
+			tc.Output = refusal
+		}
+		v := gateVerdict{Clean: false, Blockers: []gateCheck{tc}, Warnings: []gateCheck{}, Advisory: []gateCheck{}, Skipped: []gateCheck{}, ExitCode: 2}
+		return gateReport{Clean: false, Tier: "pre-commit", Checks: []gateCheck{tc}, Blockers: v.Blockers, Warnings: v.Warnings, Advisory: v.Advisory, Skipped: v.Skipped, ExitCode: 2}, v
+	}
+	var checks []gateCheck
+	if onboard.IsSilaSourceRepo(cwd) {
+		checks = []gateCheck{
+			tc,
+			gateTestsPreCommit(),
+			gateFormat(),
+			gateChangelog(),
+			gateScarTissue(),
+		}
 	} else {
-		printGate(ui, checks, verdict)
+		checks = gateExternalChecksPreCommit(cwd)
+	}
+	if hasOxlint(cwd) {
+		checks = append(checks, gateEdgeOxlint(cwd))
+	}
+	checks = append(checks,
+		gateCharterSentry(cwd),
+		gateSurfaceSentry(cwd),
+		gateReviewerVetoSentry(cwd),
+		gateRuleOfFiveCompletion(cwd),
+		gateRebaseDriftSentry(cwd),
+		gateDecisionSentry(cwd),
+		gateContractSentry(cwd),
+		gateHarnessContract(cwd),
+		gateTestSelectorSentry(cwd),
+		gateArchSentry(cwd, skipArch),
+		gateRTLSentry(cwd),
+		gateCFWorkerSentry(cwd),
+		gateCFCleanSentry(cwd),
+		gateRuleBudget(cwd),
+		gateProvenanceSentry(cwd),
+		gateSilenceSentry(cwd),
+		gateFreshnessSentry(cwd),
+		gateMemoryWritePreCommit(cwd),
+		gatePrimeCanary(cwd),
+	)
+	checks = append(checks, gateJustfileChecks(cwd)...)
+	if provider := assist.ActiveProviderFor("gate", proj); provider != nil {
+		checks = append(checks, gateSentry(provider))
+	}
+	verdict := computeGateVerdict(checks, requireTests, strict)
+	persistGateBaselineIfClean(cwd, verdict.Clean)
+	emitGateHeartbeats(cwd, checks)
+	receiptPath := writeGateRunReceipt(cwd, checks, verdict)
+	return gateReport{
+		Clean:       verdict.Clean,
+		Tier:        "pre-commit",
+		Checks:      checks,
+		Blockers:    verdict.Blockers,
+		Warnings:    verdict.Warnings,
+		Advisory:    verdict.Advisory,
+		Skipped:     verdict.Skipped,
+		ExitCode:    verdict.ExitCode,
+		ReceiptPath: receiptPath,
+	}, verdict
+}
+
+// runGateDiscipline verifies the engineering-discipline MUSTs from AGENTS.md and
+// exits 1 when any check fails (so it can gate a pre-commit hook or CI step).
+func runGateDiscipline(ui render.UI, jsonOut, toonOut, skipArch, requireTests, strict bool) {
+	if os.Getenv("SILA_SKIP_GATE") == "1" || os.Getenv("SILA_NO_GATE") == "1" || os.Getenv("SKIP_GATE") == "1" {
+		if jsonOut {
+			emitJSON(gateReport{Clean: true, Checks: []gateCheck{{Name: "gate", Status: "skip", Detail: "skipped via SILA_SKIP_GATE"}}})
+		} else if toonOut {
+			fmt.Fprint(os.Stdout, renderGateTOON([]gateCheck{{Name: "gate", Status: "skip", Detail: "skipped via SILA_SKIP_GATE"}}, true))
+		} else {
+			fmt.Fprintln(os.Stdout, ui.Yellow("⚠")+" quality gate skipped via SILA_SKIP_GATE")
+		}
+		return
+	}
+	cwd, _ := os.Getwd()
+	_ = runGateTrustGuard(ui, jsonOut)
+	rep, verdict := evaluateGateFull(cwd, skipArch, requireTests, strict)
+	if jsonOut {
+		emitJSON(rep)
+	} else if toonOut {
+		fmt.Fprint(os.Stdout, renderGateTOON(rep.Checks, verdict.Clean))
+	} else {
+		printGate(ui, rep.Checks, verdict)
 	}
 	if verdict.ExitCode != 0 {
 		os.Exit(verdict.ExitCode)
@@ -366,68 +482,22 @@ func runGatePreCommit(ui render.UI, jsonOut, toonOut, skipArch, requireTests, st
 		}
 		return
 	}
-	cwd, _ := os.Getwd()
-	proj := store.ProjectID(cwd)
-
-	trustCheck := runGateTrustGuard(ui, jsonOut)
-	var checks []gateCheck
-	if onboard.IsSilaSourceRepo(cwd) {
-		checks = []gateCheck{
-			trustCheck,
-			gateTestsPreCommit(),
-			gateFormat(),
-			gateChangelog(),
-			gateScarTissue(),
-		}
-	} else {
-		checks = gateExternalChecksPreCommit(cwd)
-	}
-	if hasOxlint(cwd) {
-		checks = append(checks, gateEdgeOxlint(cwd))
-	}
-	checks = append(checks, gateCharterSentry(cwd))
-	checks = append(checks, gateSurfaceSentry(cwd))
-	checks = append(checks, gateReviewerVetoSentry(cwd))
-	checks = append(checks, gateRuleOfFiveCompletion(cwd))
-	checks = append(checks, gateRebaseDriftSentry(cwd))
-	checks = append(checks, gateDecisionSentry(cwd))
-	checks = append(checks, gateContractSentry(cwd))
-	checks = append(checks, gateHarnessContract(cwd))
-	checks = append(checks, gateTestSelectorSentry(cwd))
-	checks = append(checks, gateArchSentry(cwd, skipArch))
-	checks = append(checks, gateRTLSentry(cwd))
-	checks = append(checks, gateCFWorkerSentry(cwd))
-	checks = append(checks, gateCFCleanSentry(cwd))
-	checks = append(checks, gateRuleBudget(cwd))
-	checks = append(checks, gateProvenanceSentry(cwd))
-	checks = append(checks, gateSilenceSentry(cwd))
-	checks = append(checks, gateMemoryWriteSentry(cwd))
-	checks = append(checks, gatePrimeCanary(cwd))
-
-	if provider := assist.ActiveProviderFor("gate", proj); provider != nil {
-		checks = append(checks, gateSentry(provider))
-	}
-	verdict := computeGateVerdict(checks, requireTests, strict)
-	emitGateHeartbeats(cwd, checks)
 	compact, modeErr := gateCompactMode(compactFlag, verboseFlag, gateIsTerminal(os.Stdout))
 	if modeErr != nil {
 		fmt.Fprintf(os.Stderr, "sila gate: %v\n", modeErr)
 		os.Exit(2)
 	}
-	receiptPath := writeGateRunReceipt(cwd, checks, verdict)
+	cwd, _ := os.Getwd()
+	_ = runGateTrustGuard(ui, jsonOut)
+	rep, verdict := evaluateGatePreCommit(cwd, skipArch, requireTests, strict)
 	if jsonOut {
-		emitJSON(gateReport{
-			Clean: verdict.Clean, Tier: "pre-commit", Checks: checks,
-			Blockers: verdict.Blockers, Warnings: verdict.Warnings,
-			Advisory: verdict.Advisory, Skipped: verdict.Skipped,
-			ExitCode: verdict.ExitCode, ReceiptPath: receiptPath,
-		})
+		emitJSON(rep)
 	} else if toonOut {
-		fmt.Fprint(os.Stdout, renderGateTOON(checks, verdict.Clean))
+		fmt.Fprint(os.Stdout, renderGateTOON(rep.Checks, verdict.Clean))
 	} else if compact {
-		renderGateCompact(ui, checks, verdict, receiptPath, time.Since(started))
+		renderGateCompact(ui, rep.Checks, verdict, rep.ReceiptPath, time.Since(started))
 	} else {
-		printGatePreCommit(ui, checks, verdict)
+		printGatePreCommit(ui, rep.Checks, verdict)
 	}
 	if verdict.ExitCode != 0 {
 		os.Exit(verdict.ExitCode)
@@ -475,28 +545,155 @@ func printGatePreCommit(ui render.UI, checks []gateCheck, verdict gateVerdict) {
 }
 
 // gateTestsPreCommit runs fast targeted package tests for pre-commit checks without -race or -coverprofile.
+// When an active goal declares a verified verification contract, it runs that authoritative command;
+// when a diff modifies only go.mod/go.sum, it runs go build ./... plus dependency-affected non-e2e packages.
 func gateTestsPreCommit() gateCheck {
+	cwd, _ := os.Getwd()
+	return gateTestsPreCommitInDir(cwd)
+}
+
+func gateTestsPreCommitInDir(cwd string) gateCheck {
+	if isDocs, count := isDocsOnlyDiffForDir(cwd); isDocs {
+		return gateCheck{Name: "tests", Status: "pass", Detail: fmt.Sprintf("skipped go test (docs-only diff: %d file(s) modified)", count)}
+	}
+	if chk, handled := gateActiveGoalContractTest(cwd); handled {
+		return chk
+	}
 	if _, err := exec.LookPath("go"); err != nil {
 		return gateCheck{Name: "tests", Status: "skip", Detail: "go toolchain not found on PATH"}
 	}
-	if isDocs, count := isDocsOnlyDiff(); isDocs {
-		return gateCheck{Name: "tests", Status: "pass", Detail: fmt.Sprintf("skipped go test (docs-only diff: %d file(s) modified)", count)}
+
+	lines, gitOK := gitPorcelainLinesInDir(cwd)
+	if !gitOK {
+		return runGatePreCommitGoTests(cwd, []string{"./..."}, false)
 	}
-	pkgs := changedGoPackages()
-	if len(pkgs) == 0 {
+	if len(lines) == 0 {
 		return gateCheck{Name: "tests", Status: "pass", Detail: "skipped go test (no Go source files modified)"}
 	}
+
+	depOnly, rawChangedPkgs := classifyDependencyOnlyDiff(lines)
+	if depOnly {
+		return gateDependencyScopedTests(cwd)
+	}
+	if hasBuildScriptChange(lines) {
+		return runGatePreCommitGoTests(cwd, []string{"./..."}, false)
+	}
+
+	pkgs := filterExistingGoPackages(cwd, rawChangedPkgs)
+	hasDepManifest := hasDependencyManifestChange(lines)
+	if len(pkgs) == 0 {
+		if hasDepManifest {
+			return gateDependencyScopedTests(cwd)
+		}
+		return gateCheck{Name: "tests", Status: "pass", Detail: "skipped go test (no Go source files modified)"}
+	}
+	return runGatePreCommitGoTests(cwd, pkgs, hasDepManifest)
+}
+
+// gateActiveGoalContractTest resolves the active goal and executes its hash-verified
+// verification contract when present. A tampered or malformed contract fails closed immediately.
+func gateActiveGoalContractTest(cwd string) (gateCheck, bool) {
+	activeCharters, _ := goals.ListActiveCharters(cwd)
+	slug := gateActiveGoal(cwd, activeCharters)
+	if slug == "" {
+		return gateCheck{}, false
+	}
+
+	contract, err := goals.LoadVerifiedContract(cwd, slug)
+	if err != nil {
+		return gateCheck{
+			Name:   "tests",
+			Status: "fail",
+			Detail: fmt.Sprintf("goal %q verification contract integrity check failed: %v", slug, err),
+		}, true
+	}
+	if contract == nil || strings.TrimSpace(contract.Command) == "" {
+		return gateCheck{}, false
+	}
+
+	cmdKey := fmt.Sprintf("goal-contract:%s:%s:%s", slug, contract.ContractHash, strings.TrimSpace(contract.Command))
+	if cached, ok := checkGateGreenReceipt(cwd, cmdKey, ""); ok {
+		return cached, true
+	}
+
+	res, runErr := goals.RunVerificationContract(context.Background(), cwd, slug)
+	if runErr != nil {
+		return gateCheck{
+			Name:   "tests",
+			Status: "fail",
+			Detail: fmt.Sprintf("goal %q verification contract failed: %v", slug, runErr),
+		}, true
+	}
+	if res == nil || !res.Passed {
+		reason := "verification contract command failed"
+		snippet := ""
+		if res != nil {
+			if strings.TrimSpace(res.FailureReason) != "" {
+				reason = res.FailureReason
+			}
+			snippet = tailStr(res.OutputSnippet, 600)
+		}
+		detail := fmt.Sprintf("goal %q contract command (%s) failed: %s", slug, contract.Command, reason)
+		if snippet != "" {
+			if path := saveGateTestLog([]byte(res.OutputSnippet)); path != "" {
+				detail = fmt.Sprintf("%s; full output saved to %s\n%s", detail, path, snippet)
+			} else {
+				detail = fmt.Sprintf("%s:\n%s", detail, snippet)
+			}
+		}
+		return gateCheck{Name: "tests", Status: "fail", Detail: detail}, true
+	}
+
+	detail := fmt.Sprintf("goal %q contract command (%s) passed in %dms", slug, contract.Command, res.DurationMs)
+	saveGateGreenReceipt(cwd, cmdKey, detail)
+	return gateCheck{
+		Name:   "tests",
+		Status: "pass",
+		Detail: detail,
+	}, true
+}
+
+func runGatePreCommitGoTests(cwd string, pkgs []string, requireBuild bool) gateCheck {
 	cmdKey := "go test " + strings.Join(pkgs, " ")
-	if cached, ok := checkGateGreenReceipt("", cmdKey, ""); ok {
+	if requireBuild {
+		cmdKey = "go build ./... && " + cmdKey
+	}
+	if cached, ok := checkGateGreenReceipt(cwd, cmdKey, ""); ok {
 		return cached
 	}
-	args := append([]string{"test"}, pkgs...)
+
 	start := time.Now()
-	out, err := exec.Command("go", args...).CombinedOutput()
+	if requireBuild {
+		buildCmd := exec.Command("go", "build", "./...")
+		buildCmd.Env = sanitizedChildTestEnv()
+		if cwd != "" {
+			buildCmd.Dir = cwd
+		}
+		if out, err := buildCmd.CombinedOutput(); err != nil {
+			dur := time.Since(start).Round(time.Millisecond)
+			detail := fmt.Sprintf("go build ./... failed in %s:\n%s", dur, tailStr(string(out), 600))
+			if path := saveGateTestLog(out); path != "" {
+				detail = fmt.Sprintf("go build ./... failed; full output saved to %s\n%s", path, tailStr(string(out), 600))
+			}
+			return gateCheck{Name: "tests", Status: "fail", Detail: detail}
+		}
+	}
+
+	args := gatePreCommitTestArgs(pkgs)
+	testCmd := exec.Command("go", args...)
+	testCmd.Env = sanitizedChildTestEnv()
+	if cwd != "" {
+		testCmd.Dir = cwd
+	}
+	out, err := testCmd.CombinedOutput()
 	dur := time.Since(start).Round(time.Millisecond)
 	if err == nil {
-		detail := fmt.Sprintf("go test %s passed in %s", strings.Join(pkgs, " "), dur)
-		saveGateGreenReceipt("", cmdKey, detail)
+		prefix := "go test"
+		if requireBuild {
+			prefix = "go build ./... && go test"
+		}
+		detail := fmt.Sprintf("%s %s passed in %s", prefix, strings.Join(pkgs, " "), dur)
+		saveGateGreenReceipt(cwd, cmdKey, detail)
 		return gateCheck{
 			Name:   "tests",
 			Status: "pass",
@@ -510,20 +707,90 @@ func gateTestsPreCommit() gateCheck {
 	return gateCheck{Name: "tests", Status: "fail", Detail: detail}
 }
 
-// changedGoPackages returns unique package paths for modified Go files in the working tree.
-func changedGoPackages() []string {
-	out, err := exec.Command("git", "status", "--porcelain").Output()
-	if err != nil {
-		return []string{"./..."}
+// gateDependencyScopedTests verifies go.mod/go.sum-only diffs with go build ./...
+// plus go test on packages importing changed modules (falling back to non-e2e packages).
+func gateDependencyScopedTests(cwd string) gateCheck {
+	pkgs := dependencyAffectedPackages(cwd)
+	cmdKey := "go build ./..."
+	if len(pkgs) > 0 {
+		cmdKey += " && go test " + strings.Join(pkgs, " ")
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) == 0 || (len(lines) == 1 && lines[0] == "") {
-		return nil
+	if cached, ok := checkGateGreenReceipt(cwd, cmdKey, ""); ok {
+		return cached
 	}
 
+	start := time.Now()
+	buildCmd := exec.Command("go", "build", "./...")
+	buildCmd.Env = sanitizedChildTestEnv()
+	if cwd != "" {
+		buildCmd.Dir = cwd
+	}
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		dur := time.Since(start).Round(time.Millisecond)
+		detail := fmt.Sprintf("dependency-scoped go build ./... failed in %s:\n%s", dur, tailStr(string(out), 600))
+		if path := saveGateTestLog(out); path != "" {
+			detail = fmt.Sprintf("dependency-scoped go build ./... failed; full output saved to %s\n%s", path, tailStr(string(out), 600))
+		}
+		return gateCheck{Name: "tests", Status: "fail", Detail: detail}
+	}
+
+	if len(pkgs) == 0 {
+		dur := time.Since(start).Round(time.Millisecond)
+		detail := fmt.Sprintf("dependency-scoped go build ./... passed in %s (no non-e2e packages to test)", dur)
+		saveGateGreenReceipt(cwd, cmdKey, detail)
+		return gateCheck{Name: "tests", Status: "pass", Detail: detail}
+	}
+
+	args := gatePreCommitTestArgs(pkgs)
+	testCmd := exec.Command("go", args...)
+	testCmd.Env = sanitizedChildTestEnv()
+	if cwd != "" {
+		testCmd.Dir = cwd
+	}
+	out, err := testCmd.CombinedOutput()
+	dur := time.Since(start).Round(time.Millisecond)
+	if err == nil {
+		detail := fmt.Sprintf("dependency-scoped go build ./... && go test %s passed in %s", strings.Join(pkgs, " "), dur)
+		saveGateGreenReceipt(cwd, cmdKey, detail)
+		return gateCheck{
+			Name:   "tests",
+			Status: "pass",
+			Detail: detail,
+		}
+	}
+	detail := fmt.Sprintf("dependency-scoped go test %s failed in %s:\n%s", strings.Join(pkgs, " "), dur, tailStr(string(out), 600))
+	if path := saveGateTestLog(out); path != "" {
+		detail = fmt.Sprintf("dependency-scoped go test failed; full output saved to %s\n%s", path, tailStr(string(out), 600))
+	}
+	return gateCheck{Name: "tests", Status: "fail", Detail: detail}
+}
+
+func gitPorcelainLinesInDir(cwd string) ([]string, bool) {
+	cmd := exec.Command("git", "status", "--porcelain")
+	if cwd != "" {
+		cmd.Dir = cwd
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, false
+	}
+	trimmed := strings.TrimRight(string(out), "\r\n")
+	if strings.TrimSpace(trimmed) == "" {
+		return nil, true
+	}
+	return strings.Split(trimmed, "\n"), true
+}
+
+// classifyDependencyOnlyDiff inspects git status --porcelain lines and reports whether
+// modified non-doc/non-ledger files are exclusively go.mod / go.sum (zero .go files changed
+// and build.sh not changed), along with the sorted Go package paths for any modified .go files.
+func classifyDependencyOnlyDiff(porcelainLines []string) (depOnly bool, changedPkgs []string) {
 	pkgsMap := make(map[string]bool)
-	hasRootChange := false
-	for _, l := range lines {
+	hasDepFile := false
+	hasBuildScript := false
+	hasOtherNonDoc := false
+
+	for _, l := range porcelainLines {
 		path := parsePorcelainPath(l)
 		if path == "" {
 			continue
@@ -533,49 +800,272 @@ func changedGoPackages() []string {
 		if isGoalLedgerArtifact(pathLower) {
 			continue
 		}
-		if pathLower == "go.mod" || pathLower == "go.sum" || pathLower == "build.sh" {
-			hasRootChange = true
+		if pathLower == "go.mod" || pathLower == "go.sum" {
+			hasDepFile = true
+			continue
+		}
+		if pathLower == "build.sh" {
+			hasBuildScript = true
+			continue
 		}
 		if strings.HasSuffix(pathLower, ".go") {
-			dir := filepath.Dir(path)
-			if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-				continue
-			}
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-			hasGoFile := false
-			for _, entry := range entries {
-				if !entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), ".go") {
-					hasGoFile = true
-					break
-				}
-			}
-			if !hasGoFile {
-				continue
-			}
+			dir := filepath.ToSlash(filepath.Dir(path))
 			if dir == "." {
 				pkgsMap["."] = true
 			} else {
-				pkg := "./" + filepath.ToSlash(dir)
-				pkgsMap[pkg] = true
+				pkgsMap["./"+strings.TrimPrefix(dir, "./")] = true
 			}
+			continue
+		}
+		if !isDocOrAssetFile(path) {
+			hasOtherNonDoc = true
 		}
 	}
 
-	if hasRootChange {
-		return []string{"./..."}
+	if len(pkgsMap) > 0 {
+		changedPkgs = make([]string, 0, len(pkgsMap))
+		for p := range pkgsMap {
+			changedPkgs = append(changedPkgs, p)
+		}
+		sort.Strings(changedPkgs)
 	}
-	if len(pkgsMap) == 0 {
+
+	depOnly = hasDepFile && len(changedPkgs) == 0 && !hasBuildScript && !hasOtherNonDoc
+	return depOnly, changedPkgs
+}
+
+func hasDependencyManifestChange(porcelainLines []string) bool {
+	for _, l := range porcelainLines {
+		pathLower := filepath.ToSlash(strings.ToLower(strings.TrimSpace(parsePorcelainPath(l))))
+		pathLower = strings.TrimPrefix(pathLower, "./")
+		if pathLower == "go.mod" || pathLower == "go.sum" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBuildScriptChange(porcelainLines []string) bool {
+	for _, l := range porcelainLines {
+		pathLower := filepath.ToSlash(strings.ToLower(strings.TrimSpace(parsePorcelainPath(l))))
+		pathLower = strings.TrimPrefix(pathLower, "./")
+		if pathLower == "build.sh" {
+			return true
+		}
+	}
+	return false
+}
+
+func filterExistingGoPackages(cwd string, rawPkgs []string) []string {
+	var existing []string
+	for _, pkg := range rawPkgs {
+		dir := pkg
+		if cwd != "" {
+			if pkg == "." {
+				dir = cwd
+			} else {
+				dir = filepath.Join(cwd, strings.TrimPrefix(pkg, "./"))
+			}
+		}
+		fi, err := os.Stat(dir)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		hasGoFile := false
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), ".go") {
+				hasGoFile = true
+				break
+			}
+		}
+		if hasGoFile {
+			existing = append(existing, pkg)
+		}
+	}
+	return existing
+}
+
+// parseChangedGoModModules extracts sorted module paths from unified git diff output for go.mod.
+func parseChangedGoModModules(diffText string) []string {
+	mods := make(map[string]bool)
+	for _, rawLine := range strings.Split(diffText, "\n") {
+		if len(rawLine) < 2 {
+			continue
+		}
+		if strings.HasPrefix(rawLine, "+++") || strings.HasPrefix(rawLine, "---") || strings.HasPrefix(rawLine, "@@") {
+			continue
+		}
+		if rawLine[0] != '+' && rawLine[0] != '-' {
+			continue
+		}
+		line := strings.TrimSpace(rawLine[1:])
+		if idx := strings.Index(line, "//"); idx != -1 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		if line == "" || line == ")" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "module", "go", "toolchain", "exclude", "retract":
+			continue
+		case "require", "replace":
+			if len(fields) < 2 || fields[1] == "(" {
+				continue
+			}
+			fields = fields[1:]
+		}
+		modPath := fields[0]
+		if modPath == "(" || modPath == ")" || (!strings.Contains(modPath, ".") && !strings.Contains(modPath, "/")) {
+			continue
+		}
+		mods[modPath] = true
+	}
+	if len(mods) == 0 {
 		return nil
 	}
-	var pkgs []string
-	for p := range pkgsMap {
-		pkgs = append(pkgs, p)
+	out := make([]string, 0, len(mods))
+	for m := range mods {
+		out = append(out, m)
 	}
-	sort.Strings(pkgs)
-	return pkgs
+	sort.Strings(out)
+	return out
+}
+
+// filterDependencyAffectedPackages maps go list import output to sorted relative package paths
+// importing any changed module, strictly excluding test/e2e packages.
+func filterDependencyAffectedPackages(modulePath, goListOutput string, changedModules []string) []string {
+	if modulePath == "" || len(changedModules) == 0 {
+		return nil
+	}
+	matched := make(map[string]bool)
+	for _, rawLine := range strings.Split(strings.TrimSpace(goListOutput), "\n") {
+		fields := strings.Fields(rawLine)
+		if len(fields) < 2 {
+			continue
+		}
+		relPkg, ok := moduleImportToRelPkg(modulePath, fields[0])
+		if !ok || isE2EPackagePath(relPkg) {
+			continue
+		}
+		for _, imp := range fields[1:] {
+			for _, mod := range changedModules {
+				if imp == mod || strings.HasPrefix(imp, mod+"/") {
+					matched[relPkg] = true
+					break
+				}
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(matched))
+	for p := range matched {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func moduleImportToRelPkg(modulePath, pkgImport string) (string, bool) {
+	if pkgImport == modulePath {
+		return ".", true
+	}
+	prefix := modulePath + "/"
+	if strings.HasPrefix(pkgImport, prefix) {
+		return "./" + strings.TrimPrefix(pkgImport, prefix), true
+	}
+	return "", false
+}
+
+func isE2EPackagePath(relPkg string) bool {
+	norm := filepath.ToSlash(strings.TrimSpace(relPkg))
+	norm = strings.TrimPrefix(norm, "./")
+	return norm == "test/e2e" || strings.HasPrefix(norm, "test/e2e/")
+}
+
+// dependencyAffectedPackages returns non-e2e Go packages importing modules changed in go.mod,
+// falling back to non-e2e repository packages (./cmd/... ./internal/...) when the module diff
+// cannot be parsed or matches no direct importers.
+func dependencyAffectedPackages(cwd string) []string {
+	var diffBuf strings.Builder
+	for _, args := range [][]string{
+		{"diff", "--cached", "--", "go.mod"},
+		{"diff", "--", "go.mod"},
+	} {
+		cmd := exec.Command("git", args...)
+		if cwd != "" {
+			cmd.Dir = cwd
+		}
+		if out, err := cmd.Output(); err == nil && len(out) > 0 {
+			diffBuf.Write(out)
+			diffBuf.WriteByte('\n')
+		}
+	}
+	changedMods := parseChangedGoModModules(diffBuf.String())
+
+	modCmd := exec.Command("go", "list", "-m")
+	if cwd != "" {
+		modCmd.Dir = cwd
+	}
+	modOut, modErr := modCmd.Output()
+	modulePath := strings.TrimSpace(string(modOut))
+
+	listCmd := exec.Command("go", "list", "-f", `{{.ImportPath}} {{join .Imports " "}}`, "./...")
+	if cwd != "" {
+		listCmd.Dir = cwd
+	}
+	listOut, listErr := listCmd.Output()
+
+	if modErr == nil && listErr == nil && modulePath != "" && len(changedMods) > 0 {
+		if affected := filterDependencyAffectedPackages(modulePath, string(listOut), changedMods); len(affected) > 0 {
+			return affected
+		}
+	}
+
+	var fallback []string
+	for _, sub := range []string{"internal", "cmd"} {
+		dir := sub
+		if cwd != "" {
+			dir = filepath.Join(cwd, sub)
+		}
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			fallback = append(fallback, "./"+sub+"/...")
+		}
+	}
+	if len(fallback) > 0 {
+		return fallback
+	}
+
+	if modErr == nil && listErr == nil && modulePath != "" {
+		seen := make(map[string]bool)
+		var nonE2E []string
+		for _, rawLine := range strings.Split(strings.TrimSpace(string(listOut)), "\n") {
+			fields := strings.Fields(rawLine)
+			if len(fields) == 0 {
+				continue
+			}
+			relPkg, ok := moduleImportToRelPkg(modulePath, fields[0])
+			if !ok || isE2EPackagePath(relPkg) || seen[relPkg] {
+				continue
+			}
+			seen[relPkg] = true
+			nonE2E = append(nonE2E, relPkg)
+		}
+		sort.Strings(nonE2E)
+		if len(nonE2E) > 0 {
+			return nonE2E
+		}
+	}
+	return nil
 }
 
 // parsePorcelainPath extracts the normalized relative file path from a git status --porcelain line.
@@ -607,7 +1097,7 @@ func gateExternalTestsPreCommit(cwd string) gateCheck {
 		return gateCheck{Name: "tests", Status: "pass", Detail: fmt.Sprintf("skipped tests (docs-only diff: %d file(s) modified)", count)}
 	}
 	if _, err := os.Stat(filepath.Join(cwd, "go.mod")); err == nil {
-		pkgs := changedGoPackages()
+		pkgs := changedGoPackagesInDir(cwd)
 		if len(pkgs) == 0 {
 			return gateCheck{Name: "tests", Status: "pass", Detail: "skipped go test (no Go source files modified)"}
 		}
@@ -615,7 +1105,7 @@ func gateExternalTestsPreCommit(cwd string) gateCheck {
 		if cached, ok := checkGateGreenReceipt(cwd, cmdKey, ""); ok {
 			return cached
 		}
-		args := append([]string{"test"}, pkgs...)
+		args := gatePreCommitTestArgs(pkgs)
 		start := time.Now()
 		cmd := exec.Command("go", args...)
 		cmd.Dir = cwd
@@ -648,7 +1138,7 @@ func runGateInstall(ui render.UI, jsonOut, hookFlag, remoteFlag, postCommitFlag 
 	}
 
 	if len(args) > 0 && (args[0] == "status" || args[0] == "hooks") {
-		names := []string{"pre-commit", "pre-push", "post-commit"}
+		names := []string{"pre-commit", "commit-msg", "pre-push", "post-commit"}
 		statuses := make([]git.HookStatus, 0, len(names))
 		for _, name := range names {
 			statuses = append(statuses, mgr.ManagedHookStatus(name))
@@ -673,9 +1163,10 @@ func runGateInstall(ui render.UI, jsonOut, hookFlag, remoteFlag, postCommitFlag 
 		return
 	}
 
-	installAll := !hookFlag && !remoteFlag && !postCommitFlag
-	var installedHook, installedRemote, installedPostCommit string
-	var errs []string
+	commitMsgFlag := slices.Contains(args, "--commit-msg")
+	installAll := !hookFlag && !remoteFlag && !postCommitFlag && !commitMsgFlag
+	var installedHook, installedRemote, installedPostCommit, installedCommitMsg string
+	var errs, notes []string
 
 	if postCommitFlag {
 		hookPath, postErr := mgr.InstallPostCommitHook()
@@ -689,6 +1180,10 @@ func runGateInstall(ui render.UI, jsonOut, hookFlag, remoteFlag, postCommitFlag 
 		default:
 			errs = append(errs, fmt.Sprintf("post-commit hook: %v", postErr))
 		}
+	}
+
+	if commitMsgFlag || installAll {
+		installedCommitMsg, notes, errs = installGateCommitMsgHook(mgr, notes, errs)
 	}
 
 	if hookFlag || installAll {
@@ -711,7 +1206,7 @@ func runGateInstall(ui render.UI, jsonOut, hookFlag, remoteFlag, postCommitFlag 
 
 	if len(errs) > 0 {
 		if jsonOut {
-			emitJSON(map[string]any{"error": strings.Join(errs, "; "), "hook": installedHook, "remote": installedRemote})
+			emitJSON(map[string]any{"error": strings.Join(errs, "; "), "hook": installedHook, "remote": installedRemote, "commit_msg": installedCommitMsg})
 		} else {
 			for _, e := range errs {
 				fmt.Fprintf(os.Stderr, "%s %s\n", ui.Red("✖"), e)
@@ -721,12 +1216,17 @@ func runGateInstall(ui render.UI, jsonOut, hookFlag, remoteFlag, postCommitFlag 
 	}
 
 	if jsonOut {
-		emitJSON(map[string]any{
+		payload := map[string]any{
 			"hook":        installedHook,
 			"remote":      installedRemote,
 			"post_commit": installedPostCommit,
+			"commit_msg":  installedCommitMsg,
 			"status":      "installed",
-		})
+		}
+		if len(notes) > 0 {
+			payload["notes"] = notes
+		}
+		emitJSON(payload)
 		return
 	}
 
@@ -734,11 +1234,17 @@ func runGateInstall(ui render.UI, jsonOut, hookFlag, remoteFlag, postCommitFlag 
 	if installedHook != "" {
 		fmt.Fprintf(os.Stdout, "  %s installed pre-push hook: %s\n", ui.Green("✔"), ui.Dim(installedHook))
 	}
+	if installedCommitMsg != "" {
+		fmt.Fprintf(os.Stdout, "  %s installed commit-msg hook: %s\n", ui.Green("✔"), ui.Dim(installedCommitMsg))
+	}
 	if installedRemote != "" {
 		fmt.Fprintf(os.Stdout, "  %s installed git remote proxy: %s (%s)\n", ui.Green("✔"), ui.Bold(installedRemote), ui.Dim("git push sila-gate <branch>"))
 	}
 	if installedPostCommit != "" {
 		fmt.Fprintf(os.Stdout, "  %s installed post-commit hook: %s\n", ui.Green("✔"), ui.Dim(installedPostCommit))
+	}
+	for _, n := range notes {
+		fmt.Fprintf(os.Stdout, "  %s %s\n", ui.Dim("•"), ui.Dim(n))
 	}
 }
 
@@ -994,23 +1500,60 @@ func printGate(ui render.UI, checks []gateCheck, verdict gateVerdict) {
 	}
 }
 
+// gateTestParallel returns the package parallelism value (-p) for gate test runs.
+// Defaults to "1" (serialized package execution) unless SILA_GATE_PARALLEL is set
+// to a valid positive integer. Invalid or non-positive values fall back safely to "1".
+func gateTestParallel() string {
+	raw := strings.TrimSpace(os.Getenv("SILA_GATE_PARALLEL"))
+	if raw == "" {
+		return "1"
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return "1"
+	}
+	return strconv.Itoa(n)
+}
+
 // gateTestTimeout returns the timeout duration string for full gate test runs.
-// Defaults to "20m" unless overridden by SILA_GATE_TIMEOUT.
+// Defaults to "45m" unless overridden by SILA_GATE_TIMEOUT.
 func gateTestTimeout() string {
 	if t := strings.TrimSpace(os.Getenv("SILA_GATE_TIMEOUT")); t != "" {
 		return t
 	}
-	return "20m"
+	return "45m"
 }
 
 // gateTestArgs builds the argument list for go test execution in gateTests.
 func gateTestArgs(covPath string) []string {
+	parallel := gateTestParallel()
 	timeout := gateTestTimeout()
-	args := []string{"test", "-race", "-timeout=" + timeout}
+	args := []string{"test", "-race", "-p=" + parallel, "-timeout=" + timeout}
 	if covPath != "" {
 		args = append(args, "-coverprofile="+covPath)
 	}
 	args = append(args, "./...")
+	return args
+}
+
+// gatePreCommitTestArgs builds the argument list for go test execution in pre-commit runs.
+// When running across ./... or multiple packages, it includes -p=<parallel> to avoid
+// parallel package lock contention.
+func gatePreCommitTestArgs(pkgs []string) []string {
+	args := []string{"test"}
+	multiPkg := len(pkgs) > 1
+	if !multiPkg {
+		for _, pkg := range pkgs {
+			if strings.Contains(pkg, "...") {
+				multiPkg = true
+				break
+			}
+		}
+	}
+	if multiPkg {
+		args = append(args, "-p="+gateTestParallel())
+	}
+	args = append(args, pkgs...)
 	return args
 }
 
@@ -1028,7 +1571,9 @@ func gateTests() gateCheck {
 		return cached
 	}
 	args := gateTestArgs(covPath)
-	out, err := exec.Command("go", args...).CombinedOutput()
+	testCmd := exec.Command("go", args...)
+	testCmd.Env = sanitizedChildTestEnv()
+	out, err := testCmd.CombinedOutput()
 	if err == nil {
 		n := strings.Count("\n"+string(out), "\nok")
 		detail := fmt.Sprintf("go test -race ./... passed (%d packages)", n)
@@ -1156,6 +1701,9 @@ func gateBinary() gateCheck {
 	}
 	built := strings.TrimSuffix(version.Commit, "-dirty")
 	head := gitHead()
+	if cwd, err := os.Getwd(); err == nil && isDisposableGateSandbox(cwd) {
+		return gateCheck{Name: "binary", Status: "skip", Detail: "skipped inside disposable pre-push sandbox (run ./build.sh after merge)"}
+	}
 	if built == "unknown" || built == "" {
 		return gateCheck{Name: "binary", Status: "skip", Detail: "build commit unknown (built from source without vcs info)"}
 	}
@@ -1926,10 +2474,7 @@ func gateCharterSentry(cwd string) gateCheck {
 		return gateCheck{Name: "charter-sentry", Status: "pass", Detail: "no staged files to validate against active charters"}
 	}
 
-	activeGoalSlug := os.Getenv("SILA_ACTIVE_GOAL")
-	if activeGoalSlug == "" && len(activeCharters) == 1 {
-		activeGoalSlug = activeCharters[0].GoalSlug
-	}
+	activeGoalSlug := gateActiveGoal(cwd, activeCharters)
 
 	for _, c := range activeCharters {
 		if activeGoalSlug != "" && c.GoalSlug == activeGoalSlug {
@@ -2059,12 +2604,9 @@ func gateRuleOfFiveCompletion(cwd string) gateCheck {
 		return gateCheck{Name: "rule-of-five", Status: "pass", Detail: "no staged files to audit against Rule of Five"}
 	}
 
-	activeGoalSlug := os.Getenv("SILA_ACTIVE_GOAL")
-	if activeGoalSlug == "" && len(activeCharters) == 1 {
-		activeGoalSlug = activeCharters[0].GoalSlug
-	}
+	activeGoalSlug := gateActiveGoal(cwd, activeCharters)
 	if activeGoalSlug == "" {
-		return gateCheck{Name: "rule-of-five", Status: "pass", Detail: "multiple active goals; set SILA_ACTIVE_GOAL to enforce completion gate"}
+		return gateCheck{Name: "rule-of-five", Status: "pass", Detail: "multiple active goals; set SILA_ACTIVE_GOAL or bind session goal to enforce completion gate"}
 	}
 
 	rep, err := assess.CheckRuleOfFiveCompletion(cwd, activeGoalSlug, staged)
@@ -2093,62 +2635,6 @@ func gateRuleOfFiveCompletion(cwd string) gateCheck {
 		Status: "pass",
 		Detail: fmt.Sprintf("Rule of Five verified: 0 hollow stubs, clean blast radius, honest disclosures for goal %q", activeGoalSlug),
 	}
-}
-
-// rebaseRetestTimeout bounds the semantic rebase-drift re-test. The default
-// keeps small repositories fast; large repositories can raise it through
-// SILA_REBASE_RETEST_TIMEOUT when their authoritative runbook command needs
-// longer than the default.
-func rebaseRetestTimeout() time.Duration {
-	if v := strings.TrimSpace(os.Getenv("SILA_REBASE_RETEST_TIMEOUT")); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-	}
-	return 60 * time.Second
-}
-
-// gateRebaseDriftSentry checks active claimed goals against their recorded patch-id baseline.
-// If semantic rebase drift is detected, it triggers automated re-testing to certify safety.
-func gateRebaseDriftSentry(cwd string) gateCheck {
-	activeCharters, err := goals.ListActiveCharters(cwd)
-	if err != nil {
-		return gateCheck{
-			Name:   "rebase-drift",
-			Status: "fail",
-			Detail: fmt.Sprintf("failed to list active charters: %v", err),
-		}
-	}
-	if len(activeCharters) == 0 {
-		return gateCheck{Name: "rebase-drift", Status: "pass", Detail: "no active claimed goals requiring rebase drift sentry"}
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), rebaseRetestTimeout())
-	defer cancel()
-
-	for _, charter := range activeCharters {
-		report, err := assess.CheckRebaseDrift(ctx, cwd, charter.GoalSlug, "", nil)
-		if err != nil {
-			return gateCheck{
-				Name:   "rebase-drift",
-				Status: "fail",
-				Detail: fmt.Sprintf("rebase drift check failed on goal %q: %v", charter.GoalSlug, err),
-			}
-		}
-		if report.DriftDetected && !report.ReTestPassed {
-			if strings.Contains(report.Detail, "RETEST_COMMAND_UNRESOLVED: no ") && !hasExternalSourceChanges(cwd) {
-				_, _ = assess.StoreBaselinePatch(cwd, charter.GoalSlug, report.CurrentPatch, "HEAD", "docs-only-rebaseline")
-				continue
-			}
-			return gateCheck{
-				Name:   "rebase-drift",
-				Status: "fail",
-				Detail: fmt.Sprintf("semantic rebase drift on goal %q failed automated re-test: %s", charter.GoalSlug, report.Detail),
-			}
-		}
-	}
-
-	return gateCheck{Name: "rebase-drift", Status: "pass", Detail: "patch-id verified against merge-base (zero semantic drift)"}
 }
 
 // gateDecisionSentry verifies decision address uniqueness, formatting, and flags unresolved decisions.
@@ -2334,6 +2820,24 @@ func gateRTLSentry(cwd string) gateCheck {
 	}
 }
 
+// changedWorkerPaths returns the staged paths, or the last commit's paths when
+// the tree is clean, so the sentry judges the same change before and after a
+// commit. It never returns the whole workspace.
+func changedWorkerPaths(cwd string) []string {
+	run := func(args ...string) []string {
+		cmd := exec.Command("git", append([]string{"-C", cwd}, args...)...)
+		out, err := cmd.Output()
+		if err != nil {
+			return nil
+		}
+		return strings.Fields(string(out))
+	}
+	if staged := run("diff", "--cached", "--name-only"); len(staged) > 0 {
+		return staged
+	}
+	return run("diff", "--name-only", "HEAD^", "HEAD")
+}
+
 // gateCFWorkerSentry runs preflight checks on Cloudflare Worker repositories,
 // warning against secret checks that mask Zero Trust 403 gates with 500 errors,
 // and flagging process.env.NODE_ENV checks in workerd isolate test files.
@@ -2345,23 +2849,7 @@ func gateCFWorkerSentry(cwd string) gateCheck {
 		return gateCheck{Name: "cf-worker-sentry", Status: "skip", Detail: "not inside a git repository"}
 	}
 
-	// Fetch staged diff first, fallback to working tree diff
-	cmd := exec.Command("git", "diff", "--cached")
-	cmd.Dir = cwd
-	out, err := cmd.Output()
-	diffText := ""
-	if err == nil {
-		diffText = string(out)
-	}
-	if strings.TrimSpace(diffText) == "" {
-		cmdHead := exec.Command("git", "diff", "HEAD")
-		cmdHead.Dir = cwd
-		if outHead, errHead := cmdHead.Output(); errHead == nil {
-			diffText = string(outHead)
-		}
-	}
-
-	res := assess.RunCFWorkerSentry(cwd, diffText)
+	res := assess.RunCFWorkerSentryForPaths(cwd, changedWorkerPaths(cwd))
 	if res.Skipped {
 		return gateCheck{
 			Name:   "cf-worker-sentry",
@@ -2391,6 +2879,42 @@ func gateCFWorkerSentry(cwd string) gateCheck {
 
 // gateCFCleanSentry checks staged files and wrangler manifests for unmasked Cloudflare credentials
 // (32-hex account IDs and 36-char database UUIDs).
+
+// gateJustfileChecks runs the repository's just check / just lint recipes when
+// a justfile defines them. Only those two allowlisted recipes ever execute.
+func gateJustfileChecks(cwd string) []gateCheck {
+	info, ok := silagate.DetectJustfile(cwd)
+	if !ok {
+		return []gateCheck{{Name: "justfile", Status: "skip", Detail: "no justfile detected"}}
+	}
+	if !info.HasCheck && !info.HasLint {
+		return []gateCheck{{Name: "justfile", Status: "skip", Detail: "justfile defines neither check nor lint recipe"}}
+	}
+	if _, err := exec.LookPath("just"); err != nil {
+		return []gateCheck{{Name: "justfile", Status: "warn", Detail: fmt.Sprintf("justfile defines check/lint but 'just' is not on PATH (%s)", info.Path)}}
+	}
+	var checks []gateCheck
+	run := func(checkName, recipe string) gateCheck {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		out, dur, err := silagate.RunJustRecipe(ctx, cwd, recipe)
+		if err != nil {
+			logPath := saveGateJustLogInDir(cwd, checkName, []byte(out))
+			return gateCheck{Name: checkName, Status: "fail", Detail: fmt.Sprintf("just %s failed in %s: %v\n%s\nfull log: %s", recipe, dur.Round(time.Millisecond), err, tailStr(out, 600), logPath)}
+		}
+		detail := fmt.Sprintf("just %s passed in %s", recipe, dur.Round(time.Millisecond))
+		saveGateGreenReceipt(cwd, "just "+recipe, detail)
+		return gateCheck{Name: checkName, Status: "pass", Detail: detail}
+	}
+	if info.HasCheck {
+		checks = append(checks, run("just-check", "check"))
+	}
+	if info.HasLint {
+		checks = append(checks, run("just-lint", "lint"))
+	}
+	return checks
+}
+
 func gateCFCleanSentry(cwd string) gateCheck {
 	if _, err := exec.LookPath("git"); err != nil {
 		return gateCheck{Name: "cfclean", Status: "skip", Detail: "git not found on PATH"}
@@ -3541,32 +4065,138 @@ func ingestProjectDiagnostics(st *store.Store, projectID, cwd string) error {
 	return nil
 }
 
-// gateSilenceSentry verifies that recurring diagnostic messages have not experienced uncoupled flag extinction.
-// gateMemoryWriteSentry requires a recent grounded memory write for a
-// goal-attributed closure commit. It is advisory (skip) for unattributed,
-// docs/test, and non-closure commits.
-func gateMemoryWriteSentry(cwd string) gateCheck {
-	subject := strings.TrimSpace(os.Getenv("SILA_COMMIT_MSG"))
-	if subject == "" {
-		if data, err := os.ReadFile(filepath.Join(cwd, ".git", "COMMIT_EDITMSG")); err == nil {
-			subject = strings.TrimSpace(string(data))
+func gateFreshnessSentry(cwd string) gateCheck {
+	dbPath := store.DefaultDBPath()
+	if env := strings.TrimSpace(os.Getenv("SILA_DB")); env != "" {
+		dbPath = env
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		return gateCheck{Name: "freshness", Status: "skip", Detail: "no knowledge store in " + dbPath}
+	}
+	st, err := store.OpenRO(dbPath)
+	if err != nil {
+		return gateCheck{Name: "freshness", Status: "skip", Detail: "knowledge store unavailable: " + err.Error()}
+	}
+	defer st.Close()
+
+	proj, err := st.ResolveScope("", cwd)
+	if err != nil || proj.ID == "" {
+		return gateCheck{Name: "freshness", Status: "pass", Detail: "project unregistered; no stale checkpoint state"}
+	}
+	gitCtx := dream.DetectGitContext(cwd)
+	now := time.Now().UTC()
+
+	if h, herr := st.LatestHandoffForBranch(proj.ID, gitCtx.Branch); herr == nil && h != nil && h.IsPending() {
+		if stale, reason := store.CheckHandoffFreshness(h, cwd, gitCtx.Commit, now); stale {
+			return gateCheck{
+				Name:        "freshness",
+				Status:      "fail",
+				Detail:      fmt.Sprintf("active pending handoff %s is stale (%s)", h.ID, reason),
+				Remediation: fmt.Sprintf("run sila handoff \"<summary>\" or sila handoff resolve %s", h.ID),
+			}
 		}
 	}
-	if subject == "" {
-		if out, err := exec.Command("git", "-C", cwd, "log", "-1", "--format=%s").Output(); err == nil {
-			subject = strings.TrimSpace(string(out))
-		}
-	}
+
 	var staged []string
 	if out, err := exec.Command("git", "-C", cwd, "diff", "--cached", "--name-only").Output(); err == nil {
-		staged = strings.Fields(string(out))
+		for _, line := range strings.Fields(string(out)) {
+			staged = append(staged, filepath.ToSlash(filepath.Clean(line)))
+		}
 	}
-	res := sentry.CheckMemoryWrite(sentry.MemoryWriteOptions{
-		RepoRoot: cwd,
-		Subject:  subject,
-		Staged:   staged,
-	})
-	return gateCheck{Name: res.Name, Status: res.Status, Detail: res.Detail}
+	if len(staged) > 0 {
+		stagedSet := make(map[string]bool, len(staged))
+		for _, f := range staged {
+			stagedSet[f] = true
+		}
+		if facts, ferr := st.FactsByProject(proj.ID); ferr == nil {
+			excluded, _ := st.NonCurrentMemoryFactIDs()
+			facts = store.FilterNonCurrentFacts(facts, excluded)
+			for _, f := range facts {
+				if f.ReviewStatus == "archived" {
+					continue
+				}
+				// Durable memos, lessons, and cases without an explicit TTL, validity
+				// window, or stale flag are historical scar-tissue rather than live
+				// checkpoint claims; recall badges their HEAD drift, while gate blocks
+				// only ephemeral/checkpoint claims or facts with an expired/flagged window.
+				if !f.IsStaleFlag && f.TTLSeconds <= 0 && strings.TrimSpace(f.ValidUntil) == "" && f.Kind != "ephemeral" && f.Kind != "checkpoint" {
+					continue
+				}
+				touchesStaged := false
+				for _, rf := range f.RepoFiles {
+					if stagedSet[filepath.ToSlash(filepath.Clean(rf))] {
+						touchesStaged = true
+						break
+					}
+				}
+				if !touchesStaged {
+					continue
+				}
+				if stale, reason := store.CheckFactFreshness(f, cwd, gitCtx.Commit, now, 0); stale {
+					return gateCheck{
+						Name:        "freshness",
+						Status:      "fail",
+						Detail:      fmt.Sprintf("fact %s on staged file is stale (%s)", f.ID, reason),
+						Remediation: fmt.Sprintf("refresh or archive %s before committing", f.ID),
+					}
+				}
+			}
+		}
+	}
+
+	return gateCheck{Name: "freshness", Status: "pass", Detail: "active handoff and staged-file facts are fresh"}
+}
+
+// gateSessionID resolves the active session identifier for gate sentries.
+func gateSessionID(cwd string) string {
+	if id, err := session.ResolveIdentity("", "", cwd); err == nil && id.SessionID != "" {
+		return id.SessionID
+	}
+	return strings.TrimSpace(os.Getenv("SILA_SESSION_ID"))
+}
+
+func gateActiveGoal(cwd string, charters []*goals.GoalCharter) string {
+	if env := strings.TrimSpace(os.Getenv("SILA_ACTIVE_GOAL")); env != "" {
+		return env
+	}
+	sessID := gateSessionID(cwd)
+	if bound := goals.ResolveSessionActiveGoal(cwd, sessID); bound != "" {
+		return bound
+	}
+	if sessID != "" {
+		dbPath := strings.TrimSpace(os.Getenv("SILA_DB"))
+		if dbPath == "" {
+			dbPath = store.DefaultDBPath()
+		}
+		if _, err := os.Stat(dbPath); err == nil {
+			if st, oErr := store.OpenRO(dbPath); oErr == nil {
+				sess, sErr := st.GetAgentSession(sessID)
+				st.Close()
+				if sErr == nil && sess != nil && strings.TrimSpace(sess.ActiveGoal) != "" {
+					return strings.TrimSpace(sess.ActiveGoal)
+				}
+			}
+		}
+	}
+	if len(charters) == 1 {
+		return charters[0].GoalSlug
+	}
+	if len(charters) > 1 {
+		wtCharters := chartersForWorktree(cwd, charters)
+		var explicit []*goals.GoalCharter
+		for _, c := range wtCharters {
+			if c.WorktreePath != "" {
+				explicit = append(explicit, c)
+			}
+		}
+		if len(explicit) > 0 {
+			wtCharters = explicit
+		}
+		if len(wtCharters) == 1 {
+			return wtCharters[0].GoalSlug
+		}
+	}
+	return ""
 }
 
 func gateSilenceSentry(cwd string) gateCheck {
@@ -3717,5 +4347,50 @@ func gateHarnessContract(cwd string) gateCheck {
 		return gateCheck{Name: "goal-contract", Status: "pass", Detail: "advisory: " + harnesscontract.Summary(d)}
 	default:
 		return gateCheck{Name: "goal-contract", Status: "pass", Detail: slug}
+	}
+}
+
+// runGateReady validates package registry submission requirements.
+func runGateReady(ui render.UI, target, repo string, network, jsonOut bool, args []string) {
+	for _, a := range args {
+		switch {
+		case strings.HasPrefix(a, "--target="):
+			target = strings.TrimPrefix(a, "--target=")
+		case strings.HasPrefix(a, "--repo="):
+			repo = strings.TrimPrefix(a, "--repo=")
+		case a == "--network":
+			network = true
+		case a == "--json":
+			jsonOut = true
+		}
+	}
+	rep, err := silagate.RunReadyChecks(silagate.ReadyOptions{RepoRoot: repo, Target: target, Network: network})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila gate ready: %v\n", err)
+		os.Exit(2)
+	}
+	if jsonOut {
+		emitJSON(rep)
+		if !rep.Clean {
+			os.Exit(1)
+		}
+		return
+	}
+	fmt.Fprintf(os.Stdout, "%s %s\n\n", ui.Bold("sila · gate ready"), ui.Dim("("+rep.Target+")"))
+	for _, row := range rep.Rows {
+		icon := ui.Green("✔")
+		switch row.Status {
+		case "fail":
+			icon = ui.Red("✖")
+		case "skip":
+			icon = ui.Dim("•")
+		}
+		fmt.Fprintf(os.Stdout, "  %s %-12s %s\n", icon, row.Name, row.Detail)
+	}
+	if rep.Snippet != "" {
+		fmt.Fprintf(os.Stdout, "\n  Submission snippet:\n    %s\n", rep.Snippet)
+	}
+	if !rep.Clean {
+		os.Exit(1)
 	}
 }

@@ -17,10 +17,31 @@ import (
 // runHandoff views, records, claims, pops, or lists structured session handoffs.
 func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisions, files string, jsonOut, verbose bool, args []string) {
 	expectedRevision := ""
+	var ttlSeconds int64
 	var filteredArgs []string
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if strings.HasPrefix(a, "--expected-revision=") {
 			expectedRevision = strings.TrimSpace(strings.TrimPrefix(a, "--expected-revision="))
+			continue
+		}
+		if strings.HasPrefix(a, "--ttl=") {
+			ttlSec, err := store.ParseTTLSeconds(strings.TrimPrefix(a, "--ttl="))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "sila handoff: %v\n", err)
+				os.Exit(2)
+			}
+			ttlSeconds = ttlSec
+			continue
+		}
+		if a == "--ttl" && i+1 < len(args) {
+			i++
+			ttlSec, err := store.ParseTTLSeconds(args[i])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "sila handoff: %v\n", err)
+				os.Exit(2)
+			}
+			ttlSeconds = ttlSec
 			continue
 		}
 		filteredArgs = append(filteredArgs, a)
@@ -160,6 +181,11 @@ func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisio
 		if h.Status != "" {
 			statusNote = fmt.Sprintf(" [%s]", ui.Bold(h.Status))
 		}
+		if stale, reason := store.CheckHandoffFreshness(h, cwd, gitCtx.Commit, time.Now().UTC()); stale {
+			h.Stale = true
+			h.StaleReason = reason
+			statusNote += " " + ui.Red("[STALE: "+reason+"]")
+		}
 		fmt.Fprint(os.Stdout, render.RenderHeader(ui, render.Header{Command: "handoff", Title: "active session handoff" + statusNote}))
 		fmt.Fprintln(os.Stdout)
 		fmt.Fprintf(os.Stdout, "  Project:  %s\n", ui.Bold(h.ProjectID))
@@ -229,15 +255,17 @@ func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisio
 	}
 	openList = append(openList, handoffContractOpenItems(st, project, cwd, parentSession, agent)...)
 	h := store.Handoff{
-		ProjectID: project,
-		Agent:     agent,
-		Branch:    branch,
-		Summary:   summary,
-		OpenItems: openList,
-		Decisions: decList,
-		RepoFiles: fileList,
-		Status:    string(store.HandoffPending),
-		SessionID: parentSession,
+		ProjectID:  project,
+		Agent:      agent,
+		Branch:     branch,
+		Summary:    summary,
+		OpenItems:  openList,
+		Decisions:  decList,
+		RepoFiles:  fileList,
+		Status:     string(store.HandoffPending),
+		SessionID:  parentSession,
+		HeadSHA:    gitCtx.Commit,
+		TTLSeconds: ttlSeconds,
 	}
 	if h.CreatedAt == "" {
 		h.CreatedAt = time.Now().UTC().Format(time.RFC3339)

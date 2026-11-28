@@ -164,21 +164,26 @@ func PreFlightGoalCheck(rootDir string, params CreateGoalParams) (*PreFlightRepo
 				otherFiles = otherGoal.FilesToTouch
 			}
 
-			overlaps := OverlappingPaths(candidateFiles, otherFiles)
-			if len(overlaps) > 0 {
-				agentName := ""
-				agentSuffix := ""
-				if otherGoal.Claim != nil {
-					agentName = otherGoal.Claim.Agent
-					if agentName == "" {
-						agentName = otherGoal.Claim.ClaimedBy
-					}
+			blocking, sharedDocs := PartitionOverlaps(candidateFiles, otherFiles)
+			agentName := ""
+			agentSuffix := ""
+			if otherGoal.Claim != nil {
+				agentName = otherGoal.Claim.Agent
+				if agentName == "" {
+					agentName = otherGoal.Claim.ClaimedBy
 				}
-				if agentName != "" {
-					agentSuffix = fmt.Sprintf(" (claimed by @%s)", agentName)
-				}
-
-				for _, ov := range overlaps {
+			}
+			if agentName != "" {
+				agentSuffix = fmt.Sprintf(" (claimed by @%s)", agentName)
+			}
+			if len(sharedDocs) > 0 {
+				report.Warnings = append(report.Warnings, fmt.Sprintf(
+					"shared-doc advisory: %v also touched by %s goal %q%s; implement code in parallel, then serialize doc edits, the commit, and certification",
+					sharedDocs, otherGoal.Status, otherGoal.Slug, agentSuffix,
+				))
+			}
+			if len(blocking) > 0 {
+				for _, ov := range blocking {
 					report.Collisions = append(report.Collisions, FileTouchCollision{
 						File:            ov,
 						ConflictingGoal: otherGoal.Slug,
@@ -189,7 +194,7 @@ func PreFlightGoalCheck(rootDir string, params CreateGoalParams) (*PreFlightRepo
 
 				report.Warnings = append(report.Warnings, fmt.Sprintf(
 					"concurrency warning: file touch collision on %v with %s goal %q%s; consider adding %q to depends_on",
-					overlaps, otherGoal.Status, otherGoal.Slug, agentSuffix, otherGoal.Slug,
+					blocking, otherGoal.Status, otherGoal.Slug, agentSuffix, otherGoal.Slug,
 				))
 
 				if !suggestedDepsMap[otherGoal.Slug] {

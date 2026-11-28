@@ -1,11 +1,11 @@
 {
   "$schema": "https://jadmadi.net/schemas/project.schema.json",
   // Timestamp of the last metadata revision (Format: YY-MM-DD-HH-MM)
-  "lastEdit": "26-11-03-16-45",
+  "lastEdit": "26-11-28-23-54",
   "id": "sila",
   "title": "Sila (صِلَة)",
   "tagline": "Local-first continuity, memory, and governance for AI coding agents",
-  "version": "0.18.2",
+  "version": "1.2.0",
   "summary": "A single Pure-Go binary that unifies the session stores of 12 AI coding harnesses into one local SQLite knowledge store, grounds claims against repository files, and exposes continuity through a CLI and a native MCP server.",
   "description": "Sila is a local-first continuity engine for AI coding agents. It reads the session stores of Claude Code, Codex, OpenCode, MiMoCode, Devin, Command Code, Codewhale, Antigravity, ZCode, Muse, Zed, and Git into one SQLite WAL + FTS5 store; grounds claims against the files they cite; and serves handoffs, recall, goals, gates, and project skills through a 90-tool MCP server and a dual-syntax CLI. No cloud account, telemetry, or CGO.",
   "status": "stable",
@@ -48,6 +48,7 @@
   "solution": "Sila keeps continuity local: read-only ingestion of existing harness stores, grounded claims, local SQLite FTS5 search, explicit memory writes, session handoffs, goal and gate governance, project skill governance, and a native MCP server. Network access is opt-in.",
   "features": [
     "Cross-session and cross-harness continuity through sila prime, handoff, recall, and salam",
+    "Safe daemon restart: sila restart restarts only the local daemon through its Unix socket and pid file",
     "Context-Aware Recall Packs: sila recall --task and --context-file assemble a bounded pack; prime_context carries it over MCP",
     "Read-only loaders for 12 session sources plus Git history",
     "Grounded claims with file-reference drift reconciliation",

@@ -48,9 +48,29 @@ func (s *Store) DeadTempProjects() ([]DeadProject, error) {
 	return out, nil
 }
 
-// PruneProjects deletes every row scoped to the given project ids and the
-// registrations themselves, then re-chains the fact ledger so the deletion is an
-// authorized mutation and not a break. It is destructive; callers gate it.
+// MissingPathProjects lists every registration whose directory no longer exists,
+// including non-temp paths. The caller decides whether to remove it.
+func (s *Store) MissingPathProjects() ([]DeadProject, error) {
+	stats, err := s.ProjectsWithCounts()
+	if err != nil {
+		return nil, err
+	}
+	var out []DeadProject
+	for _, p := range stats {
+		if p.Path == "" || p.ID == "" || p.ID == "no-project" {
+			continue
+		}
+		if _, err := os.Stat(p.Path); err == nil || !os.IsNotExist(err) {
+			continue
+		}
+		out = append(out, DeadProject{ID: p.ID, Path: p.Path, Messages: p.Messages, Facts: p.Facts})
+	}
+	return out, nil
+}
+
+// PruneProjects removes only the project registrations. Messages, facts, and
+// other scoped rows are preserved so a wrong or unmounted path never destroys
+// data; the orphaned rows remain queryable by project id.
 func (s *Store) PruneProjects(ids []string) error {
 	if len(ids) == 0 {
 		return nil
@@ -63,27 +83,13 @@ func (s *Store) PruneProjects(ids []string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	tables, err := projectScopedTables(tx)
-	if err != nil {
-		return err
-	}
 	for _, id := range ids {
 		if id == "" || id == "no-project" {
 			return fmt.Errorf("refusing to prune project %q", id)
 		}
-		for _, tbl := range tables {
-			if _, err := tx.Exec(fmt.Sprintf(`DELETE FROM %s WHERE project_id = ?`, tbl), id); err != nil {
-				return fmt.Errorf("delete %s rows for %s: %w", tbl, id, err)
-			}
-		}
 		if _, err := tx.Exec(`DELETE FROM projects WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("delete project %s: %w", id, err)
 		}
-	}
-	// Occurrences of deleted messages are orphans.
-	_, _ = tx.Exec(`DELETE FROM source_occurrences WHERE message_id NOT IN (SELECT id FROM messages)`)
-	if err := rechainFactsFromTx(tx, 0); err != nil {
-		return err
 	}
 	return tx.Commit()
 }

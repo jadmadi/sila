@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFindGoalTemplate(t *testing.T) {
@@ -236,5 +237,93 @@ Last touch base: {{.Date}}
 	planMD := string(planMDBytes)
 	if !strings.Contains(planMD, "## Execution Steps") {
 		t.Errorf("expected fallback default plan.md, got:\n%s", planMD)
+	}
+}
+
+func TestDetectGoalHeaderConventions(t *testing.T) {
+	root := t.TempDir()
+	for _, slug := range []string{"one", "two"} {
+		dir := filepath.Join(root, "goals", slug)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "# Goal: " + slug + "\n\nLast touch base: 2026-01-01\n\n## Files to Touch\n- a.go\n"
+		if err := os.WriteFile(filepath.Join(dir, "goal.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	custom, lines := DetectGoalHeaderConventions(root, "")
+	today := time.Now().UTC().Format("2006-01-02")
+	if custom["LastTouchBase"] != today {
+		t.Fatalf("custom = %+v, want LastTouchBase=%s", custom, today)
+	}
+	if len(lines) != 1 || lines[0] != "Last touch base: "+today {
+		t.Fatalf("lines = %v", lines)
+	}
+}
+
+func TestCreateGoalInjectsDetectedHeader(t *testing.T) {
+	root := t.TempDir()
+	for _, slug := range []string{"one", "two"} {
+		dir := filepath.Join(root, "goals", slug)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "# Goal: " + slug + "\n\nLast touch base: 2026-01-01\n"
+		if err := os.WriteFile(filepath.Join(dir, "goal.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	today := time.Now().UTC().Format("2006-01-02")
+	if _, err := CreateGoal(CreateGoalParams{RootDir: root, Slug: "new-goal", Title: "New Goal", FilesToTouch: []string{"a.go"}}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "goals", "new-goal", "goal.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "Last touch base: "+today) {
+		t.Fatalf("detected header not injected:\n%s", data)
+	}
+
+	if _, err := CreateGoal(CreateGoalParams{RootDir: root, Slug: "no-scan", Title: "No Scan", FilesToTouch: []string{"a.go"}, NoTemplateScan: true}); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(filepath.Join(root, "goals", "no-scan", "goal.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "Last touch base:") {
+		t.Fatalf("NoTemplateScan must disable detection:\n%s", data)
+	}
+}
+
+func TestCreateGoalTemplateTakesPrecedenceOverDetection(t *testing.T) {
+	root := t.TempDir()
+	for _, slug := range []string{"one", "two"} {
+		dir := filepath.Join(root, "goals", slug)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "goal.md"), []byte("# Goal: "+slug+"\n\nLast touch base: 2026-01-01\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmplDir := filepath.Join(root, ".sila", "templates", "goals")
+	if err := os.MkdirAll(tmplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmplDir, "goal.md"), []byte("CUSTOM-TEMPLATE {{.Title}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateGoal(CreateGoalParams{RootDir: root, Slug: "templated", Title: "Templated", FilesToTouch: []string{"a.go"}}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "goals", "templated", "goal.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "CUSTOM-TEMPLATE Templated") || strings.Contains(string(data), "Last touch base:") {
+		t.Fatalf("template precedence failed:\n%s", data)
 	}
 }

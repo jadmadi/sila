@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -255,4 +258,114 @@ func TestSkillCandidateStagingAndPromote(t *testing.T) {
 			t.Fatal("expected non-zero exit for malformed candidate promote")
 		}
 	})
+}
+
+// TestSkillLoadRoutingProbe re-runs the test binary so runSkills exit paths can
+// be observed without terminating the parent test process.
+func TestSkillLoadRoutingProbe(t *testing.T) {
+	if payload := os.Getenv("SILA_SKILL_ROUTE_PROBE"); payload != "" {
+		parts := strings.Split(payload, "\x1f")
+		ui := render.New(os.Stdout, true)
+		runSkills(ui, os.Getenv("SILA_SKILL_ROUTE_DB"), false, false, skillCreateOptions{}, parts[1:], parts[0])
+		return
+	}
+}
+
+func runSkillRouteProbe(t *testing.T, dir, invokedAs string, args ...string) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSkillLoadRoutingProbe$")
+	payload := strings.Join(append([]string{invokedAs}, args...), "\x1f")
+	cmd.Env = append(os.Environ(),
+		"SILA_SKILL_ROUTE_PROBE="+payload,
+		"SILA_SKILL_ROUTE_DB="+filepath.Join(dir, "skill-route.db"),
+	)
+	cmd.Dir = dir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Fatalf("probe failed: %v", err)
+		}
+		code = exitErr.ExitCode()
+	}
+	return stdout.String(), stderr.String(), code
+}
+
+func skillDirNames(t *testing.T, repo string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(repo, ".agents", "skills"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+func TestSkillLoadRouting(t *testing.T) {
+	repo := t.TempDir()
+	skillDir := filepath.Join(repo, ".agents", "skills", "existing-skill")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("# Existing Skill\n\nRouting fixture.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// (a) load an existing skill succeeds and creates no directory.
+	out, errOut, code := runSkillRouteProbe(t, repo, "skill", "load", "existing-skill")
+	if code != 0 {
+		t.Fatalf("skill load existing: code=%d stderr=%s", code, errOut)
+	}
+	if !strings.Contains(out, "existing-skill") {
+		t.Fatalf("skill load output missing slug: %s", out)
+	}
+
+	// (b) missing skill exits 1 and leaves .agents/skills untouched.
+	before := skillDirNames(t, repo)
+	_, errOut, code = runSkillRouteProbe(t, repo, "skill", "load", "definitely-missing-skill-xyz")
+	if code != 1 {
+		t.Fatalf("skill load missing: code=%d, want 1 (stderr=%s)", code, errOut)
+	}
+	if !strings.Contains(errOut, "not found") {
+		t.Fatalf("missing skill error should say not found: %s", errOut)
+	}
+	if after := skillDirNames(t, repo); !reflect.DeepEqual(before, after) {
+		t.Fatalf("load missing created directories: before=%v after=%v", before, after)
+	}
+
+	// (c) unknown verb fails closed and creates no directory.
+	_, errOut, code = runSkillRouteProbe(t, repo, "skill", "typo", "arg")
+	if code != 1 {
+		t.Fatalf("unknown verb: code=%d, want 1 (stderr=%s)", code, errOut)
+	}
+	if !strings.Contains(errOut, "unknown skill subcommand") {
+		t.Fatalf("unknown verb error = %s", errOut)
+	}
+	if after := skillDirNames(t, repo); !reflect.DeepEqual(before, after) {
+		t.Fatalf("unknown verb created directories: before=%v after=%v", before, after)
+	}
+
+	// (d) the plural surface routes load as well.
+	if _, errOut, code := runSkillRouteProbe(t, repo, "skills", "load", "existing-skill"); code != 0 {
+		t.Fatalf("skills load existing: code=%d stderr=%s", code, errOut)
+	}
+
+	// (e) explicit create still scaffolds.
+	if _, errOut, code := runSkillRouteProbe(t, repo, "skill", "create", "brand-new-topic"); code != 0 {
+		t.Fatalf("skill create: code=%d stderr=%s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".agents", "skills", "brand-new-topic", "SKILL.md")); err != nil {
+		t.Fatalf("skill create did not scaffold: %v", err)
+	}
 }

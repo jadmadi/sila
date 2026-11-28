@@ -19,6 +19,7 @@ type ReopenRecord struct {
 	OriginalCommit string    `json:"original_commit,omitempty"`
 	ResolvedCommit string    `json:"resolved_commit,omitempty"`
 	ResolvedAt     time.Time `json:"resolved_at"`
+	ResolutionNote string    `json:"resolution_note,omitempty"`
 	Active         bool      `json:"active"`
 	TaintedGoals   []string  `json:"tainted_goals,omitempty"`
 	ReopenEpoch    int       `json:"reopen_epoch,omitempty"`
@@ -211,6 +212,13 @@ func GetActiveReopen(rootDir, slug string) (*ReopenRecord, error) {
 
 // ResolveReopen marks an active reopen record as satisfied by a resolution commit.
 func ResolveReopen(rootDir, slug, commitHash string) error {
+	return ResolveReopenWithReason(rootDir, slug, commitHash, "")
+}
+
+// ResolveReopenWithReason resolves an active reopen with an operator note. It is
+// the explicit acknowledgment path for a harness-caused reopen that cannot be
+// cleared by a passing audit.
+func ResolveReopenWithReason(rootDir, slug, commitHash, note string) error {
 	if slug == "" {
 		return fmt.Errorf("goal slug is required")
 	}
@@ -235,6 +243,7 @@ func ResolveReopen(rootDir, slug, commitHash string) error {
 	rec.Active = false
 	rec.ResolvedCommit = commitHash
 	rec.ResolvedAt = time.Now().UTC()
+	rec.ResolutionNote = strings.TrimSpace(note)
 	updatedData, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err

@@ -30,11 +30,14 @@ type CommitMemoryWriteResult struct {
 
 // MemoryWriteOptions configures the sentry.
 type MemoryWriteOptions struct {
-	RepoRoot string
-	Subject  string
-	Staged   []string
-	DBPath   string
-	Now      time.Time
+	RepoRoot      string
+	Subject       string
+	Staged        []string
+	DBPath        string
+	SessionID     string
+	DiffText      string
+	Now           time.Time
+	PreCommitMode bool
 }
 
 var (
@@ -44,13 +47,47 @@ var (
 	docsTestPrefixRE     = regexp.MustCompile(`^(docs|test)(\([^)]*\))?!?:`)
 )
 
+const gitScissorsLine = "# ------------------------ >8 ------------------------"
+
+// CleanCommitMessage normalizes line endings, discards everything at and below
+// Git's verbose `>8` scissors line, and strips `#` comment lines.
+func CleanCommitMessage(raw string) string {
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, gitScissorsLine) {
+			break
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
+
+// CommitSubjectLine returns the first non-empty trimmed line of a cleaned commit message.
+func CommitSubjectLine(cleaned string) string {
+	normalized := strings.ReplaceAll(cleaned, "\r\n", "\n")
+	for _, line := range strings.Split(normalized, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 // ParseAttribution returns one goal slug, a closure flag, and docs/test flags.
-func ParseAttribution(subject string) (slug string, closure, docsOnly, ambiguous bool) {
+func ParseAttribution(rawMessage string) (slug string, closure, docsOnly, ambiguous bool) {
+	msg := CleanCommitMessage(rawMessage)
+	subj := CommitSubjectLine(msg)
 	slugSet := map[string]bool{}
-	for _, m := range parenAttributionRE.FindAllStringSubmatch(subject, -1) {
+	for _, m := range parenAttributionRE.FindAllStringSubmatch(msg, -1) {
 		slugSet[m[1]] = true
 	}
-	for _, m := range bracketAttributionRE.FindAllStringSubmatch(subject, -1) {
+	for _, m := range bracketAttributionRE.FindAllStringSubmatch(msg, -1) {
 		slugSet[m[1]] = true
 	}
 	if len(slugSet) == 1 {
@@ -61,8 +98,8 @@ func ParseAttribution(subject string) (slug string, closure, docsOnly, ambiguous
 	if len(slugSet) > 1 {
 		ambiguous = true
 	}
-	closure = closurePrefixRE.MatchString(strings.TrimSpace(subject))
-	docsOnly = docsTestPrefixRE.MatchString(strings.TrimSpace(subject)) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(subject)), "chore(goals)")
+	closure = closurePrefixRE.MatchString(subj)
+	docsOnly = docsTestPrefixRE.MatchString(subj) || strings.HasPrefix(strings.ToLower(subj), "chore(goals)")
 	if docsOnly {
 		closure = false
 	}
@@ -84,17 +121,43 @@ func CheckMemoryWrite(opts MemoryWriteOptions) CommitMemoryWriteResult {
 		return res
 	}
 
-	slug, closure, docsOnly, ambiguous := ParseAttribution(opts.Subject)
-	if ambiguous {
-		res.Status, res.Code = "fail", "MEMORY_ATTRIBUTION_AMBIGUOUS"
-		res.Detail = "commit subject names more than one goal slug"
-		return res
+	sessionID := strings.TrimSpace(opts.SessionID)
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(os.Getenv("SILA_SESSION_ID"))
 	}
-	if slug == "" && !docsOnly {
+
+	var slug string
+	var closure, docsOnly, ambiguous bool
+	if opts.PreCommitMode && strings.TrimSpace(opts.Subject) == "" {
 		slug, closure = inferStagedClosureGoal(opts.RepoRoot, opts.Staged)
+		if slug == "" || !closure {
+			res.Status = "skip"
+			res.Detail = "deferred to commit-msg hook (commit subject not yet written)"
+			return res
+		}
+	} else {
+		slug, closure, docsOnly, ambiguous = ParseAttribution(opts.Subject)
+		if ambiguous {
+			res.Status, res.Code = "fail", "MEMORY_ATTRIBUTION_AMBIGUOUS"
+			res.Detail = "commit subject names more than one goal slug"
+			return res
+		}
+		if slug == "" && !docsOnly {
+			slug, closure = inferStagedClosureGoal(opts.RepoRoot, opts.Staged)
+		}
+		if slug == "" && !docsOnly {
+			subj := CommitSubjectLine(CleanCommitMessage(opts.Subject))
+			if bound := goals.ResolveSessionActiveGoal(opts.RepoRoot, sessionID); bound != "" {
+				slug = bound
+				closure = closurePrefixRE.MatchString(subj)
+			} else if bound := lookupSessionActiveGoalFromStore(opts.DBPath, sessionID); bound != "" {
+				slug = bound
+				closure = closurePrefixRE.MatchString(subj)
+			}
+		}
 	}
 	if slug == "" {
-		res.Status, res.Detail = "skip", "unattributed commit"
+		res.Status, res.Detail = "skip", "not a goal-closure commit (no goal slug or session goal bound)"
 		return res
 	}
 	if docsOnly || !closure {
@@ -153,13 +216,17 @@ func CheckMemoryWrite(opts MemoryWriteOptions) CommitMemoryWriteResult {
 	if err != nil || project.ID == "" {
 		project.ID = store.ProjectID(opts.RepoRoot)
 	}
+	activeGoal := strings.TrimSpace(os.Getenv("SILA_ACTIVE_GOAL"))
+	if activeGoal == "" {
+		activeGoal = slug
+	}
 	windowStart := memoryWindowStart(opts.RepoRoot, slug, opts.Now)
 	files := append(append([]string{}, opts.Staged...), goal.FilesToTouch...)
 	eval, err := EvaluateMemoryWrites(context.Background(), st, MemoryWriteScope{
 		ProjectID:   project.ID,
-		SessionID:   strings.TrimSpace(os.Getenv("SILA_SESSION_ID")),
+		SessionID:   sessionID,
 		GoalSlug:    slug,
-		ActiveGoal:  strings.TrimSpace(os.Getenv("SILA_ACTIVE_GOAL")),
+		ActiveGoal:  activeGoal,
 		WindowStart: windowStart,
 		Files:       files,
 	})
@@ -177,20 +244,27 @@ func CheckMemoryWrite(opts MemoryWriteOptions) CommitMemoryWriteResult {
 	if eval.Verdict != "pass" {
 		res.Status = "fail"
 		res.Code = "MEMORY_WRITE_MISSING"
-		hint := "<file>"
-		if len(files) > 0 {
-			hint = files[0]
-		}
-		ruleNote := "none of the staged files is referenced by a memory write in the window"
-		if eval.InWindow > 0 && len(eval.UnmatchedFiles) > 0 {
-			ruleNote = fmt.Sprintf("%s; %d write(s) in window referenced %s", ruleNote, eval.InWindow, strings.Join(eval.UnmatchedFiles, ", "))
-		}
-		res.Detail = fmt.Sprintf("no grounded memory write in window %s (%s); run sila memo \"<decision>\" --files=%s / sila lesson \"<symptom>\" --cause=... --fix=... --files=%s or add .sila/memory-write-waiver.json (%s)", res.Window, ruleNote, hint, hint, MemoryWaiverSchemaHint(slug))
+		hint := preferredHintFile(files)
+		symbols := ExtractStagedSymbols(opts.RepoRoot, opts.DiffText)
+		res.Detail = memoryWriteFailureDetail(eval, res.Window, buildMemoryWriteSuggestion(CommitSubjectLine(CleanCommitMessage(opts.Subject)), hint, symbols), MemoryWaiverSchemaHint(slug))
 		return res
 	}
 	res.Status = "pass"
 	res.Detail = fmt.Sprintf("%d writes grounded (%d memo, %d lesson, %d case; window %s)", eval.Writes, eval.Memos, eval.Lessons, eval.Cases, res.Window)
 	return res
+}
+
+// memoryWriteFailureDetail separates "writes exist but reference other files"
+// from "no writes at all" and names the files the writes reference.
+func memoryWriteFailureDetail(eval MemoryWriteResult, window, suggestion, waiver string) string {
+	if eval.InWindow > 0 {
+		files := strings.Join(eval.UnmatchedFiles, ", ")
+		if files == "" {
+			files = "other files"
+		}
+		return fmt.Sprintf("memory writes exist in window %s but none is grounded: the writes reference %s, not a staged file or the goal's Files To Touch; stage one of those files, add it to Files To Touch, or record a memo with --files=<staged path> (%s), or add .sila/memory-write-waiver.json (%s)", window, files, suggestion, waiver)
+	}
+	return fmt.Sprintf("no grounded memo, lesson, or case in window %s; record one with files that include a staged path or this session (%s), or add .sila/memory-write-waiver.json (%s)", window, suggestion, waiver)
 }
 
 // PreClaimMemoryGraceWindow allows grounded memos, lessons, or cases recorded
@@ -314,9 +388,110 @@ func inferStagedClosureGoal(repoRoot string, staged []string) (string, bool) {
 	return "", false
 }
 
+func lookupSessionActiveGoalFromStore(dbPath, sessionID string) string {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return ""
+	}
+	if dbPath == "" {
+		dbPath = os.Getenv("SILA_DB")
+	}
+	if dbPath == "" {
+		dbPath = store.DefaultDBPath()
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		return ""
+	}
+	st, err := store.OpenRO(dbPath)
+	if err != nil {
+		return ""
+	}
+	defer st.Close()
+	if sess, err := st.GetAgentSession(sessionID); err == nil && sess != nil {
+		return strings.TrimSpace(sess.ActiveGoal)
+	}
+	return ""
+}
+
 func humanWindow(d time.Duration) string {
 	if d < time.Hour {
 		return fmt.Sprintf("%dm", int(d.Minutes()))
 	}
 	return fmt.Sprintf("%dh", int(d.Hours()))
+}
+
+var (
+	diffHunkFuncRE   = regexp.MustCompile(`^@@[^@]*@@\s+(?:func\s+(?:\([^)]*\)\s*)?)?([A-Za-z_][A-Za-z0-9_]*)`)
+	diffAddedGoRE    = regexp.MustCompile(`^\+\s*(?:func\s+(?:\([^)]*\)\s*)?|type\s+)([A-Za-z_][A-Za-z0-9_]*)`)
+	diffAddedOtherRE = regexp.MustCompile(`^\+\s*(?:export\s+)?(?:async\s+)?(?:function|class|def|fn)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+)
+
+// ExtractStagedSymbols extracts up to 5 changed symbol names from diffOverride
+// or `git diff --cached -U0` in repoRoot.
+func ExtractStagedSymbols(repoRoot, diffOverride string) []string {
+	raw := diffOverride
+	if strings.TrimSpace(raw) == "" && strings.TrimSpace(repoRoot) != "" {
+		if out, err := exec.Command("git", "-C", repoRoot, "diff", "--cached", "-U0").Output(); err == nil {
+			raw = string(out)
+		}
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var symbols []string
+	addSym := func(sym string) {
+		sym = strings.TrimSpace(sym)
+		if len(sym) < 2 || seen[sym] {
+			return
+		}
+		seen[sym] = true
+		symbols = append(symbols, sym)
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") {
+			continue
+		}
+		if m := diffHunkFuncRE.FindStringSubmatch(line); len(m) > 1 {
+			addSym(m[1])
+		} else if m := diffAddedGoRE.FindStringSubmatch(line); len(m) > 1 {
+			addSym(m[1])
+		} else if m := diffAddedOtherRE.FindStringSubmatch(line); len(m) > 1 {
+			addSym(m[1])
+		}
+		if len(symbols) >= 5 {
+			break
+		}
+	}
+	return symbols
+}
+
+func preferredHintFile(files []string) string {
+	for _, f := range files {
+		if !strings.HasPrefix(f, "goals/") && !strings.HasSuffix(f, ".md") {
+			return f
+		}
+	}
+	if len(files) > 0 {
+		return files[0]
+	}
+	return "<file>"
+}
+
+func buildMemoryWriteSuggestion(subject, hint string, symbols []string) string {
+	symCtx := ""
+	symPrefix := ""
+	if len(symbols) > 0 {
+		joined := strings.Join(symbols, ", ")
+		symCtx = fmt.Sprintf(" (changed symbols: %s)", joined)
+		symPrefix = joined + ": "
+	}
+	lower := strings.ToLower(strings.TrimSpace(subject))
+	isFix := strings.HasPrefix(lower, "fix") || strings.Contains(lower, "hotfix")
+	lessonCmd := fmt.Sprintf(`sila lesson "%s<symptom>" --cause="..." --fix="..." --files=%s`, symPrefix, hint)
+	memoCmd := fmt.Sprintf(`sila memo "%s<decision>" --files=%s`, symPrefix, hint)
+	if isFix {
+		return fmt.Sprintf("run %s (or %s)%s", lessonCmd, memoCmd, symCtx)
+	}
+	return fmt.Sprintf("run %s (or %s)%s", memoCmd, lessonCmd, symCtx)
 }

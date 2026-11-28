@@ -71,7 +71,7 @@ func (m *Manager) RunGatePipeline(branch, forwardTarget string, autoForward bool
 		_ = m.Remove(name, true)
 	}()
 
-	// 1. Run sila gate in the worktree
+	// 1. Run sila gate pre-push in the disposable worktree sandbox
 	silaBin := os.Getenv("SILA_BIN")
 	if silaBin == "" {
 		silaBin = "sila"
@@ -79,8 +79,9 @@ func (m *Manager) RunGatePipeline(branch, forwardTarget string, autoForward bool
 			silaBin = exe
 		}
 	}
-	gateCmd := exec.Command(silaBin, "gate")
+	gateCmd := exec.Command(silaBin, "gate", "pre-push")
 	gateCmd.Dir = wt.Path
+	gateCmd.Env = append(os.Environ(), "SILA_GATE_SANDBOX=1")
 	outBuf := &strings.Builder{}
 	gateCmd.Stdout = outBuf
 	gateCmd.Stderr = outBuf
@@ -96,7 +97,7 @@ func (m *Manager) RunGatePipeline(branch, forwardTarget string, autoForward bool
 	}
 
 	res.Clean = true
-	res.Checks = append(res.Checks, "sila gate (tests, changelog, binary, readme)")
+	res.Checks = append(res.Checks, "sila gate pre-push (diff-scoped tests, format, changelog, sentries)")
 
 	// 2. Forward push if requested and green
 	if autoForward {
@@ -115,9 +116,32 @@ func (m *Manager) RunGatePipeline(branch, forwardTarget string, autoForward bool
 	return res, nil
 }
 
+// commonHooksDir resolves the repository's shared git hooks directory via
+// `git rev-parse --git-common-dir` so linked worktrees (whose `.git` is a
+// pointer file) install and inspect hooks under `<common-git-dir>/hooks`.
+func (m *Manager) commonHooksDir() (string, error) {
+	cmd := exec.Command("git", "-C", m.repoRoot, "rev-parse", "--git-common-dir")
+	if out, err := cmd.Output(); err == nil {
+		if cd := strings.TrimSpace(string(out)); cd != "" {
+			if !filepath.IsAbs(cd) {
+				cd = filepath.Join(m.repoRoot, cd)
+			}
+			return filepath.Join(filepath.Clean(cd), "hooks"), nil
+		}
+	}
+	gitPath := filepath.Join(m.repoRoot, ".git")
+	if fi, err := os.Stat(gitPath); err == nil && fi.IsDir() {
+		return filepath.Join(gitPath, "hooks"), nil
+	}
+	return "", fmt.Errorf("resolve git common hooks dir for %s", m.repoRoot)
+}
+
 // InstallPrePushHook installs or updates a .git/hooks/pre-push script that runs sila gate.
 func (m *Manager) InstallPrePushHook() (string, error) {
-	hooksDir := filepath.Join(m.repoRoot, ".git", "hooks")
+	hooksDir, err := m.commonHooksDir()
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(hooksDir, 0755); err != nil {
 		return "", fmt.Errorf("mkdir hooks: %w", err)
 	}
@@ -142,7 +166,10 @@ sila gate pipeline || {
 
 // InstallPreCommitHook installs or updates a .git/hooks/pre-commit script that runs sila gate.
 func (m *Manager) InstallPreCommitHook() (string, error) {
-	hooksDir := filepath.Join(m.repoRoot, ".git", "hooks")
+	hooksDir, err := m.commonHooksDir()
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(hooksDir, 0755); err != nil {
 		return "", fmt.Errorf("mkdir hooks: %w", err)
 	}
@@ -154,13 +181,19 @@ func (m *Manager) InstallPreCommitHook() (string, error) {
 # Installed by sila install / sila hook install
 echo "· [sila] running pre-commit engineering discipline check..."
 
-# Multi-repo CWD resilience: resolve git top-level before clearing environment variables
+# Preserve custom GIT_INDEX_FILE (e.g. git commit --only / -a) as an absolute path before cd
+ORIG_PWD="$(pwd)"
+if [ -n "${GIT_INDEX_FILE:-}" ]; then
+    case "$GIT_INDEX_FILE" in
+        /*) export GIT_INDEX_FILE ;;
+        *)  GIT_INDEX_FILE="$ORIG_PWD/$GIT_INDEX_FILE"; export GIT_INDEX_FILE ;;
+    esac
+fi
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 if [ -n "$REPO_ROOT" ] && [ -d "$REPO_ROOT" ]; then
     cd "$REPO_ROOT"
 fi
-
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+unset GIT_DIR GIT_WORK_TREE GIT_PREFIX
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 
 if command -v sila >/dev/null 2>&1; then
@@ -183,6 +216,68 @@ $SILABIN gate --pre-commit || {
 `
 	if err := os.WriteFile(hookPath, []byte(script), 0755); err != nil {
 		return "", fmt.Errorf("write pre-commit hook: %w", err)
+	}
+	return hookPath, nil
+}
+
+// InstallCommitMsgHook installs or updates a managed commit-msg hook in the
+// repository's shared hooks directory that validates the candidate commit
+// message via `sila hook commit-msg "$MSG_FILE"`. Foreign hooks are never
+// overwritten and are reported as ErrForeignHook.
+func (m *Manager) InstallCommitMsgHook() (string, error) {
+	hooksDir, err := m.commonHooksDir()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(hooksDir, 0755); err != nil {
+		return "", fmt.Errorf("mkdir hooks: %w", err)
+	}
+	hookPath := filepath.Join(hooksDir, "commit-msg")
+	if data, err := os.ReadFile(hookPath); err == nil && !strings.Contains(string(data), "Installed by sila") {
+		return "", ErrForeignHook
+	}
+	script := `#!/bin/sh
+# Installed by sila install / sila hook install
+ORIG_PWD="$(pwd)"
+MSG_FILE="${1:-}"
+if [ -n "$MSG_FILE" ]; then
+    case "$MSG_FILE" in
+        /*) ;;
+        *)  MSG_FILE="$ORIG_PWD/$MSG_FILE" ;;
+    esac
+fi
+if [ -n "${GIT_INDEX_FILE:-}" ]; then
+    case "$GIT_INDEX_FILE" in
+        /*) export GIT_INDEX_FILE ;;
+        *)  GIT_INDEX_FILE="$ORIG_PWD/$GIT_INDEX_FILE"; export GIT_INDEX_FILE ;;
+    esac
+fi
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+if [ -n "$REPO_ROOT" ] && [ -d "$REPO_ROOT" ]; then
+    cd "$REPO_ROOT"
+fi
+unset GIT_DIR GIT_WORK_TREE GIT_PREFIX
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+if command -v sila >/dev/null 2>&1; then
+    SILABIN="sila"
+elif [ -x "./.bin/sila" ]; then
+    SILABIN="./.bin/sila"
+elif [ -x "./sila" ]; then
+    SILABIN="./sila"
+elif command -v go >/dev/null 2>&1 && [ -f "./cmd/sila/main.go" ]; then
+    SILABIN="go run ./cmd/sila"
+else
+    SILABIN="sila"
+fi
+
+$SILABIN hook commit-msg "$MSG_FILE" || {
+    echo "✖ [sila] commit-msg memory-write check failed — record a grounded memo/lesson/case or waiver before committing." >&2
+    exit 1
+}
+`
+	if err := os.WriteFile(hookPath, []byte(script), 0755); err != nil {
+		return "", fmt.Errorf("write commit-msg hook: %w", err)
 	}
 	return hookPath, nil
 }
@@ -210,7 +305,10 @@ func (m *Manager) InstallGateRemote(remoteName string) (string, error) {
 // InstallPostCommitHook installs a managed post-commit hook that records a
 // commit receipt. A foreign hook is preserved and reported as ErrForeignHook.
 func (m *Manager) InstallPostCommitHook() (string, error) {
-	hooksDir := filepath.Join(m.repoRoot, ".git", "hooks")
+	hooksDir, err := m.commonHooksDir()
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(hooksDir, 0755); err != nil {
 		return "", fmt.Errorf("mkdir hooks: %w", err)
 	}
@@ -221,11 +319,18 @@ func (m *Manager) InstallPostCommitHook() (string, error) {
 	script := `#!/bin/sh
 # Installed by sila gate install --post-commit
 # Records a local commit-to-session receipt; never mutates the commit.
+ORIG_PWD="$(pwd)"
+if [ -n "${GIT_INDEX_FILE:-}" ]; then
+    case "$GIT_INDEX_FILE" in
+        /*) export GIT_INDEX_FILE ;;
+        *)  GIT_INDEX_FILE="$ORIG_PWD/$GIT_INDEX_FILE"; export GIT_INDEX_FILE ;;
+    esac
+fi
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 if [ -n "$REPO_ROOT" ] && [ -d "$REPO_ROOT" ]; then
     cd "$REPO_ROOT"
 fi
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+unset GIT_DIR GIT_WORK_TREE GIT_PREFIX
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 if command -v sila >/dev/null 2>&1; then
     SILABIN="sila"
@@ -257,7 +362,11 @@ type HookStatus struct {
 
 // ManagedHookStatus inspects a hook without changing it.
 func (m *Manager) ManagedHookStatus(name string) HookStatus {
-	status := HookStatus{Name: name, Path: filepath.Join(m.repoRoot, ".git", "hooks", name)}
+	hooksDir, err := m.commonHooksDir()
+	if err != nil {
+		hooksDir = filepath.Join(m.repoRoot, ".git", "hooks")
+	}
+	status := HookStatus{Name: name, Path: filepath.Join(hooksDir, name)}
 	data, err := os.ReadFile(status.Path)
 	if err != nil {
 		return status
@@ -268,6 +377,8 @@ func (m *Manager) ManagedHookStatus(name string) HookStatus {
 	switch name {
 	case "post-commit":
 		status.Current = status.Owned && strings.Contains(text, "hook commit")
+	case "commit-msg":
+		status.Current = status.Owned && strings.Contains(text, "hook commit-msg")
 	case "pre-commit":
 		status.Current = status.Owned && strings.Contains(text, "gate --pre-commit")
 	case "pre-push":

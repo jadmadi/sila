@@ -143,11 +143,36 @@ func TestSentinelOrchestrator_SelfCertificationRejectionAndBoundedRetries(t *tes
 	}
 
 	cm2, _ := mgr.Get("test-worker-self-cert")
-	if cm2.Status != StatusFailed {
-		t.Errorf("pass 2: expected status StatusFailed when retry budget exhausted, got %s", cm2.Status)
+	if cm2.Status != StatusGateFailed {
+		t.Errorf("pass 2: expected status StatusGateFailed when retry budget exhausted, got %s", cm2.Status)
 	}
 	if cm2.RetryCount != 2 {
 		t.Errorf("pass 2: expected retry_count 2, got %d", cm2.RetryCount)
+	}
+	if cm2.Escalation == nil {
+		t.Fatal("pass 2: expected a structured escalation report")
+	}
+	if cm2.Escalation.Round != 2 || cm2.Escalation.MaxRounds != 2 {
+		t.Errorf("escalation rounds = %d/%d, want 2/2", cm2.Escalation.Round, cm2.Escalation.MaxRounds)
+	}
+	if len(cm2.Escalation.FailedChecks) != 1 || cm2.Escalation.FailedChecks[0] != "uncommitted changes in worktree" {
+		t.Errorf("escalation failed checks = %v", cm2.Escalation.FailedChecks)
+	}
+	if cm2.Escalation.NextAction == "" || cm2.Escalation.EscalatedAt.IsZero() {
+		t.Errorf("escalation missing next action or timestamp: %+v", cm2.Escalation)
+	}
+}
+
+func TestDefaultReviewRetryCap(t *testing.T) {
+	if DefaultMaxReviewRetries != 2 {
+		t.Fatalf("DefaultMaxReviewRetries = %d, want 2", DefaultMaxReviewRetries)
+	}
+	if cfg := DefaultSentinelConfig(); cfg.MaxRetries != DefaultMaxReviewRetries {
+		t.Fatalf("default sentinel max retries = %d, want %d", cfg.MaxRetries, DefaultMaxReviewRetries)
+	}
+	cfg := NewSentinelOrchestrator(nil, SentinelConfig{}, nil).config
+	if cfg.MaxRetries != DefaultMaxReviewRetries {
+		t.Fatalf("fallback sentinel max retries = %d, want %d", cfg.MaxRetries, DefaultMaxReviewRetries)
 	}
 }
 

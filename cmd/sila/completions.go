@@ -12,7 +12,7 @@ import (
 
 const maxPhraseCompletions = 20
 
-const canonicalCompletionCmds = "ingest assess projects overlaps dream compact search sync live watch status intro export mcp completions prime hook handoff memo doc config vacuum backup storage doctor gate update upgrade goals feedback release credits opinions persona personas audit hire reports report skill-create skills-create skill skills do ccli"
+const canonicalCompletionCmds = "ingest assess projects overlaps dream compact search sync live watch status intro export mcp completions prime hook handoff memo doc config vacuum backup storage doctor check gate update upgrade goals feedback release credits opinions persona personas audit hire reports report skill-create skills-create skill skills do ccli"
 
 // ccliAutoFirstKeywords returns up to 20 deterministic, duplicate-free first keywords
 // derived from auto-eligible CCLI productions (excluding phrase-only-via-do and canonical commands).

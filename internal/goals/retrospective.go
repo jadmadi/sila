@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,7 +42,7 @@ func GetActiveRetrospective(rootDir, slug string) (*RetrospectiveRecord, error) 
 	if fileExists(goalPath) {
 		if data, err := os.ReadFile(goalPath); err == nil {
 			content := string(data)
-			status, commit := parseGoalStatusAndCommit(content)
+			status, commit := parseGoalStatusAndCommitCached(content)
 			if strings.EqualFold(status, "implemented") && commit != "" {
 				return &RetrospectiveRecord{
 					GoalSlug:   slug,
@@ -76,13 +77,11 @@ func parseGoalStatusAndCommit(content string) (status, commit string) {
 
 	// 2. Check markdown bullet points if not set in frontmatter
 	if status == "" {
-		statusLineRE := regexp.MustCompile(`(?m)^[-*]\s*\*\*Status\*\*:\s*([^\n\r]+)`)
 		if m := statusLineRE.FindStringSubmatch(content); len(m) > 1 {
 			status = strings.Trim(strings.TrimSpace(stripInlineComment(m[1])), `"'`+"`")
 		}
 	}
 	if commit == "" {
-		commitLineRE := regexp.MustCompile(`(?m)^[-*]\s*\*\*Commit\*\*:\s*([^\n\r]+)`)
 		if m := commitLineRE.FindStringSubmatch(content); len(m) > 1 {
 			commit = strings.Trim(strings.TrimSpace(stripInlineComment(m[1])), `"'`+"`")
 		}
@@ -90,3 +89,42 @@ func parseGoalStatusAndCommit(content string) (status, commit string) {
 
 	return status, commit
 }
+
+// Compiled once: parseGoalStatusAndCommit runs for every goal in every scan,
+// so rebuilding these expressions per call dominated the scan cost.
+var (
+	statusLineRE = regexp.MustCompile(`(?m)^[-*]\s*\*\*Status\*\*:\s*([^\n\r]+)`)
+	commitLineRE = regexp.MustCompile(`(?m)^[-*]\s*\*\*Commit\*\*:\s*([^\n\r]+)`)
+)
+
+type statusCommit struct {
+	status string
+	commit string
+}
+
+// parseGoalStatusAndCommitCached memoizes the status/commit parse. ScanGoals
+// reads goal.md once for metadata and GetActiveRetrospective reads it again for
+// status, so without this the same body is parsed twice per goal per scan.
+func parseGoalStatusAndCommitCached(content string) (string, string) {
+	key := hashString(content)
+	statusCommitMu.RLock()
+	if sc, ok := statusCommitCache[key]; ok {
+		statusCommitMu.RUnlock()
+		return sc.status, sc.commit
+	}
+	statusCommitMu.RUnlock()
+
+	status, commit := parseGoalStatusAndCommit(content)
+	statusCommitMu.Lock()
+	if statusCommitCache == nil {
+		statusCommitCache = make(map[string]statusCommit, 64)
+	}
+	statusCommitCache[key] = statusCommit{status: status, commit: commit}
+	statusCommitMu.Unlock()
+	return status, commit
+}
+
+var (
+	statusCommitMu    sync.RWMutex
+	statusCommitCache map[string]statusCommit
+)

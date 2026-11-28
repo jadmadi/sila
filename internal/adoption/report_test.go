@@ -104,3 +104,35 @@ func TestVerdictThresholds(t *testing.T) {
 		}
 	}
 }
+
+func TestFunnelExcludesStatuslinePollers(t *testing.T) {
+	st := seedToolEvents(t)
+	defer st.Close()
+	now := time.Now().UTC()
+	if err := st.RecordToolEvent(store.ToolEvent{
+		ProjectID: "p", SessionID: "poll-session", Agent: "statusline",
+		Source: "statusline", ToolName: "goals", Category: "cli", CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	withPollers, err := BuildFunnelReport(context.Background(), st, ReportOptions{
+		ProjectID: "p", Since: now.Add(-time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutPollers, err := BuildFunnelReport(context.Background(), st, ReportOptions{
+		ProjectID: "p", Since: now.Add(-time.Hour), ExcludeSource: "statusline",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withPollers.Sessions.Total != withoutPollers.Sessions.Total+1 {
+		t.Fatalf("pollers not excluded: with=%d without=%d", withPollers.Sessions.Total, withoutPollers.Sessions.Total)
+	}
+	for _, tool := range withoutPollers.Tools {
+		if tool.Name == "goals" {
+			t.Fatalf("statusline poll tool leaked into the report: %+v", tool)
+		}
+	}
+}

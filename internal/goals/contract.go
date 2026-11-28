@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrNoContract indicates that a goal has neither a contract.json file nor an embedded contract.
+var ErrNoContract = errors.New("no verification contract found")
 
 // DefaultContractTimeout is the default execution deadline for a verification contract.
 const DefaultContractTimeout = 300 // seconds
@@ -207,7 +211,30 @@ func LoadContract(rootDir, slug string) (*VerificationContract, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("no verification contract found for goal %q (checked %s and goal.md)", slug, path)
+	return nil, fmt.Errorf("%w for goal %q (checked %s and goal.md)", ErrNoContract, slug, path)
+}
+
+// LoadVerifiedContract loads a goal's verification contract and verifies its cryptographic
+// integrity before returning it. It returns (nil, nil) when no contract exists for slug,
+// (*VerificationContract, nil) when a contract exists and passes VerifyContractIntegrity,
+// and (nil, err) fail-closed when a contract exists but is malformed or tampered.
+func LoadVerifiedContract(rootDir, slug string) (*VerificationContract, error) {
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return nil, nil
+	}
+	cleanRoot := resolveGoalsRootDir(rootDir)
+	c, err := LoadContract(cleanRoot, slug)
+	if err != nil {
+		if errors.Is(err, ErrNoContract) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if err := VerifyContractIntegrity(cleanRoot, c); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // parseEmbeddedContract extracts a VerificationContract embedded in goal.md frontmatter or code blocks.

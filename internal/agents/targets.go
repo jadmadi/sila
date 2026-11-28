@@ -222,10 +222,49 @@ func deployTargetsOnce(repoRoot string, opts CompileOptions, tools []string) (*S
 		toolsMap[strings.ToLower(t)] = true
 	}
 
-	// 1. Root AGENTS.md (always canonical): owned-block merge preserving all
-	// user content outside the sila block.
+	// 0. Rule-file parity: AGENTS.md and CLAUDE.md must never be two diverging
+	// regular files. When exactly one regular file exists, link the other to
+	// it and write managed blocks through the resolved canonical file.
+	deployClaude := toolsMap["claude"] || toolsMap["claudecode"]
+	if allTools && HasClaudeIntegration(repoRoot) {
+		deployClaude = true
+	}
+	if deployClaude {
+		parityAction, parityLink, parityErr := EnsureRuleFileSymlinkParity(repoRoot, opts.Preview)
+		if parityErr != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("rule file parity: %v", parityErr))
+		} else if parityLink != "" {
+			linkPath := "AGENTS.md"
+			if strings.HasSuffix(parityLink, " -> AGENTS.md") {
+				linkPath = "CLAUDE.md"
+			}
+			res.Plan = append(res.Plan, PlannedWrite{Path: linkPath, Action: "symlink", Detail: parityLink})
+			if !opts.Preview {
+				res.Symlinks = append(res.Symlinks, parityLink)
+			}
+		} else if parityAction == "drift" {
+			res.Plan = append(res.Plan, PlannedWrite{
+				Path:   "CLAUDE.md",
+				Action: "skip",
+				Detail: "AGENTS.md and CLAUDE.md are separate regular files; pass --replace to unify them into a symlink",
+			})
+		}
+	}
+
+	// 1. Root rule file (canonical): owned-block merge preserving all user
+	// content outside the sila block. When only CLAUDE.md exists, AGENTS.md is
+	// its symlink and the write targets CLAUDE.md so the rename never replaces
+	// the link.
 	agentsPath := filepath.Join(repoRoot, "AGENTS.md")
-	existing, _ := readExisting(agentsPath)
+	rulePath := agentsPath
+	ruleRel := "AGENTS.md"
+	if fi, err := os.Lstat(agentsPath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if target, rerr := os.Readlink(agentsPath); rerr == nil && filepath.Clean(target) == "CLAUDE.md" {
+			rulePath = filepath.Join(repoRoot, "CLAUDE.md")
+			ruleRel = "CLAUDE.md"
+		}
+	}
+	existing, _ := readExisting(rulePath)
 	cleanExisting := StripPrinciplesBlock(existing)
 
 	// The fingerprint is computed from the exact body ComposeAgentsFile writes,
@@ -251,7 +290,7 @@ func deployTargetsOnce(repoRoot string, opts CompileOptions, tools []string) (*S
 	res.ManagedRevision = ManagedRevision
 
 	plan := PlannedWrite{
-		Path:                "AGENTS.md",
+		Path:                ruleRel,
 		BeforeBytes:         len(existing),
 		AfterBytes:          len(merged),
 		ManagedHash:         expectedHash,
@@ -260,7 +299,7 @@ func deployTargetsOnce(repoRoot string, opts CompileOptions, tools []string) (*S
 		HashMatch:           hashMatch,
 	}
 	if len(merged) > MaxRuleFileBytes {
-		errMsg := fmt.Sprintf("AGENTS.md (%d bytes) exceeds Antigravity 24 KB ceiling (%d bytes); aborting write to protect rule budget", len(merged), MaxRuleFileBytes)
+		errMsg := fmt.Sprintf("%s (%d bytes) exceeds Antigravity 24 KB ceiling (%d bytes); aborting write to protect rule budget", ruleRel, len(merged), MaxRuleFileBytes)
 		plan.Action = "error"
 		plan.Detail = errMsg
 		res.Plan = append(res.Plan, plan)
@@ -289,13 +328,13 @@ func deployTargetsOnce(repoRoot string, opts CompileOptions, tools []string) (*S
 				}
 				plan.Detail += fmt.Sprintf("managed hash match (rev=%d); rewriting to reconcile surrounding content", ManagedRevision)
 			}
-			plan.Diff = unifiedDiff(existing, merged, "AGENTS.md")
+			plan.Diff = unifiedDiff(existing, merged, ruleRel)
 			res.Plan = append(res.Plan, plan)
 			if !opts.Preview {
-				if err := atomicWriteFile(agentsPath, []byte(merged), 0644); err != nil {
-					res.Errors = append(res.Errors, fmt.Sprintf("write AGENTS.md: %v", err))
+				if err := atomicWriteFile(rulePath, []byte(merged), 0644); err != nil {
+					res.Errors = append(res.Errors, fmt.Sprintf("write %s: %v", ruleRel, err))
 				} else {
-					res.FilesWritten = append(res.FilesWritten, "AGENTS.md")
+					res.FilesWritten = append(res.FilesWritten, ruleRel)
 				}
 			}
 		} else {
@@ -312,10 +351,6 @@ func deployTargetsOnce(repoRoot string, opts CompileOptions, tools []string) (*S
 
 	// 2. Claude Code (CLAUDE.md): never destroy user content. A regular file
 	// is left untouched unless opts.Replace authorizes replacement.
-	deployClaude := toolsMap["claude"] || toolsMap["claudecode"]
-	if allTools && HasClaudeIntegration(repoRoot) {
-		deployClaude = true
-	}
 	if deployClaude {
 		claudePath := filepath.Join(repoRoot, "CLAUDE.md")
 		fi, statErr := os.Lstat(claudePath)
@@ -367,40 +402,11 @@ func deployTargetsOnce(repoRoot string, opts CompileOptions, tools []string) (*S
 				}
 			}
 		default:
-			if opts.IncludePrinciples {
-				existingClaude, _ := readExisting(claudePath)
-				updatedClaude := InjectPrinciples(existingClaude, principlesBody)
-				if existingClaude == updatedClaude {
-					res.Plan = append(res.Plan, PlannedWrite{
-						Path:        "CLAUDE.md",
-						Action:      "skip",
-						Detail:      "already up to date",
-						BeforeBytes: len(existingClaude),
-					})
-				} else {
-					res.Plan = append(res.Plan, PlannedWrite{
-						Path:        "CLAUDE.md",
-						Action:      "merge",
-						Detail:      "injected principles block into regular file (user content preserved)",
-						BeforeBytes: len(existingClaude),
-						AfterBytes:  len(updatedClaude),
-						Diff:        unifiedDiff(existingClaude, updatedClaude, "CLAUDE.md"),
-					})
-					if !opts.Preview {
-						if err := atomicWriteFile(claudePath, []byte(updatedClaude), 0644); err != nil {
-							res.Errors = append(res.Errors, fmt.Sprintf("write CLAUDE.md: %v", err))
-						} else {
-							res.FilesWritten = append(res.FilesWritten, "CLAUDE.md")
-						}
-					}
-				}
-			} else {
-				res.Plan = append(res.Plan, PlannedWrite{
-					Path:   "CLAUDE.md",
-					Action: "skip",
-					Detail: "existing CLAUDE.md left untouched; pass --replace to manage it via the AGENTS.md symlink",
-				})
-			}
+			res.Plan = append(res.Plan, PlannedWrite{
+				Path:   "CLAUDE.md",
+				Action: "skip",
+				Detail: "CLAUDE.md and AGENTS.md are separate regular files; refusing to inject a diverging principles block (pass --replace to unify them)",
+			})
 		}
 	} else if allTools {
 		res.Plan = append(res.Plan, PlannedWrite{
@@ -833,6 +839,91 @@ func atomicSymlink(target, link string) error {
 		return err
 	}
 	return nil
+}
+
+// EnsureRuleFileSymlinkParity keeps AGENTS.md and CLAUDE.md a single source of
+// truth. When exactly one regular file exists, it creates a relative symlink
+// for the missing sibling. Two regular files are reported as "drift" and are
+// never overwritten here; broken links are repaired only when the sibling
+// holds real content. Lstat is deliberate: Stat would follow a broken link and
+// report os.ErrNotExist, hiding the file that must be replaced.
+func EnsureRuleFileSymlinkParity(repoRoot string, preview bool) (action, linkCreated string, err error) {
+	if repoRoot == "" {
+		repoRoot, err = os.Getwd()
+		if err != nil {
+			return "", "", err
+		}
+	}
+	agentsPath := filepath.Join(repoRoot, "AGENTS.md")
+	claudePath := filepath.Join(repoRoot, "CLAUDE.md")
+	agentsInfo, agentsErr := os.Lstat(agentsPath)
+	claudeInfo, claudeErr := os.Lstat(claudePath)
+	agentsExists := agentsErr == nil
+	claudeExists := claudeErr == nil
+	agentsLink := agentsExists && agentsInfo.Mode()&os.ModeSymlink != 0
+	claudeLink := claudeExists && claudeInfo.Mode()&os.ModeSymlink != 0
+
+	agentsTarget, claudeTarget := "", ""
+	if agentsLink {
+		agentsTarget, _ = os.Readlink(agentsPath)
+		agentsTarget = filepath.Clean(agentsTarget)
+	}
+	if claudeLink {
+		claudeTarget, _ = os.Readlink(claudePath)
+		claudeTarget = filepath.Clean(claudeTarget)
+	}
+
+	// A link that resolves to a regular sibling already gives parity. A link to
+	// a different existing file is drift; a broken link falls through and is
+	// replaced, because the sibling holds the only real content.
+	if agentsLink {
+		if agentsTarget == "CLAUDE.md" {
+			if _, statErr := os.Stat(agentsPath); statErr == nil {
+				return "ok", "", nil
+			}
+			if !claudeExists || claudeLink {
+				return "drift", "", nil
+			}
+		} else if _, statErr := os.Stat(agentsPath); statErr == nil {
+			return "drift", "", nil
+		}
+	}
+	if claudeLink {
+		if claudeTarget == "AGENTS.md" {
+			if _, statErr := os.Stat(claudePath); statErr == nil {
+				return "ok", "", nil
+			}
+			if !agentsExists {
+				return "drift", "", nil
+			}
+		} else if _, statErr := os.Stat(claudePath); statErr == nil {
+			return "drift", "", nil
+		}
+	}
+
+	switch {
+	case agentsExists && !agentsLink && claudeExists && !claudeLink:
+		// Both regular files: never overwrite user content without --replace.
+		return "drift", "", nil
+	case agentsExists && !agentsLink:
+		if preview {
+			return "linked", "CLAUDE.md -> AGENTS.md", nil
+		}
+		if err := atomicSymlink("AGENTS.md", claudePath); err != nil {
+			return "", "", err
+		}
+		return "linked", "CLAUDE.md -> AGENTS.md", nil
+	case claudeExists && !claudeLink:
+		if preview {
+			return "linked", "AGENTS.md -> CLAUDE.md", nil
+		}
+		if err := atomicSymlink("CLAUDE.md", agentsPath); err != nil {
+			return "", "", err
+		}
+		return "linked", "AGENTS.md -> CLAUDE.md", nil
+	default:
+		return "none", "", nil
+	}
 }
 
 // HasGeminiIntegration checks whether the repository uses Gemini/Antigravity.

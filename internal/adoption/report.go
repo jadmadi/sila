@@ -21,12 +21,13 @@ var DefaultExposedTools = []string{
 
 // ReportOptions scopes one funnel report.
 type ReportOptions struct {
-	Since        time.Time
-	Until        time.Time
-	ProjectID    string
-	Harness      string
-	ExposedTools []string
-	Now          time.Time
+	Since         time.Time
+	Until         time.Time
+	ProjectID     string
+	Harness       string
+	ExposedTools  []string
+	ExcludeSource string
+	Now           time.Time
 }
 
 // FunnelReport is the sila/adoption-funnel/v1 payload.
@@ -127,6 +128,9 @@ func BuildFunnelReport(ctx context.Context, st *store.Store, opts ReportOptions)
 	tools := map[string]*toolAgg{}
 	for _, ev := range events {
 		if opts.Harness != "" && ev.Agent != opts.Harness {
+			continue
+		}
+		if opts.ExcludeSource != "" && ev.Source == opts.ExcludeSource {
 			continue
 		}
 		if ev.SessionID == "" {

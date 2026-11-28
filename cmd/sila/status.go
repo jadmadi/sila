@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,9 +46,31 @@ type jsonStatus struct {
 // runStatus is the sync-health dashboard: a verdict plus per-tool freshness and
 // pending work, store totals, fact staleness, and activity sparklines. Read-only.
 func runStatus(ui render.UI, dbPath string, jsonOut, verbose, scan bool) {
+	runStatusWithCache(ui, dbPath, jsonOut, verbose, scan, false, false)
+}
+
+// runStatusWithCache adds the statusline snapshot cache. --cache writes the
+// snapshot; --cached reads it when fresh and computes plus refreshes on a miss.
+func runStatusWithCache(ui render.UI, dbPath string, jsonOut, verbose, scan, writeCache, readCache bool) {
+	cachePath := ""
+	if strings.TrimSpace(dbPath) != "" {
+		cachePath = filepath.Join(filepath.Dir(dbPath), "status-cache.json")
+	}
+	if jsonOut && readCache && cachePath != "" {
+		if data, ok := readStatusCache(cachePath, statusCacheTTL); ok {
+			fmt.Fprintln(os.Stdout, string(data))
+			return
+		}
+	}
 	if _, err := os.Stat(dbPath); err != nil {
 		if jsonOut {
-			emitJSON(jsonStatus{StoreExists: false})
+			payload := jsonStatus{StoreExists: false}
+			if cachePath != "" && (writeCache || readCache) {
+				if data, merr := json.Marshal(payload); merr == nil {
+					_ = writeStatusCache(cachePath, data)
+				}
+			}
+			emitJSON(payload)
 		} else {
 			fmt.Fprintln(os.Stdout, ui.Dim("No knowledge store yet. Run `sila sync` to populate it."))
 		}
@@ -133,7 +157,7 @@ func runStatus(ui render.UI, dbPath string, jsonOut, verbose, scan bool) {
 		fmt.Fprintf(os.Stdout, "capture: %s\n", captureLine(capture))
 	}
 	if jsonOut {
-		emitJSON(jsonStatus{
+		payload := jsonStatus{
 			Capture:       &capture,
 			StoreExists:   true,
 			Scanned:       scan,
@@ -153,7 +177,13 @@ func runStatus(ui render.UI, dbPath string, jsonOut, verbose, scan bool) {
 			PageGrowth:    pageTrend,
 			LastAgentSync: lastAgentSync,
 			HubCommit:     hubCommit,
-		})
+		}
+		if cachePath != "" && (writeCache || readCache) {
+			if data, merr := json.Marshal(payload); merr == nil {
+				_ = writeStatusCache(cachePath, data)
+			}
+		}
+		emitJSON(payload)
 		return
 	}
 
@@ -247,4 +277,58 @@ func runStatus(ui render.UI, dbPath string, jsonOut, verbose, scan bool) {
 		}
 		fmt.Fprintln(os.Stdout, ui.Table(headers, tblRows, []string{"l", "l"}))
 	}
+}
+
+const statusCacheTTL = 5 * time.Second
+
+type statusCacheEntry struct {
+	GeneratedAt time.Time       `json:"generated_at"`
+	Payload     json.RawMessage `json:"payload"`
+}
+
+// writeStatusCache writes the status snapshot atomically with owner-only mode.
+func writeStatusCache(path string, payload []byte) error {
+	entry := statusCacheEntry{GeneratedAt: time.Now().UTC(), Payload: payload}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".status-cache-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+// readStatusCache returns the payload when the snapshot is within the TTL.
+func readStatusCache(path string, ttl time.Duration) ([]byte, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	var entry statusCacheEntry
+	if err := json.Unmarshal(data, &entry); err != nil {
+		return nil, false
+	}
+	if entry.GeneratedAt.IsZero() || time.Since(entry.GeneratedAt) > ttl {
+		return nil, false
+	}
+	return entry.Payload, true
 }

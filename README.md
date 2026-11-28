@@ -25,6 +25,7 @@ and failed approaches. Sila gives every harness one local, inspectable memory:
 - **Grounded recall** — claims cite files; drift is surfaced, not hidden.
 - **Native MCP** — 90 tools in the full profile, 36 in the continuity profile. The full profile exposes all 90 tools; see the 90-tool MCP reference.
 - **Governance** — goals, leases, gates, audits, and task contracts.
+- **Safe restart** — `sila restart` restarts only the local daemon through its Unix socket and pid file.
 - **Local custody** — SQLite on your disk; network commands are opt-in.
 
 ## Context-aware recall

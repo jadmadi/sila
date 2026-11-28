@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/render"
 )
 
@@ -238,4 +239,256 @@ func TestGoalsCommit_NonexistentGoalError(t *testing.T) {
 	if !strings.Contains(err.Error(), "goal definition not found") {
 		t.Errorf("unexpected error message: %v", err)
 	}
+}
+
+func createAtomicTestGoal(t *testing.T, repoDir, slug, touchFile string) {
+	t.Helper()
+	goalDir := filepath.Join(repoDir, "goals", slug)
+	if err := os.MkdirAll(goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goalContent := "# Goal: " + slug + "\n\n## Goal Description\nAtomic closure fixture.\n\n## Files to Touch\n- " + touchFile + "\n\n## Done Condition\n1. Implemented\n"
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goalContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	factsContent := "# Facts: " + slug + "\n\n## Observed\nBaseline fact.\n\n## Appendix\nKeep appendix.\n"
+	if err := os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte(factsContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	planContent := "# Plan: " + slug + "\n\n- [x] Phase 1: Complete\n"
+	if err := os.WriteFile(filepath.Join(goalDir, "plan.md"), []byte(planContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goalsReadme := filepath.Join(repoDir, "goals", "README.md")
+	if err := os.WriteFile(goalsReadme, []byte("# Goals\nInitial registry\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = exec.Command("git", "-C", repoDir, "add", "goals/").Run()
+	_ = exec.Command("git", "-C", repoDir, "commit", "-m", "docs(goals): register "+slug).Run()
+}
+
+func TestGoalsCommit_AtomicCertifyAndStage2Closure(t *testing.T) {
+	t.Setenv("SILA_SESSION_ID", "")
+	repoDir := setupTestGitRepo(t)
+	slug := "demo"
+	createAtomicTestGoal(t, repoDir, slug, "demo.go")
+
+	// Stage implementation file and valid markdown evidence.
+	if err := os.WriteFile(filepath.Join(repoDir, "demo.go"), []byte("package main\n\nfunc Demo() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	evRel := filepath.ToSlash(filepath.Join("goals", slug, "evidence.md"))
+	evBody := "# Evidence: demo\n\nVerified demo.go cleanly.\n\nVerdict: PASS\n"
+	if err := os.WriteFile(filepath.Join(repoDir, filepath.FromSlash(evRel)), []byte(evBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-C", repoDir, "add", "demo.go", evRel).Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	ui := render.New(os.Stdout, true)
+	args := []string{
+		"commit", slug,
+		"--evidence=" + evRel,
+		"--agent=verifier",
+		"--note=atomic closure verified",
+		"--session=sess-verifier",
+		"--no-build",
+	}
+	res, err := executeGoalsCommitFull(ui, repoDir, args, "feat: implement demo", goalsCommitOptions{})
+	if err != nil {
+		t.Fatalf("executeGoalsCommitFull failed: %v", err)
+	}
+	if !res.Success || !res.Certified || !res.RegistrySync {
+		t.Fatalf("expected Success=true, Certified=true, RegistrySync=true; got %+v", res)
+	}
+	if res.CertificationAgent != "verifier" {
+		t.Fatalf("CertificationAgent = %q, want verifier", res.CertificationAgent)
+	}
+	if res.VerificationStatus != goals.StateVerified {
+		t.Fatalf("VerificationStatus = %q, want %q", res.VerificationStatus, goals.StateVerified)
+	}
+	if !strings.Contains(res.Stage1Msg, "feat: implement demo (goals/demo/goal.md)") {
+		t.Fatalf("unexpected Stage1Msg: %q", res.Stage1Msg)
+	}
+	if strings.Contains(res.Stage1Msg, "--evidence") || strings.Contains(res.Stage1Msg, "--agent") {
+		t.Fatalf("inline flags leaked into Stage1Msg: %q", res.Stage1Msg)
+	}
+	if res.Stage2Msg != "docs(goals): certify and sync goal registry for demo" {
+		t.Fatalf("Stage2Msg = %q, want certify and sync subject", res.Stage2Msg)
+	}
+
+	// Verify certification.json binds to the full 40-char Stage 1 SHA.
+	fullStage1Out, err := exec.Command("git", "-C", repoDir, "rev-parse", res.Stage1SHA).Output()
+	if err != nil {
+		t.Fatalf("rev-parse stage1: %v", err)
+	}
+	fullStage1SHA := strings.TrimSpace(string(fullStage1Out))
+
+	cert, err := goals.GetActiveCertification(repoDir, slug)
+	if err != nil || cert == nil {
+		t.Fatalf("GetActiveCertification: cert=%v err=%v", cert, err)
+	}
+	if !cert.Verified || cert.CommitSHA != fullStage1SHA {
+		t.Fatalf("cert.Verified=%v cert.CommitSHA=%q, want full Stage 1 SHA %q", cert.Verified, cert.CommitSHA, fullStage1SHA)
+	}
+
+	// Verify verification.json is StateVerified after Stage 2 commits facts.md pinpoints.
+	rec, err := goals.LoadVerification(repoDir, slug)
+	if err != nil || rec == nil {
+		t.Fatalf("LoadVerification: rec=%v err=%v", rec, err)
+	}
+	state, changed, err := goals.ComputeVerificationState(repoDir, slug, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state != goals.StateVerified || len(changed) != 0 {
+		t.Fatalf("ComputeVerificationState = (%q, %v), want verified with no drift", state, changed)
+	}
+
+	// Stage 2 commit must contain receipts and synced registry; working tree must be clean.
+	stage2FilesOut, err := exec.Command("git", "-C", repoDir, "diff-tree", "--no-commit-id", "--name-only", "-r", res.Stage2SHA).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage2Files := string(stage2FilesOut)
+	for _, want := range []string{
+		"goals/README.md",
+		"goals/demo/certification.json",
+		"goals/demo/verification.json",
+		"goals/demo/facts.md",
+	} {
+		if !strings.Contains(stage2Files, want) {
+			t.Errorf("Stage 2 commit missing %q; files:\n%s", want, stage2Files)
+		}
+	}
+
+	statusOut, err := exec.Command("git", "-C", repoDir, "status", "--porcelain").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(statusOut)) != "" {
+		t.Fatalf("expected clean git status after atomic closure, got:\n%s", string(statusOut))
+	}
+}
+
+func TestGoalsCommit_RejectsSelfAuditAndInvalidEvidence(t *testing.T) {
+	t.Setenv("SILA_SESSION_ID", "")
+	ui := render.New(os.Stdout, true)
+
+	setupClaimedRepo := func(t *testing.T, slug string, withValidEvidence bool) (string, string, string) {
+		t.Helper()
+		repoDir := setupTestGitRepo(t)
+		createAtomicTestGoal(t, repoDir, slug, "impl.go")
+		goalDir := filepath.Join(repoDir, "goals", slug)
+		claimJSON := `{"goal_slug":"` + slug + `","agent":"impl-worker","claimed_by":"impl-worker","session_id":"sess-1","claimed_at":"2026-11-03T08:00:00Z"}`
+		if err := os.WriteFile(filepath.Join(goalDir, "claim.json"), []byte(claimJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repoDir, "impl.go"), []byte("package main\n\nfunc Impl() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		evRel := filepath.ToSlash(filepath.Join("goals", slug, "evidence.md"))
+		if withValidEvidence {
+			if err := os.WriteFile(filepath.Join(repoDir, filepath.FromSlash(evRel)), []byte("# Evidence\n\nVerdict: PASS\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_ = exec.Command("git", "-C", repoDir, "add", "impl.go", evRel).Run()
+		} else {
+			if err := os.WriteFile(filepath.Join(repoDir, filepath.FromSlash(evRel)), []byte("# Evidence\n\nNo verdict line here.\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_ = exec.Command("git", "-C", repoDir, "add", "impl.go", evRel).Run()
+		}
+		headOut, _ := exec.Command("git", "-C", repoDir, "rev-parse", "HEAD").Output()
+		return repoDir, evRel, strings.TrimSpace(string(headOut))
+	}
+
+	t.Run("same_producer_agent_rejected_before_stage1", func(t *testing.T) {
+		repoDir, evRel, headBefore := setupClaimedRepo(t, "self-prod", true)
+		_, err := executeGoalsCommitFull(ui, repoDir, []string{"commit", "self-prod"}, "feat: impl", goalsCommitOptions{
+			NoBuild:      true,
+			EvidenceFile: evRel,
+			Agent:        "impl-worker",
+			SessionID:    "sess-other",
+		})
+		if err == nil || !strings.Contains(err.Error(), "self-audit prohibited") {
+			t.Fatalf("expected self-audit prohibited, got: %v", err)
+		}
+		headAfterOut, _ := exec.Command("git", "-C", repoDir, "rev-parse", "HEAD").Output()
+		if strings.TrimSpace(string(headAfterOut)) != headBefore {
+			t.Fatalf("preflight self-audit rejection must not create Stage 1 commit")
+		}
+		if _, err := os.Stat(filepath.Join(repoDir, "goals", "self-prod", "certification.json")); err == nil {
+			t.Fatal("must not write certification.json on self-audit rejection")
+		}
+		if _, err := os.Stat(filepath.Join(repoDir, "goals", "self-prod", "verification.json")); err == nil {
+			t.Fatal("must not write verification.json on self-audit rejection")
+		}
+	})
+
+	t.Run("same_session_alias_spoofing_rejected_before_stage1", func(t *testing.T) {
+		repoDir, evRel, headBefore := setupClaimedRepo(t, "self-sess", true)
+		_, err := executeGoalsCommitFull(ui, repoDir, []string{"commit", "self-sess"}, "feat: impl", goalsCommitOptions{
+			NoBuild:      true,
+			EvidenceFile: evRel,
+			Agent:        "fake-reviewer",
+			SessionID:    "sess-1",
+		})
+		if err == nil || !strings.Contains(err.Error(), "self-audit prohibited") {
+			t.Fatalf("expected session-bleed self-audit prohibited, got: %v", err)
+		}
+		headAfterOut, _ := exec.Command("git", "-C", repoDir, "rev-parse", "HEAD").Output()
+		if strings.TrimSpace(string(headAfterOut)) != headBefore {
+			t.Fatalf("preflight session-bleed rejection must not create Stage 1 commit")
+		}
+		if _, err := os.Stat(filepath.Join(repoDir, "goals", "self-sess", "certification.json")); err == nil {
+			t.Fatal("must not write certification.json on session-bleed rejection")
+		}
+		if _, err := os.Stat(filepath.Join(repoDir, "goals", "self-sess", "verification.json")); err == nil {
+			t.Fatal("must not write verification.json on session-bleed rejection")
+		}
+	})
+
+	t.Run("missing_evidence_file_rejected_before_stage1", func(t *testing.T) {
+		repoDir, _, headBefore := setupClaimedRepo(t, "missing-ev", true)
+		_, err := executeGoalsCommitFull(ui, repoDir, []string{"commit", "missing-ev"}, "feat: impl", goalsCommitOptions{
+			NoBuild:      true,
+			EvidenceFile: "goals/missing-ev/does-not-exist.md",
+			Agent:        "verifier",
+			SessionID:    "sess-2",
+		})
+		if err == nil || !strings.Contains(err.Error(), "evidence file not found") {
+			t.Fatalf("expected evidence file not found error, got: %v", err)
+		}
+		headAfterOut, _ := exec.Command("git", "-C", repoDir, "rev-parse", "HEAD").Output()
+		if strings.TrimSpace(string(headAfterOut)) != headBefore {
+			t.Fatalf("missing evidence file must fail fast before Stage 1 commit")
+		}
+		if _, err := os.Stat(filepath.Join(repoDir, "goals", "missing-ev", "certification.json")); err == nil {
+			t.Fatal("must not write certification.json on missing evidence")
+		}
+		if _, err := os.Stat(filepath.Join(repoDir, "goals", "missing-ev", "verification.json")); err == nil {
+			t.Fatal("must not write verification.json on missing evidence")
+		}
+	})
+
+	t.Run("invalid_markdown_evidence_fails_without_receipts_or_stage2", func(t *testing.T) {
+		repoDir, evRel, _ := setupClaimedRepo(t, "bad-ev", false)
+		_, err := executeGoalsCommitFull(ui, repoDir, []string{"commit", "bad-ev"}, "feat: impl", goalsCommitOptions{
+			NoBuild:      true,
+			EvidenceFile: evRel,
+			Agent:        "verifier",
+			SessionID:    "sess-2",
+		})
+		if err == nil || !strings.Contains(err.Error(), "certification failed") {
+			t.Fatalf("expected certification failure on invalid evidence, got: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(repoDir, "goals", "bad-ev", "certification.json")); err == nil {
+			t.Fatal("must not write certification.json on invalid evidence")
+		}
+		if _, err := os.Stat(filepath.Join(repoDir, "goals", "bad-ev", "verification.json")); err == nil {
+			t.Fatal("must not write verification.json on invalid evidence")
+		}
+	})
 }

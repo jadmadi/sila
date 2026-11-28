@@ -2,6 +2,7 @@ package store
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -137,5 +138,80 @@ func TestSweepWorkspaceRubbish(t *testing.T) {
 	}
 	if _, err := os.Stat(canary); !os.IsNotExist(err) {
 		t.Fatalf("canary remains: %v", err)
+	}
+}
+
+func TestSweepOrphanSidecarsSkipsLiveDatabase(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "sila.db")
+	if err := os.WriteFile(dbPath, []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sila.db-wal", "sila.db-shm", "sila.db.sync.flock"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("live"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := sweepOrphanSidecars(dbPath, false); n != 0 {
+		t.Fatalf("live database sidecars removed: %d", n)
+	}
+	for _, name := range []string{"sila.db-wal", "sila.db-shm", "sila.db.sync.flock"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("live sidecar %s was removed: %v", name, err)
+		}
+	}
+}
+
+func TestSweepOrphanSidecarsRemovesFreeOrphans(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "sila.db")
+	for _, name := range []string{"sila.db-wal", "sila.db-shm", "sila.db.sync.flock"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("orphan"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, reclaimed := sweepOrphanSidecars(dbPath, false)
+	if n != 3 || reclaimed == 0 {
+		t.Fatalf("removed=%d reclaimed=%d, want 3 and non-zero", n, reclaimed)
+	}
+	for _, name := range []string{"sila.db-wal", "sila.db-shm", "sila.db.sync.flock"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("orphan %s remains: %v", name, err)
+		}
+	}
+}
+
+func TestSweepOrphanSidecarsSkipsHeldFlock(t *testing.T) {
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("flock not installed")
+	}
+	dir := t.TempDir()
+	flockPath := filepath.Join(dir, "sila.db.sync.flock")
+	if err := os.WriteFile(flockPath, []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("flock", flockPath, "sleep", "5")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if err := exec.Command("flock", "-n", flockPath, "true").Run(); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("could not observe the held flock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, _ := sweepOrphanSidecars(filepath.Join(dir, "sila.db"), false); n != 0 {
+		t.Fatalf("held flock was removed: %d", n)
+	}
+	if _, err := os.Stat(flockPath); err != nil {
+		t.Fatalf("held flock missing: %v", err)
 	}
 }

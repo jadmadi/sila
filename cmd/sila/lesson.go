@@ -80,10 +80,34 @@ func runLesson(ui render.UI, dbPath, project, agent, files, cause, fix, tags, si
 	}
 
 	visibility := writeVisibility
+	var ttlSeconds int64
 	filteredArgs := args[:0]
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if strings.HasPrefix(a, "--charter=") {
+			continue
+		}
+		if strings.HasPrefix(a, "--ttl=") {
+			ttlSec, tErr := store.ParseTTLSeconds(strings.TrimPrefix(a, "--ttl="))
+			if tErr != nil {
+				fmt.Fprintf(os.Stderr, "sila lesson: %v\n", tErr)
+				os.Exit(2)
+			}
+			ttlSeconds = ttlSec
+			continue
+		}
+		if a == "--ttl" {
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "sila lesson: --ttl requires a duration or seconds")
+				os.Exit(2)
+			}
+			i++
+			ttlSec, tErr := store.ParseTTLSeconds(args[i])
+			if tErr != nil {
+				fmt.Fprintf(os.Stderr, "sila lesson: %v\n", tErr)
+				os.Exit(2)
+			}
+			ttlSeconds = ttlSec
 			continue
 		}
 		if strings.HasPrefix(a, "--visibility=") {
@@ -293,12 +317,12 @@ func runLesson(ui render.UI, dbPath, project, agent, files, cause, fix, tags, si
 		}
 		project, agent = charter.ProjectID, charter.OriginRole()
 		fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "lesson", visibility, store.Provenance{
-			SessionRef: charter.ParentSessionID, OriginRole: charter.OriginRole(),
+			SessionRef: charter.ParentSessionID, OriginRole: charter.OriginRole(), TTLSeconds: ttlSeconds,
 		})
 	} else if sessionRef := resolveWriteSession(project); sessionRef != "" {
-		fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "lesson", visibility, store.Provenance{SessionRef: sessionRef})
+		fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "lesson", visibility, store.Provenance{SessionRef: sessionRef, TTLSeconds: ttlSeconds})
 	} else {
-		fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "lesson", visibility, store.Provenance{})
+		fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "lesson", visibility, store.Provenance{TTLSeconds: ttlSeconds})
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila: %v\n", err)

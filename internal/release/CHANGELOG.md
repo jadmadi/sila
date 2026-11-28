@@ -7,11 +7,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-28
+
+### Upgrade Notes
+- Upgrading from `v1.0.2`: restart the daemon (`sila daemon restart`), run `sila hook install && sila gate install`, and preview `sila goals reverify --all --shared-only --dry-run` (see `docs/migration-v1.2.md` and `docs/releases/v1.2.0.md`).
+
+### Added
+- Diff-scoped `sila gate pre-push`, `commit-msg` memory sentry, linked-worktree `<git-common-dir>/sila` charters and locks, atomic `sila goals commit --evidence`, `stale_by_reason` + `sila goals reverify --shared-only`, `sila check`, memory freshness (migration 55), project-first `recall`/`reconcile`, six-field agent briefs, two-round reviewer cap, justfile gate checks, goal archiving, and Cloudflare MCP companion servers.
+- Safe daemon restart: `sila daemon restart` and `sila restart` stop the local daemon, wait for exit, and start a new one on the same socket and store, with `--json`, `--dry-run`, and a verified-PID `--force`.
+- Context-aware recall packs: `sila recall --task` and `--context-file` assemble a bounded `recall-pack/v1`; `prime_context` carries the same pack over MCP.
+
 ### Changed
 - The public release preflight uses `./build.sh --check --public`; the private-only goal-receipt tests are excluded and documented in `docs/release-preflight.md`.
 
-### Added
-- Context-aware recall packs: `sila recall --task` and `--context-file` assemble a bounded `recall-pack/v1`; `prime_context` carries the same pack over MCP.
+### Fixed
+- Stripped `GIT_INDEX_FILE`/`GIT_DIR` from child gate test environments, isolated `TestRunPreflightEvalMCPTool`, made `bwrap_test.go` hermetic inside `/tmp` sandboxes, raised `build.sh` deliverable probe timeout to 5m, and added `(mtime, size)` loader stat caching plus 64 MiB WAL truncation.
 
 ## [1.0.3-preflight-test] - 2026-11-13
 

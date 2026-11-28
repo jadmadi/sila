@@ -113,6 +113,9 @@ func (a *DefaultVictoryAuditor) AuditVictory(cm *Crewmate) (*VictoryAuditResult,
 	return res, nil
 }
 
+// DefaultMaxReviewRetries is the hard reviewer/verifier fix-loop ceiling.
+const DefaultMaxReviewRetries = 2
+
 // SentinelConfig configures dual-cron intervals and bounded retries.
 type SentinelConfig struct {
 	LivenessInterval time.Duration `json:"liveness_interval"`
@@ -126,7 +129,7 @@ func DefaultSentinelConfig() SentinelConfig {
 	return SentinelConfig{
 		LivenessInterval: 5 * time.Second,
 		AuditorInterval:  30 * time.Second,
-		MaxRetries:       3,
+		MaxRetries:       DefaultMaxReviewRetries,
 		AuditorAgent:     "victory-auditor",
 	}
 }
@@ -153,7 +156,7 @@ type SentinelOrchestrator struct {
 // NewSentinelOrchestrator constructs a Sentinel supervisor.
 func NewSentinelOrchestrator(mgr *CrewManager, config SentinelConfig, auditor VictoryAuditor) *SentinelOrchestrator {
 	if config.MaxRetries <= 0 {
-		config.MaxRetries = 3
+		config.MaxRetries = DefaultMaxReviewRetries
 	}
 	if config.LivenessInterval <= 0 {
 		config.LivenessInterval = 5 * time.Second
@@ -220,9 +223,16 @@ func (s *SentinelOrchestrator) RunPass() (*SentinelReport, error) {
 				}
 				if cm.RetryCount >= maxRetries {
 					report.HaltedRunaway++
-					cm.Status = StatusFailed
+					cm.Status = StatusGateFailed
 					cm.ErrorMsg = fmt.Sprintf("halted runaway recursion: victory audit failed %d times (max retries: %d). Errors: %s",
 						cm.RetryCount, maxRetries, strings.Join(auditRes.Errors, "; "))
+					cm.Escalation = &EscalationReport{
+						Round:        cm.RetryCount,
+						MaxRounds:    maxRetries,
+						FailedChecks: append([]string{}, auditRes.Errors...),
+						NextAction:   "human review required: resolve the listed failed checks before another agent round",
+						EscalatedAt:  time.Now().UTC(),
+					}
 				} else {
 					cm.Status = StatusRunning
 					cm.ErrorMsg = fmt.Sprintf("victory audit rejected (%s), retry %d/%d: %s",

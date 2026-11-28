@@ -48,8 +48,10 @@ Roadmap, Governance & Multi-Agent:
   crew                      [spawn|list|status|kill]               First Mate crew orchestrator: tmux sessions with zero-token supervision
   worktree                  [create|list|clean|run]                Disposable Git worktree sandboxes with context seeding & gates
   man                       [topic] [--search=<term>] [--json]     Read the embedded manual pages
-  daemon                    start|stop|status [--foreground] [--socket=<path>]
+  daemon                    start|stop|restart|status [--foreground] [--socket=<path>]
                             Run the local Unix-socket daemon with one store and a proxied MCP path
+  restart                   [--socket=<path>] [--dry-run] [--force] [--json]
+                            Restart the local sila daemon through its socket and pid file
   commits                   [--since=<dur>] [--json] | show <sha>  Commit-to-session receipts from the local store
   digest                    [--activity] [--since=24h]             Multi-agent activity digest & session ledger for AI coding agents
   benchmark                 [--min-sessions=N] [--toon]            Cross-agent empirical scorecard: grounding rate & goal attribution
@@ -68,6 +70,8 @@ Personas, Audits & Skill Authoring:
                                                      Manage standalone Go plugins and tools
 
 Quality Gates, Verification & Health:
+  check                           [--full] [--no-sync] [--strict] [--json] [--toon]
+                                  Run gate checks, facts verification, and bounded sync in one command
   gate                            [pipeline|install|coverage]       Local quality gate pipeline: pre-commit/pre-push & sentries
   doctor                          [--repair] [--edge] [--skills]    End-to-end SQLite integrity, index sync, skill bloat & test audit
   verify                          [<project>] [--dry-run] [--json]  Re-verify referenced files on disk and detect stale claims

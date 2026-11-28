@@ -21,6 +21,7 @@ type GoalCharter struct {
 	GoalSlug       string        `json:"goal_slug"`
 	Agent          string        `json:"agent"`
 	SessionID      string        `json:"session_id,omitempty"`
+	WorktreePath   string        `json:"worktree_path,omitempty"`
 	AllowPaths     []string      `json:"allow_paths"`     // Canonical repo-relative paths authorized for mutation
 	DenyPaths      []string      `json:"deny_paths"`      // Inviolable boundary paths (e.g. "research/*", "worker/*")
 	RequiredChecks []string      `json:"required_checks"` // Deterministic pre-completion validation commands
@@ -52,12 +53,12 @@ var DefaultInviolableDenyPaths = []string{
 
 // CharterDir returns the filesystem directory storing goal charters.
 func CharterDir(rootDir string) string {
-	return filepath.Join(resolveGoalsRootDir(rootDir), ".sila", "charters")
+	return filepath.Join(ResolveSharedSilaStateDir(rootDir), "charters")
 }
 
 // LockDir returns the filesystem directory storing POSIX flock files.
 func LockDir(rootDir string) string {
-	return filepath.Join(resolveGoalsRootDir(rootDir), ".sila", "locks")
+	return filepath.Join(ResolveSharedSilaStateDir(rootDir), "locks")
 }
 
 // CharterPath returns the canonical JSON path for a goal charter.
@@ -140,8 +141,10 @@ func matchCharterPathDirect(p, pat string) bool {
 	if p == pat {
 		return true
 	}
-	patClean := strings.TrimSuffix(pat, "/*")
+	patClean := strings.TrimSuffix(pat, "/**")
+	patClean = strings.TrimSuffix(patClean, "/*")
 	patClean = strings.TrimSuffix(patClean, "*")
+	patClean = strings.TrimSuffix(patClean, "/")
 	if patClean != "" {
 		if p == patClean || strings.HasPrefix(p, patClean+"/") {
 			return true
@@ -164,7 +167,9 @@ func IsSharedLedgerFile(path string) bool {
 	if strings.HasPrefix(normNoCli, ".sila/") || strings.HasPrefix(normNoCli, ".git/") {
 		return true
 	}
-	return false
+	// Documentation files are shared by every goal that ships a change: they
+	// must never deny a claim or trip a cross-charter collision.
+	return IsSharedDocPath(norm)
 }
 
 // ChartersOverlap returns all normalized paths in c1 that intersect with c2.
@@ -175,11 +180,11 @@ func ChartersOverlap(c1, c2 *GoalCharter) []string {
 	var overlaps []string
 	seen := make(map[string]bool)
 	for _, p1 := range c1.AllowPaths {
-		if IsSharedLedgerFile(p1) {
+		if IsSharedLedgerFile(p1) || IsSharedDocPath(p1) {
 			continue
 		}
 		for _, p2 := range c2.AllowPaths {
-			if IsSharedLedgerFile(p2) {
+			if IsSharedLedgerFile(p2) || IsSharedDocPath(p2) {
 				continue
 			}
 			if MatchCharterPath(p1, p2) || MatchCharterPath(p2, p1) || PathsOverlap(p1, p2) {
@@ -240,77 +245,46 @@ func CreateCharter(rootDir, slug, agent, sessionID string, allowPaths, denyPaths
 		}
 	}
 
-	// 3. Fallback: if no allow paths provided, inspect facts.md contracts and goal.md files_to_touch
+	// 3. Fallback: if no allow paths provided, seed strictly from goal.md Files to Touch
+	// and work-package.json edit/create paths (never auto-scraping facts.md prose).
 	if len(finalAllow) == 0 {
 		goalDir := filepath.Join(resolveGoalsRootDir(rootDir), "goals", slug)
-
-		// 3a. Extract contract paths from facts.md
-		if factsData, err := os.ReadFile(filepath.Join(goalDir, "facts.md")); err == nil {
-			factsPaths := ExtractFactsContractPaths(string(factsData))
-			for _, fp := range factsPaths {
-				norm := NormalizeGoalPath(fp)
-				if norm != "" && !allowSet[norm] {
-					denied := false
-					for _, d := range finalDeny {
-						if MatchCharterPath(norm, d) {
-							denied = true
-							break
-						}
-					}
-					if !denied {
-						allowSet[norm] = true
-						finalAllow = append(finalAllow, norm)
-					}
+		addSeedPath := func(raw string) {
+			norm := NormalizeGoalPath(raw)
+			if norm == "" || allowSet[norm] {
+				return
+			}
+			for _, d := range finalDeny {
+				if MatchCharterPath(norm, d) {
+					return
 				}
 			}
+			allowSet[norm] = true
+			finalAllow = append(finalAllow, norm)
 		}
 
-		// 3b. Extract candidate files from goal.md files_to_touch
+		// 3a. Extract candidate files from goal.md explicit Files to Touch / files_to_touch
 		if data, err := os.ReadFile(filepath.Join(goalDir, "goal.md")); err == nil {
 			_, _, _, _, _, candidateFiles, _ := parseGoalMetadata(string(data))
 			for _, cf := range candidateFiles {
-				norm := NormalizeGoalPath(cf)
-				if norm != "" && !allowSet[norm] {
-					// Check against deny paths
-					denied := false
-					for _, d := range finalDeny {
-						if MatchCharterPath(norm, d) {
-							denied = true
-							break
-						}
-					}
-					if !denied {
-						allowSet[norm] = true
-						finalAllow = append(finalAllow, norm)
-					}
-				}
+				addSeedPath(cf)
 			}
 		}
 
-		// 3c. Extract edit/create paths from work-package.json
+		// 3b. Extract edit/create paths from work-package.json
 		if wp, err := LoadWorkPackage(resolveGoalsRootDir(rootDir), slug); err == nil && wp != nil {
 			for _, t := range wp.Tasks {
-				for _, p := range append(t.Files.Edit, t.Files.Create...) {
-					norm := NormalizeGoalPath(p)
-					if norm != "" && !allowSet[norm] {
-						denied := false
-						for _, d := range finalDeny {
-							if MatchCharterPath(norm, d) {
-								denied = true
-								break
-							}
-						}
-						if !denied {
-							allowSet[norm] = true
-							finalAllow = append(finalAllow, norm)
-						}
-					}
+				for _, p := range t.Files.Edit {
+					addSeedPath(p)
+				}
+				for _, p := range t.Files.Create {
+					addSeedPath(p)
 				}
 			}
 		}
 
 		// Always allow goal self-package directory
-		goalSelf := filepath.Join("goals", slug) + "/*"
+		goalSelf := filepath.ToSlash(filepath.Join("goals", slug)) + "/*"
 		if !allowSet[goalSelf] {
 			allowSet[goalSelf] = true
 			finalAllow = append(finalAllow, goalSelf)
@@ -337,6 +311,7 @@ func CreateCharter(rootDir, slug, agent, sessionID string, allowPaths, denyPaths
 		GoalSlug:       slug,
 		Agent:          strings.TrimPrefix(agent, "@"),
 		SessionID:      sessionID,
+		WorktreePath:   canonicalWorktreePath(rootDir),
 		AllowPaths:     finalAllow,
 		DenyPaths:      finalDeny,
 		RequiredChecks: requiredChecks,
@@ -347,7 +322,8 @@ func CreateCharter(rootDir, slug, agent, sessionID string, allowPaths, denyPaths
 	return charter, nil
 }
 
-// SaveCharter atomically persists a charter to .sila/charters/<slug>.json.
+// SaveCharter atomically persists a charter to <git-common-dir>/sila/charters/<slug>.json
+// (or .sila/charters/<slug>.json outside git repositories).
 func SaveCharter(rootDir string, c *GoalCharter) error {
 	if c == nil || c.GoalSlug == "" {
 		return fmt.Errorf("invalid charter: missing goal slug")
@@ -358,10 +334,19 @@ func SaveCharter(rootDir string, c *GoalCharter) error {
 	if err != nil {
 		return fmt.Errorf("marshal charter: %w", err)
 	}
-	return AtomicWriteFile(path, data, 0644)
+	if err := AtomicWriteFile(path, data, 0644); err != nil {
+		return err
+	}
+	legacyDir := filepath.Join(resolveGoalsRootDir(rootDir), ".sila", "charters")
+	if legacyDir != CharterDir(rootDir) {
+		if fi, statErr := os.Stat(legacyDir); statErr == nil && fi.IsDir() {
+			_ = AtomicWriteFile(filepath.Join(legacyDir, c.GoalSlug+".json"), data, 0644)
+		}
+	}
+	return nil
 }
 
-// LoadCharter loads a charter from .sila/charters/<slug>.json.
+// LoadCharter loads a charter from CharterDir (falling back to legacy .sila/charters).
 func LoadCharter(rootDir, slug string) (*GoalCharter, error) {
 	if slug == "" {
 		return nil, fmt.Errorf("missing goal slug")
@@ -369,7 +354,19 @@ func LoadCharter(rootDir, slug string) (*GoalCharter, error) {
 	path := CharterPath(rootDir, slug)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		if os.IsNotExist(err) {
+			legacyPath := filepath.Join(resolveGoalsRootDir(rootDir), ".sila", "charters", slug+".json")
+			if legacyPath != path {
+				if legacyData, lErr := os.ReadFile(legacyPath); lErr == nil {
+					data = legacyData
+					path = legacyPath
+					err = nil
+				}
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	var c GoalCharter
 	if err := json.Unmarshal(data, &c); err != nil {
@@ -398,42 +395,63 @@ func RenewCharter(rootDir, slug string) error {
 	return SaveCharter(rootDir, charter)
 }
 
-// RemoveCharter removes the charter JSON and flock file for a goal.
+// RemoveCharter removes the charter JSON, flock file, legacy charter copy, and shared claim mirror for a goal.
 func RemoveCharter(rootDir, slug string) error {
 	if slug == "" {
 		return nil
 	}
 	_ = os.Remove(CharterPath(rootDir, slug))
 	_ = os.Remove(LockFilePath(rootDir, slug))
+	legacyPath := filepath.Join(resolveGoalsRootDir(rootDir), ".sila", "charters", slug+".json")
+	if legacyPath != CharterPath(rootDir, slug) {
+		_ = os.Remove(legacyPath)
+	}
+	RemoveSharedClaim(rootDir, slug)
 	return nil
 }
 
-// ListActiveCharters returns all active, non-expired charters in .sila/charters/.
+// ListActiveCharters returns all active, non-expired charters in CharterDir
+// (plus any legacy worktree-local .sila/charters entries when distinct).
 func ListActiveCharters(rootDir string) ([]*GoalCharter, error) {
 	dir := CharterDir(rootDir)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
+	dirs := []string{dir}
+	legacyDir := filepath.Join(resolveGoalsRootDir(rootDir), ".sila", "charters")
+	if legacyDir != dir {
+		if _, err := os.Stat(legacyDir); err == nil {
+			dirs = append(dirs, legacyDir)
 		}
-		return nil, err
 	}
+
 	var list []*GoalCharter
+	seen := make(map[string]bool)
 	now := time.Now().UTC()
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
+	for _, d := range dirs {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
 		}
-		slug := strings.TrimSuffix(e.Name(), ".json")
-		c, err := LoadCharter(rootDir, slug)
-		if err != nil || c == nil {
-			continue
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			slug := strings.TrimSuffix(e.Name(), ".json")
+			if seen[slug] {
+				continue
+			}
+			c, err := LoadCharter(rootDir, slug)
+			if err != nil || c == nil {
+				continue
+			}
+			// Skip expired charters
+			if c.MaxDuration > 0 && !c.CreatedAt.IsZero() && now.Sub(c.CreatedAt) > c.MaxDuration {
+				continue
+			}
+			seen[slug] = true
+			list = append(list, c)
 		}
-		// Skip expired charters
-		if c.MaxDuration > 0 && !c.CreatedAt.IsZero() && now.Sub(c.CreatedAt) > c.MaxDuration {
-			continue
-		}
-		list = append(list, c)
 	}
 	return list, nil
 }
@@ -582,17 +600,86 @@ func RunCharterPreCommitAudit(cwd string) (clean bool, err error) {
 	if len(staged) == 0 {
 		return true, nil
 	}
+	envSlug := strings.TrimSpace(os.Getenv("SILA_ACTIVE_GOAL"))
 	for _, c := range activeCharters {
-		if err := ValidateStagedFilesAgainstCharter(c, staged); err != nil {
-			return false, err
+		isOwn := (envSlug != "" && c.GoalSlug == envSlug) ||
+			(c.WorktreePath != "" && SameWorktreePath(c.WorktreePath, cwd)) ||
+			(c.WorktreePath == "" && len(activeCharters) == 1)
+		if isOwn {
+			if err := ValidateStagedFilesAgainstCharter(c, staged); err != nil {
+				return false, err
+			}
+		} else {
+			if err := ValidateStagedFilesNoCollisionWithCharter(c, staged); err != nil {
+				return false, err
+			}
 		}
 	}
 	return true, nil
 }
 
+// knownContractFileExts restricts extension-only contract tokens (without "/") to real
+// file extensions so dotted Go identifiers such as "handoff.deferred" are never treated as paths.
+var knownContractFileExts = map[string]bool{
+	".bash":  true,
+	".c":     true,
+	".cfg":   true,
+	".cjs":   true,
+	".conf":  true,
+	".css":   true,
+	".csv":   true,
+	".env":   true,
+	".go":    true,
+	".h":     true,
+	".html":  true,
+	".ini":   true,
+	".js":    true,
+	".json":  true,
+	".jsonc": true,
+	".jsx":   true,
+	".lock":  true,
+	".md":    true,
+	".mdx":   true,
+	".mjs":   true,
+	".mod":   true,
+	".proto": true,
+	".py":    true,
+	".rs":    true,
+	".rst":   true,
+	".sh":    true,
+	".sql":   true,
+	".sum":   true,
+	".svg":   true,
+	".toml":  true,
+	".ts":    true,
+	".tsx":   true,
+	".txt":   true,
+	".xml":   true,
+	".yaml":  true,
+	".yml":   true,
+	".zsh":   true,
+}
+
+// knownRootContractFiles lists extensionless or dotfile root paths allowed in contract sections.
+var knownRootContractFiles = map[string]bool{
+	".dockerignore":  true,
+	".editorconfig":  true,
+	".env":           true,
+	".gitattributes": true,
+	".gitignore":     true,
+	"dockerfile":     true,
+	"go.mod":         true,
+	"go.sum":         true,
+	"justfile":       true,
+	"license":        true,
+	"makefile":       true,
+	"procfile":       true,
+}
+
 // ExtractFactsContractPaths parses the contents of a facts.md document and extracts
-// file paths declared under the "File & Interface Contracts" or "File Contracts" section.
-// It recognizes bullet lists, backticked file tokens, and comma-separated path items.
+// file paths declared strictly under the "File & Interface Contracts" or "File Contracts" section.
+// It rejects expression punctuation and dotted identifiers (such as handoff.deferred) and does
+// not scan unrelated prose outside the dedicated contracts section.
 func ExtractFactsContractPaths(factsContent string) []string {
 	var paths []string
 	if strings.TrimSpace(factsContent) == "" {
@@ -602,26 +689,32 @@ func ExtractFactsContractPaths(factsContent string) []string {
 	seen := make(map[string]bool)
 	addPath := func(raw string) {
 		clean := strings.TrimSpace(raw)
-		clean = strings.Trim(clean, "`'\",;:()")
+		clean = strings.Trim(clean, "`'\"")
+		clean = strings.TrimRight(clean, ",;")
+		if len(clean) > 1 && strings.HasSuffix(clean, ".") && !strings.HasSuffix(clean, "..") {
+			clean = strings.TrimSuffix(clean, ".")
+		}
 		if clean == "" {
 			return
 		}
-		// Skip URLs
+		// Reject whitespace and code/expression punctuation such as calls, indexes, assignments, or URLs.
+		if strings.ContainsAny(clean, " \t\n\r()[]=:{}<>") {
+			return
+		}
 		if strings.HasPrefix(clean, "http://") || strings.HasPrefix(clean, "https://") {
 			return
 		}
-		// Must look like a path: has directory separator or known extension
-		ext := filepath.Ext(clean)
+		// Require a path separator, a known file extension, or a known root filename.
 		hasSep := strings.Contains(clean, "/")
-		if !hasSep && ext == "" {
-			return
-		}
-		// Skip natural language fragments or lines containing whitespace
-		if strings.ContainsAny(clean, " \t\n") {
+		ext := strings.ToLower(filepath.Ext(clean))
+		if !hasSep && !knownContractFileExts[ext] && !knownRootContractFiles[strings.ToLower(clean)] {
 			return
 		}
 		norm := NormalizeGoalPath(clean)
-		if norm != "" && !seen[norm] {
+		if norm == "" || norm == "." || norm == ".." {
+			return
+		}
+		if !seen[norm] {
 			seen[norm] = true
 			paths = append(paths, norm)
 		}
@@ -648,6 +741,9 @@ func ExtractFactsContractPaths(factsContent string) []string {
 			if len(matches) > 0 {
 				for _, m := range matches {
 					if len(m) >= 2 {
+						if strings.ContainsAny(m[1], "()[]=:{}<>") {
+							continue
+						}
 						parts := strings.Split(m[1], ",")
 						for _, p := range parts {
 							addPath(p)
@@ -661,21 +757,6 @@ func ExtractFactsContractPaths(factsContent string) []string {
 					parts := strings.Fields(bullet)
 					for _, p := range parts {
 						addPath(p)
-					}
-				}
-			}
-		}
-	}
-
-	// Fallback: If no paths found in dedicated section, look across document
-	if len(paths) == 0 {
-		for _, line := range lines {
-			low := strings.ToLower(line)
-			if strings.Contains(low, "contract") || strings.Contains(low, "files") {
-				matches := reBacktick.FindAllStringSubmatch(line, -1)
-				for _, m := range matches {
-					if len(m) >= 2 {
-						addPath(m[1])
 					}
 				}
 			}

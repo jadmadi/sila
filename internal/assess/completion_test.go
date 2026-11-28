@@ -2,7 +2,9 @@ package assess
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jadmadi/sila/internal/goals"
@@ -253,5 +255,242 @@ func TestAuditBlastRadius_GlobAllowPaths(t *testing.T) {
 	res := AuditBlastRadius(tempDir, slug, []string{"AGENTS.md", ".gitignore", "tests/test_telemetry_helpers.py", "goals/sila-onboarding/evidence.md"})
 	if !res.Passed {
 		t.Fatalf("expected glob allow_paths to pass AuditBlastRadius, got leaks: %v", res.CollateralLeaks)
+	}
+}
+
+func TestReconcileRequirements_GlobsAndDirectoryPrefixes(t *testing.T) {
+	tests := []struct {
+		name        string
+		goalMD      string
+		setupFiles  []string
+		setupDirs   []string
+		wantPassed  bool
+		wantMissing []string
+	}{
+		{
+			name: "matching glob and directory prefixes with and without trailing slash pass",
+			goalMD: `# Goal: Glob and Prefix Support
+
+## Files to Touch
+- goals/*/verification.json
+- internal/goals/
+- internal/assess
+- pkg/feature.go
+`,
+			setupFiles: []string{
+				"goals/alpha/verification.json",
+				"pkg/feature.go",
+			},
+			setupDirs: []string{
+				"internal/goals",
+				"internal/assess",
+			},
+			wantPassed:  true,
+			wantMissing: nil,
+		},
+		{
+			name: "unmatched glob and missing literal file both fail",
+			goalMD: `# Goal: Missing Targets
+
+## Files to Touch
+- does-not-exist/*/file.json
+- internal/missing.go
+`,
+			wantPassed: false,
+			wantMissing: []string{
+				"does-not-exist/*/file.json",
+				"internal/missing.go",
+			},
+		},
+		{
+			name: "missing directory prefix and file-with-trailing-slash both fail",
+			goalMD: `# Goal: Missing Dir Prefix
+
+## Files to Touch
+- internal/missing-dir/
+- pkg/feature.go/
+`,
+			setupFiles: []string{
+				"pkg/feature.go",
+			},
+			wantPassed: false,
+			wantMissing: []string{
+				"internal/missing-dir",
+				"pkg/feature.go",
+			},
+		},
+		{
+			name: "frontmatter files_to_touch recognized when section absent and prose ignored",
+			goalMD: `---
+title: Frontmatter Goal
+files_to_touch:
+  - goals/*/verification.json # glob entry
+  - internal/goals/
+---
+# Goal: Frontmatter Goal
+
+## Goal Description
+Mentions ` + "`handoff.deferred`" + ` and ` + "`isDeferredHandoff(mw.Handoff`" + ` in prose.
+`,
+			setupFiles: []string{
+				"goals/beta/verification.json",
+			},
+			setupDirs: []string{
+				"internal/goals",
+			},
+			wantPassed:  true,
+			wantMissing: nil,
+		},
+		{
+			name: "frontmatter inline files_to_touch array recognized",
+			goalMD: `---
+files_to_touch: ["goals/*/verification.json", "internal/goals/"]
+---
+# Goal: Inline Frontmatter
+`,
+			setupFiles: []string{
+				"goals/gamma/verification.json",
+			},
+			setupDirs: []string{
+				"internal/goals",
+			},
+			wantPassed:  true,
+			wantMissing: nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			slug := "test-reconcile-glob"
+			goalDir := filepath.Join(tempDir, "goals", slug)
+			if err := os.MkdirAll(goalDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range tc.setupDirs {
+				if err := os.MkdirAll(filepath.Join(tempDir, d), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, f := range tc.setupFiles {
+				full := filepath.Join(tempDir, f)
+				if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+					t.Fatal(err)
+				}
+				content := "package pkg\n\nfunc Live() int { return 1 }\n"
+				if filepath.Ext(f) != ".go" {
+					content = "{}\n"
+				}
+				if err := os.WriteFile(full, []byte(content), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(tc.goalMD), 0644); err != nil {
+				t.Fatal(err)
+			}
+
+			res := ReconcileRequirements(tempDir, slug, nil)
+			if res.Passed != tc.wantPassed {
+				t.Fatalf("ReconcileRequirements() Passed = %v, want %v (missing=%v, details=%v)",
+					res.Passed, tc.wantPassed, res.MissingTouchedFiles, res.Details)
+			}
+			if !slices.Equal(res.MissingTouchedFiles, tc.wantMissing) {
+				t.Errorf("MissingTouchedFiles = %v, want %v", res.MissingTouchedFiles, tc.wantMissing)
+			}
+		})
+	}
+}
+
+func TestReconcileRequirements_StagedDeletionGlobMatch(t *testing.T) {
+	tempDir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = tempDir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	runGit("init")
+	verPath := filepath.Join(tempDir, "goals", "retired", "verification.json")
+	if err := os.MkdirAll(filepath.Dir(verPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verPath, []byte("{}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "goals/retired/verification.json")
+	runGit("commit", "-m", "initial")
+
+	// Stage deletion of the only file matching the glob.
+	runGit("rm", "goals/retired/verification.json")
+
+	slug := "staged-del-glob"
+	goalDir := filepath.Join(tempDir, "goals", slug)
+	if err := os.MkdirAll(goalDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	goalMD := "# Goal: Staged Deletion Glob\n\n## Files to Touch\n- goals/*/verification.json\n"
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goalMD), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := ReconcileRequirements(tempDir, slug, nil)
+	if !res.Passed || len(res.MissingTouchedFiles) != 0 {
+		t.Fatalf("expected staged deletion matching glob to pass, got passed=%v missing=%v", res.Passed, res.MissingTouchedFiles)
+	}
+}
+
+func TestAuditBlastRadius_SharedLedgerAndProjectJSONCAllowed(t *testing.T) {
+	tempDir := t.TempDir()
+	goalSlug := "shared-ledger-parity"
+	goalDir := filepath.Join(tempDir, "goals", goalSlug)
+	if err := os.MkdirAll(goalDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	goalMd := `# Goal: Shared Ledger Parity
+
+## Files to Touch
+- internal/core/handler.go
+`
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goalMd), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	allowedFiles := []string{
+		"internal/core/handler.go",
+		"goals/README.md",
+		"internal/release/CHANGELOG.md",
+		"docs/reference.md",
+		"project.jsonc",
+		"CHANGELOG.md",
+	}
+	passRes := AuditBlastRadius(tempDir, goalSlug, allowedFiles)
+	if !passRes.Passed || len(passRes.CollateralLeaks) != 0 {
+		t.Fatalf("expected shared ledger files and project.jsonc to pass AuditBlastRadius, got passed=%v leaks=%v details=%s",
+			passRes.Passed, passRes.CollateralLeaks, passRes.Details)
+	}
+
+	unauthorizedFiles := []string{
+		"internal/core/handler.go",
+		"goals/README.md",
+		"worker/unauthorized.ts",
+		"internal/other/leak.go",
+	}
+	failRes := AuditBlastRadius(tempDir, goalSlug, unauthorizedFiles)
+	if failRes.Passed {
+		t.Fatalf("expected unauthorized source files to fail AuditBlastRadius")
+	}
+	wantLeaks := []string{"worker/unauthorized.ts", "internal/other/leak.go"}
+	if !slices.Equal(failRes.CollateralLeaks, wantLeaks) {
+		t.Fatalf("CollateralLeaks = %v, want %v", failRes.CollateralLeaks, wantLeaks)
 	}
 }

@@ -113,6 +113,11 @@ type Fact struct {
 	ByteStart int64  `json:"byte_start"`
 	ByteEnd   int64  `json:"byte_end"`
 	SourceRef string `json:"source_ref,omitempty"`
+
+	// Freshness metadata (Migration 55)
+	HeadSHA    string `json:"head_sha,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	TTLSeconds int64  `json:"ttl_seconds,omitempty"`
 }
 
 // Provenance returns the structured provenance metadata for this fact.
@@ -449,8 +454,8 @@ func (f Fact) IsCase() bool {
 	return strings.HasPrefix(claimLower, "case:") || strings.Contains(claimLower, "\ncase:")
 }
 
-const selectFactsFields = `id, project_id, claim, confidence, verified, file_refs_exist, repo_files, tools, session_ref, first_seen, promoted_at, refs_checked_at, distilled, distill_status, kind, review_status, origin_role, quoted, fact_hash, prev_hash, compacted_at, supersedes_id, access_count, last_accessed_at, distinct_tools, tier, salience, is_stale, byte_start, byte_end, source_ref, disputed_by, stale_reason, scope_key, valid_from, valid_until, maturity_tier, maturity_score, recurrence_count, auto_promoted, visibility`
-const selectFactsPrefixed = `f.id, f.project_id, f.claim, f.confidence, f.verified, f.file_refs_exist, f.repo_files, f.tools, f.session_ref, f.first_seen, f.promoted_at, f.refs_checked_at, f.distilled, f.distill_status, f.kind, f.review_status, f.origin_role, f.quoted, f.fact_hash, f.prev_hash, f.compacted_at, f.supersedes_id, f.access_count, f.last_accessed_at, f.distinct_tools, f.tier, f.salience, f.is_stale, f.byte_start, f.byte_end, f.source_ref, f.disputed_by, f.stale_reason, f.scope_key, f.valid_from, f.valid_until, f.maturity_tier, f.maturity_score, f.recurrence_count, f.auto_promoted, f.visibility`
+const selectFactsFields = `id, project_id, claim, confidence, verified, file_refs_exist, repo_files, tools, session_ref, first_seen, promoted_at, refs_checked_at, distilled, distill_status, kind, review_status, origin_role, quoted, fact_hash, prev_hash, compacted_at, supersedes_id, access_count, last_accessed_at, distinct_tools, tier, salience, is_stale, byte_start, byte_end, source_ref, disputed_by, stale_reason, scope_key, valid_from, valid_until, maturity_tier, maturity_score, recurrence_count, auto_promoted, visibility, head_sha, branch, ttl_seconds`
+const selectFactsPrefixed = `f.id, f.project_id, f.claim, f.confidence, f.verified, f.file_refs_exist, f.repo_files, f.tools, f.session_ref, f.first_seen, f.promoted_at, f.refs_checked_at, f.distilled, f.distill_status, f.kind, f.review_status, f.origin_role, f.quoted, f.fact_hash, f.prev_hash, f.compacted_at, f.supersedes_id, f.access_count, f.last_accessed_at, f.distinct_tools, f.tier, f.salience, f.is_stale, f.byte_start, f.byte_end, f.source_ref, f.disputed_by, f.stale_reason, f.scope_key, f.valid_from, f.valid_until, f.maturity_tier, f.maturity_score, f.recurrence_count, f.auto_promoted, f.visibility, f.head_sha, f.branch, f.ttl_seconds`
 
 // ErrFactConflict indicates an attempt to modify the immutable hashed claim or kind of an existing hashed fact.
 var ErrFactConflict = errors.New("fact conflict")
@@ -469,7 +474,7 @@ func scanFact(rows *sql.Rows) (Fact, error) {
 		&f.ByteStart, &f.ByteEnd, &f.SourceRef,
 		&f.DisputedBy, &f.StaleReason, &f.ScopeKey, &f.ValidFrom, &f.ValidUntil,
 		&f.MaturityTier, &f.MaturityScore, &f.RecurrenceCount, &f.AutoPromoted,
-		&f.Visibility,
+		&f.Visibility, &f.HeadSHA, &f.Branch, &f.TTLSeconds,
 	); err != nil {
 		return f, err
 	}

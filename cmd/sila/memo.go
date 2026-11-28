@@ -28,6 +28,7 @@ type memoOptions struct {
 	validUntil       string
 	visibility       string
 	expectedRevision string
+	ttlSeconds       int64
 }
 
 type memoListEntry struct {
@@ -80,6 +81,25 @@ func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts 
 			opts.validFrom = strings.TrimSpace(strings.TrimPrefix(a, "--valid-from="))
 		case strings.HasPrefix(a, "--valid-until="):
 			opts.validUntil = strings.TrimSpace(strings.TrimPrefix(a, "--valid-until="))
+		case strings.HasPrefix(a, "--ttl="):
+			ttlSec, err := store.ParseTTLSeconds(strings.TrimPrefix(a, "--ttl="))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "sila memo: %v\n", err)
+				os.Exit(2)
+			}
+			opts.ttlSeconds = ttlSec
+		case a == "--ttl":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "sila memo: --ttl requires a duration or seconds (e.g. 24h, 7d)")
+				os.Exit(2)
+			}
+			i++
+			ttlSec, err := store.ParseTTLSeconds(args[i])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "sila memo: %v\n", err)
+				os.Exit(2)
+			}
+			opts.ttlSeconds = ttlSec
 		case strings.HasPrefix(a, "--supersede="):
 			opts.supersedes = strings.TrimSpace(strings.TrimPrefix(a, "--supersede="))
 		case strings.HasPrefix(a, "--supersedes="):
@@ -375,12 +395,12 @@ func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts 
 			}
 			project, agent = charter.ProjectID, charter.OriginRole()
 			fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "", opts.visibility, store.Provenance{
-				SessionRef: charter.ParentSessionID, OriginRole: charter.OriginRole(),
+				SessionRef: charter.ParentSessionID, OriginRole: charter.OriginRole(), TTLSeconds: opts.ttlSeconds,
 			})
 		} else if sessionRef := resolveWriteSession(project); sessionRef != "" {
-			fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "", opts.visibility, store.Provenance{SessionRef: sessionRef})
+			fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "", opts.visibility, store.Provenance{SessionRef: sessionRef, TTLSeconds: opts.ttlSeconds})
 		} else {
-			fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "", opts.visibility, store.Provenance{})
+			fact, err = st.InsertMemoWithProvenanceAndVisibility(project, content, agent, cwd, fileList, "", opts.visibility, store.Provenance{TTLSeconds: opts.ttlSeconds})
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sila: %v\n", err)

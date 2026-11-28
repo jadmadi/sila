@@ -41,7 +41,7 @@ type VerificationRecord struct {
 	GoalSlug     string      `json:"goal_slug"`
 	Level        string      `json:"level"`
 	Outcome      string      `json:"outcome"`
-	Method       string      `json:"method"` // audit | evidence | reanchor
+	Method       string      `json:"method"` // audit | evidence | reanchor | rebind_shared
 	SpecHash     string      `json:"spec_hash"`
 	Subject      Subject     `json:"subject"`
 	Environment  Environment `json:"environment"`
@@ -126,8 +126,12 @@ func GoalSpecHash(rootDir, slug string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		norm := normalizeText(data)
+		if name == "facts.md" {
+			norm = []byte(StripGitPinPointsSection(string(norm)))
+		}
 		h.Write([]byte(name + "\x00"))
-		h.Write([]byte(normalizeText(data)))
+		h.Write(norm)
 		h.Write([]byte("\n"))
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -160,6 +164,27 @@ func DeclaredTouchPaths(rootDir, slug string) ([]string, error) {
 	return out, nil
 }
 
+// GoalPackageSubjectPaths returns the goal package files that bind a goal whose
+// declared touch paths are internal-only. Internal artifacts (certification,
+// verification, audit receipts) are intentionally excluded so writing them
+// never invalidates the subject.
+func GoalPackageSubjectPaths(rootDir, slug string) ([]string, error) {
+	slug = filepath.Clean(slug)
+	if slug == "" || slug == "." || strings.Contains(slug, "..") {
+		return nil, fmt.Errorf("invalid goal slug %q", slug)
+	}
+	dir := filepath.Join(resolveGoalsRootDir(rootDir), "goals", slug)
+	var out []string
+	for _, name := range []string{"goal.md", "facts.md", "plan.md"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			out = append(out, filepath.ToSlash(filepath.Join("goals", slug, name)))
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // nonSubstantivePaths change with every release and must not invalidate a
 // verification. They are excluded from the subject even when declared.
 var nonSubstantivePaths = map[string]bool{
@@ -167,6 +192,57 @@ var nonSubstantivePaths = map[string]bool{
 	"CHANGELOG.md":                  true,
 	"project.jsonc":                 true,
 	"internal/release/CHANGELOG.md": true,
+}
+
+func normalizeVerificationPath(path string) string {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return ""
+	}
+	p = strings.ReplaceAll(p, "\\", "/")
+	p = filepath.ToSlash(filepath.Clean(p))
+	p = strings.TrimPrefix(p, "./")
+	if p == "" || p == "." {
+		return ""
+	}
+	return p
+}
+
+func isDependencyManifestPath(norm string) bool {
+	trimmed := strings.TrimPrefix(norm, "cli/")
+	switch trimmed {
+	case "go.mod", "go.sum", "go.work", "go.work.sum":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsSharedRebindablePath reports whether path is a shared dependency manifest,
+// non-substantive release note, or shared documentation file eligible for
+// shared-only verification rebinding. Go source files and goal specs are never
+// rebindable.
+func IsSharedRebindablePath(path string) bool {
+	norm := normalizeVerificationPath(path)
+	if norm == "" {
+		return false
+	}
+	trimmed := strings.TrimPrefix(norm, "cli/")
+	if strings.HasSuffix(strings.ToLower(trimmed), ".go") {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(trimmed))
+	switch base {
+	case "goal.md", "facts.md", "plan.md":
+		return false
+	}
+	if strings.HasPrefix(trimmed, "goals/") && base != "readme.md" && base != "goals_log.md" {
+		return false
+	}
+	if isDependencyManifestPath(trimmed) || nonSubstantivePaths[trimmed] || IsSharedDocPath(trimmed) {
+		return true
+	}
+	return false
 }
 
 // HashSubject hashes the declared paths plus dependency files at HEAD. When
@@ -262,15 +338,25 @@ func isGoalArtifact(rel string) bool {
 	return false
 }
 
+func isGoalFactsMarkdownPath(rel string) bool {
+	norm := strings.TrimPrefix(normalizeVerificationPath(rel), "cli/")
+	parts := strings.Split(norm, "/")
+	return len(parts) == 3 && parts[0] == "goals" && parts[1] != "" && parts[2] == "facts.md"
+}
+
 func hashRepoFile(root, rel string) (string, error) {
-	if data, err := exec.Command("git", "-C", root, "show", "HEAD:"+rel).Output(); err == nil {
-		return hashBytes(normalizeText(data)), nil
-	}
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	data, err := exec.Command("git", "-C", root, "show", "HEAD:"+rel).Output()
 	if err != nil {
-		return "", err
+		data, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			return "", err
+		}
 	}
-	return hashBytes(normalizeText(data)), nil
+	norm := normalizeText(data)
+	if isGoalFactsMarkdownPath(rel) {
+		norm = []byte(StripGitPinPointsSection(string(norm)))
+	}
+	return hashBytes(norm), nil
 }
 
 func hashBytes(b []byte) string {
@@ -364,6 +450,14 @@ func RecordVerification(rootDir, slug, level, method string) (*VerificationRecor
 		return nil, err
 	}
 	if len(paths) == 0 {
+		// Registry-only goals declare no external files. Bind the package
+		// source instead so the certification still proves what it covered.
+		paths, err = GoalPackageSubjectPaths(rootDir, slug)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(paths) == 0 {
 		return nil, fmt.Errorf("goal %q declares no Files To Touch; cannot bind content", slug)
 	}
 	spec, err := GoalSpecHash(rootDir, slug)
@@ -423,4 +517,74 @@ func Reverify(rootDir, slug string) (*VerificationRecord, error) {
 		return nil, err
 	}
 	return rec, nil
+}
+
+// RebindSharedFiles updates an existing verification record's subject hash when
+// and only when every drifted path is a shared rebindable path and the goal
+// spec hash is unchanged. Any substantive source or spec drift fails closed
+// without mutating verification.json.
+func RebindSharedFiles(rootDir, slug string) (*VerificationRecord, error) {
+	rec, _, err := rebindSharedFiles(rootDir, slug, false)
+	return rec, err
+}
+
+// PreviewRebindSharedFiles validates whether slug is eligible for shared-file
+// rebinding and returns the candidate record and drifted shared paths without
+// modifying verification.json on disk.
+func PreviewRebindSharedFiles(rootDir, slug string) (*VerificationRecord, []string, error) {
+	return rebindSharedFiles(rootDir, slug, true)
+}
+
+func rebindSharedFiles(rootDir, slug string, dryRun bool) (*VerificationRecord, []string, error) {
+	rec, err := LoadVerification(rootDir, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rec == nil {
+		return nil, nil, fmt.Errorf("goal %q has no verification record to rebind", slug)
+	}
+	spec, err := GoalSpecHash(rootDir, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	if spec != rec.SpecHash {
+		return nil, nil, fmt.Errorf("refusing to rebind %q: spec hash changed (%s)", slug, StateStaleSpec)
+	}
+	paths := make([]string, 0, len(rec.Subject.Paths))
+	for _, p := range rec.Subject.Paths {
+		paths = append(paths, p.Path)
+	}
+	curSubj, err := HashSubject(rootDir, paths)
+	if err != nil {
+		return nil, nil, err
+	}
+	changed := diffSubject(rec.Subject, curSubj)
+	if len(changed) == 0 {
+		return nil, nil, fmt.Errorf("refusing to rebind %q: content is unchanged (use reverify)", slug)
+	}
+	var nonShared []string
+	for _, p := range changed {
+		if !IsSharedRebindablePath(p) {
+			nonShared = append(nonShared, p)
+		}
+	}
+	if len(nonShared) > 0 {
+		return nil, nil, fmt.Errorf("refusing to rebind %q: non-shared path(s) changed (%s)", slug, strings.Join(nonShared, ", "))
+	}
+	prevData, err := json.Marshal(rec)
+	if err != nil {
+		return nil, nil, err
+	}
+	updated := *rec
+	updated.PreviousHash = hashBytes(prevData)
+	updated.Subject = curSubj
+	updated.Method = "rebind_shared"
+	updated.VerifiedAt = time.Now().UTC().Truncate(time.Second)
+	updated.Environment = CaptureEnvironment()
+	if !dryRun {
+		if err := SaveVerification(rootDir, slug, &updated); err != nil {
+			return nil, nil, err
+		}
+	}
+	return &updated, changed, nil
 }

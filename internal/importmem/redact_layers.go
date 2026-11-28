@@ -1,6 +1,7 @@
 package importmem
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"regexp"
@@ -65,6 +66,42 @@ var (
 	jwtRE          = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
 	pemRE          = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`)
 )
+
+// namedSecretPattern pairs a stable diagnostic name with a fail-closed rule.
+// Error messages cite the name and line, never the matched value.
+type namedSecretPattern struct {
+	Name    string
+	Pattern *regexp.Regexp
+}
+
+var residualSecretPatterns = []namedSecretPattern{
+	{Name: "github_token", Pattern: regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`)},
+	{Name: "github_pat", Pattern: regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}\b`)},
+	{Name: "aws_access_key", Pattern: regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
+	{Name: "api_key", Pattern: regexp.MustCompile(`\bsk-[A-Za-z0-9]{20,}\b`)},
+	{Name: "jwt", Pattern: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
+	{Name: "private_key", Pattern: regexp.MustCompile(`-----` + `BEGIN [A-Z ]*PRIVATE KEY-----`)},
+	{Name: "bearer_token", Pattern: regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9_.\-]{20,}\b`)},
+}
+
+// residualLayerPatterns names the layers re-checked after redaction.
+var residualLayerPatterns = []namedSecretPattern{
+	{Name: "dsn_password", Pattern: dsnPasswordRE},
+	{Name: "password_kv", Pattern: passwordKVRE},
+	{Name: "secret_put", Pattern: secretPutRE},
+	{Name: "assignment", Pattern: assignmentRE},
+	{Name: "jwt", Pattern: jwtRE},
+	{Name: "pem", Pattern: pemRE},
+}
+
+// firstMatchLine returns the 1-based line of the first match in text.
+func firstMatchLine(text string, re *regexp.Regexp) (int, bool) {
+	loc := re.FindStringIndex(text)
+	if loc == nil {
+		return 0, false
+	}
+	return 1 + strings.Count(text[:loc[0]], "\n"), true
+}
 
 const (
 	maskToken       = "[REDACTED_SECRET]"
@@ -261,26 +298,49 @@ func (r *Redactor) Redact(text, repoRoot string) (result RedactionResult, err er
 	if strings.TrimSpace(text) != "" && strings.TrimSpace(clean) == "" {
 		return RedactionResult{Counts: counts, Rules: ruleCounts}, &ImportError{Code: CodeRedactionFailed, Message: "redaction produced empty content"}
 	}
-	for _, re := range residualSecretREs {
-		if re.MatchString(clean) {
-			return RedactionResult{Counts: counts, Rules: ruleCounts}, &ImportError{Code: CodeRedactionFailed, Message: "known secret pattern survived redaction"}
-		}
+	if err := residualSecretError(clean); err != nil {
+		return RedactionResult{Counts: counts, Rules: ruleCounts}, err
 	}
-	if r.residualLayers(clean) > 0 || (testDetector != nil && testDetector(clean)) {
+	if err := r.residualLayerError(clean); err != nil {
+		return RedactionResult{Counts: counts, Rules: ruleCounts}, err
+	}
+	if testDetector != nil && testDetector(clean) {
 		return RedactionResult{Counts: counts, Rules: ruleCounts}, &ImportError{Code: CodeRedactionFailed, Message: "REDACTION_INCOMPLETE"}
 	}
 	return RedactionResult{Text: clean, Counts: counts, Rules: ruleCounts}, nil
 }
 
-// residualLayers counts layer 2 to 7 matches left after redaction (layer 9).
-func (r *Redactor) residualLayers(text string) int {
-	remaining := 0
-	for _, re := range []*regexp.Regexp{dsnPasswordRE, passwordKVRE, secretPutRE, assignmentRE, jwtRE, pemRE} {
-		for _, match := range re.FindAllString(text, -1) {
-			if !secretMarkerRE.MatchString(match) {
-				remaining++
-			}
+// residualSecretError reports the first surviving secret pattern by stable rule
+// name and 1-based line. It never echoes the matched value.
+func residualSecretError(text string) error {
+	for _, pat := range residualSecretPatterns {
+		if line, ok := firstMatchLine(text, pat.Pattern); ok {
+			return &ImportError{Code: CodeRedactionFailed, Message: fmt.Sprintf("known secret pattern survived redaction (rule=%s line=%d)", pat.Name, line)}
 		}
 	}
-	return remaining
+	return nil
+}
+
+// residualLayerError reports the first surviving redaction layer by stable
+// layer name and 1-based line. It never echoes the matched value.
+func (r *Redactor) residualLayerError(text string) error {
+	name, line, found := r.firstResidualLayer(text)
+	if !found {
+		return nil
+	}
+	return &ImportError{Code: CodeRedactionFailed, Message: fmt.Sprintf("REDACTION_INCOMPLETE (layer=%s line=%d)", name, line)}
+}
+
+// firstResidualLayer returns the named layer and 1-based line of the first
+// post-redaction match.
+func (r *Redactor) firstResidualLayer(text string) (string, int, bool) {
+	for _, pat := range residualLayerPatterns {
+		for _, loc := range pat.Pattern.FindAllStringIndex(text, -1) {
+			if secretMarkerRE.MatchString(text[loc[0]:loc[1]]) {
+				continue
+			}
+			return pat.Name, 1 + strings.Count(text[:loc[0]], "\n"), true
+		}
+	}
+	return "", 0, false
 }

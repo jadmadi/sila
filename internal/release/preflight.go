@@ -143,7 +143,7 @@ func RunPreflight(opts PreflightOptions) (ScorecardReport, error) {
 
 	// 10. Goal Verification Levels (content-bound L2 after the cutoff)
 	t0 = time.Now()
-	goalRes := checkGoalVerificationLevels(repoDir)
+	goalRes := checkGoalVerificationLevels(repoDir, opts.AllowDirty)
 	goalRes.DurationMs = time.Since(t0).Milliseconds()
 	checks = append(checks, goalRes)
 
@@ -742,7 +742,7 @@ func verificationLevelRank(level string) int {
 // checkGoalVerificationLevels enforces the content-bound L2 policy. Goals
 // created after the cutoff must be verified at L2 or above; earlier goals are
 // reported as unbound warnings, never promoted.
-func checkGoalVerificationLevels(repoDir string) CheckResult {
+func checkGoalVerificationLevels(repoDir string, allowDirty bool) CheckResult {
 	name := "Goal Verification Levels"
 	category := "Lifecycle & Evidence"
 
@@ -826,6 +826,14 @@ func checkGoalVerificationLevels(repoDir string) CheckResult {
 			len(offenders), GoalVerificationCutoff, strings.Join(shown, ", "))
 		if len(offenders) > limit {
 			detail += fmt.Sprintf(" and %d more", len(offenders)-limit)
+		}
+		// Content-bound receipts hash the committed content. While the worktree
+		// is dirty, the pending commit cannot be in HEAD yet, so a stale receipt
+		// is expected rather than a release blocker. The clean-tree release gate
+		// still fails closed.
+		if allowDirty {
+			return CheckResult{Name: name, Category: category, Status: StatusWarn,
+				Detail: detail + " (uncommitted worktree: re-audit after committing)"}
 		}
 		return CheckResult{Name: name, Category: category, Status: StatusFail, Detail: detail}
 	case gated > 0:

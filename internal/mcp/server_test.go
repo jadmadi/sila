@@ -1435,8 +1435,8 @@ weight: 1.0
 ---
 `), 0644)
 
-	// Call run_preflight_eval over JSON-RPC with explicit mock
-	req := fmt.Sprintf(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"run_preflight_eval","arguments":{"eval_dir":%q,"harness":"mock"}}}`, tmpDir)
+	// Call run_preflight_eval over JSON-RPC with explicit mock and isolated project dir
+	req := fmt.Sprintf(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"run_preflight_eval","arguments":{"eval_dir":%q,"project":%q,"harness":"mock"}}}`, tmpDir, tmpDir)
 	in := strings.NewReader(req + "\n")
 	var out bytes.Buffer
 	srv := NewServer(st, in, &out)
@@ -1473,6 +1473,15 @@ weight: 1.0
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Replace default test_runner (`go test ./...`) grader to prevent recursive repo tests in /tmp.
+	failContractFile := filepath.Join(failCaseDir, "graders", "sila_contract.md")
+	_ = os.WriteFile(failContractFile, []byte(`---
+type: sila_contract
+action: command
+command: "false"
+weight: 1.0
+---
+`), 0644)
 	badGrader := filepath.Join(failCaseDir, "graders", "output_check.md")
 	_ = os.WriteFile(badGrader, []byte(`---
 type: regex
@@ -1482,7 +1491,7 @@ pattern: "CANNOT_POSSIBLY_MATCH_RANDOM_TOKEN_12345"
 weight: 2.0
 ---
 `), 0644)
-	reqFail := fmt.Sprintf(`{"jsonrpc":"2.0","id":991,"method":"tools/call","params":{"name":"run_preflight_eval","arguments":{"eval_dir":%q,"harness":"mock"}}}`, failCaseDir)
+	reqFail := fmt.Sprintf(`{"jsonrpc":"2.0","id":991,"method":"tools/call","params":{"name":"run_preflight_eval","arguments":{"eval_dir":%q,"project":%q,"harness":"mock"}}}`, failCaseDir, tmpDir)
 	inFail := strings.NewReader(reqFail + "\n")
 	var outFail bytes.Buffer
 	srvFail := NewServer(st, inFail, &outFail)

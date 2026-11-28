@@ -11,6 +11,7 @@ cards
 case
 ccli
 changelog
+check
 clean
 cloud
 commits
@@ -60,6 +61,7 @@ reconcile_drift
 release
 reportcard
 reports
+restart
 resume
 safe-delete
 save_handoff

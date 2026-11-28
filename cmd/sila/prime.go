@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jadmadi/sila/internal/agents"
 	"github.com/jadmadi/sila/internal/config"
 	"github.com/jadmadi/sila/internal/daemon"
 	"github.com/jadmadi/sila/internal/dream"
@@ -19,6 +20,27 @@ import (
 	"github.com/jadmadi/sila/internal/render"
 	"github.com/jadmadi/sila/internal/store"
 )
+
+// ensurePrimeInstructionAlias keeps AGENTS.md and CLAUDE.md a single source of
+// truth before the briefing is rendered. A link failure is reported on stderr
+// and never blocks priming.
+func ensurePrimeInstructionAlias(cwd string) {
+	if strings.TrimSpace(cwd) == "" {
+		return
+	}
+	action, err := agents.EnsureInstructionAlias(cwd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila prime: instruction alias: %v\n", err)
+		return
+	}
+	switch action {
+	case "drift":
+		fmt.Fprintln(os.Stderr, "sila prime: AGENTS.md and CLAUDE.md are separate regular files; run 'sila agents sync --replace' to unify them")
+	case "":
+	default:
+		fmt.Fprintf(os.Stderr, "sila prime: linked %s\n", action)
+	}
+}
 
 func openMCPStore(dbPath string) (*store.Store, error) {
 	return store.Open(dbPath)
@@ -109,6 +131,7 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 	defer st.Close()
 
 	cwd, _ := os.Getwd()
+	ensurePrimeInstructionAlias(cwd)
 	defer release.SyncSoakDailyIfDue(cwd, dbPath)
 	defer ensureDaemonRunning(dbPath)
 	maxTokensStr := opts.MaxTokensStr

@@ -33,6 +33,7 @@
       "worktree",
       "man",
       "daemon",
+      "restart",
       "commits",
       "digest",
       "benchmark",
@@ -45,6 +46,7 @@
       "audit",
       "skill",
       "plugins",
+      "check",
       "gate",
       "doctor",
       "verify",
@@ -97,6 +99,7 @@
       "cards",
       "case",
       "changelog",
+      "check",
       "clean",
       "cloud",
       "commits",
@@ -151,6 +154,7 @@
       "release",
       "reportcard",
       "reports",
+      "restart",
       "resume",
       "salam",
       "search",
@@ -173,14 +177,14 @@
     ],
     "missing_commands": null,
     "modes_covered": {
-      "help": 76,
+      "help": 78,
       "human": 16,
       "json": 3,
       "json-envelope": 2,
       "porcelain": 1,
       "toon": 1
     },
-    "total_surfaces": 99,
+    "total_surfaces": 101,
     "golden_surfaces": 32
   },
   "goldens": [

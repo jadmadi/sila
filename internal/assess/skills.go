@@ -43,17 +43,20 @@ type ActiveToolReport struct {
 
 // SkillBloatAudit contains the full analytical evaluation of MCP tools and skills.
 type SkillBloatAudit struct {
-	AuditPeriod      time.Duration       `json:"audit_period"`
-	AuditPeriodDays  int                 `json:"audit_period_days"`
-	TotalRegistered  int                 `json:"total_registered"`
-	ActiveCount      int                 `json:"active_count"`
-	DormantCount     int                 `json:"dormant_count"`
-	WastedTokensTurn int                 `json:"wasted_tokens_per_turn"`
-	ProjectID        string              `json:"project_id,omitempty"`
-	RegisteredTools  []RegisteredTool    `json:"registered_tools"`
-	DormantTools     []DormantToolReport `json:"dormant_tools"`
-	ActiveTools      []ActiveToolReport  `json:"active_tools"`
-	Recommendations  []string            `json:"recommendations"`
+	AuditPeriod          time.Duration       `json:"audit_period"`
+	AuditPeriodDays      int                 `json:"audit_period_days"`
+	TotalRegistered      int                 `json:"total_registered"`
+	ActiveCount          int                 `json:"active_count"`
+	DormantCount         int                 `json:"dormant_count"`
+	WastedTokensTurn     int                 `json:"wasted_tokens_per_turn"`
+	ProjectID            string              `json:"project_id,omitempty"`
+	RegisteredTools      []RegisteredTool    `json:"registered_tools"`
+	DormantTools         []DormantToolReport `json:"dormant_tools"`
+	ActiveTools          []ActiveToolReport  `json:"active_tools"`
+	Recommendations      []string            `json:"recommendations"`
+	Profile              string              `json:"profile,omitempty"`
+	ActiveProfileDormant int                 `json:"active_profile_dormant"`
+	CatalogDormant       int                 `json:"catalog_dormant"`
 }
 
 // AuditOptions configures the skill bloat auditor.
@@ -241,9 +244,13 @@ func AuditSkillBloat(ctx context.Context, st *store.Store, opts AuditOptions) (*
 	// Track server-level dormancy
 	serverDormantCount := make(map[string]int)
 	serverTotalCount := make(map[string]int)
+	serverSource := make(map[string]string)
 
 	for _, rt := range registered {
 		serverTotalCount[rt.ServerName]++
+		if _, ok := serverSource[rt.ServerName]; !ok {
+			serverSource[rt.ServerName] = rt.SourceConfig
+		}
 		toolLower := strings.ToLower(rt.ToolName)
 
 		// Check if invoked under tool name, or mcp prefix
@@ -285,6 +292,9 @@ func AuditSkillBloat(ctx context.Context, st *store.Store, opts AuditOptions) (*
 
 			rec := fmt.Sprintf("Tool %q (server %q) was registered in %s but never called in the last %d days. Consider disabling it to save ~%d tokens/turn.",
 				rt.ToolName, rt.ServerName, rt.SourceConfig, days, rt.EstimatedTokens)
+			if suggestion := ExternalServerSuggestion(rt.ServerName, rt.SourceConfig); suggestion != "" {
+				rec += " " + suggestion
+			}
 
 			dormant = append(dormant, DormantToolReport{
 				ServerName:      rt.ServerName,
@@ -320,6 +330,9 @@ func AuditSkillBloat(ctx context.Context, st *store.Store, opts AuditOptions) (*
 		} else if dormCount > 0 {
 			recs = append(recs, fmt.Sprintf("Server %q has %d/%d dormant tools (%d%% unused). Consider lazy-loading or pruning unused tools.", srv, dormCount, total, (dormCount*100)/total))
 		}
+		if suggestion := ExternalServerSuggestion(srv, serverSource[srv]); suggestion != "" {
+			recs = append(recs, fmt.Sprintf("Server %q: %s", srv, suggestion))
+		}
 	}
 
 	if len(dormant) == 0 {
@@ -341,4 +354,19 @@ func AuditSkillBloat(ctx context.Context, st *store.Store, opts AuditOptions) (*
 		ActiveTools:      active,
 		Recommendations:  recs,
 	}, nil
+}
+
+// ExternalServerSuggestion returns a copy-paste remove command for a dormant
+// external MCP server, or a scope hint for a language server such as gopls.
+func ExternalServerSuggestion(server, source string) string {
+	server = strings.TrimSpace(server)
+	source = strings.TrimSpace(source)
+	if server == "" || server == "sila" || source == "" || strings.HasPrefix(source, "builtin/") {
+		return ""
+	}
+	if server == "gopls" {
+		return "Keep gopls for Go repositories; scope it to Go projects instead of removing it."
+	}
+	return fmt.Sprintf("Remove it from %s: jq 'del(.mcpServers[\"%s\"])' %s > %s.tmp && mv %s.tmp %s",
+		source, server, source, source, source, source)
 }

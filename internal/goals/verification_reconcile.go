@@ -161,6 +161,128 @@ func ReverifyAll(rootDir string) (*ReanchorReport, error) {
 	return rep, nil
 }
 
+func isAgentRulePath(norm string) bool {
+	trimmed := strings.TrimPrefix(norm, "cli/")
+	base := filepath.Base(trimmed)
+	if base == "AGENTS.md" || base == "CLAUDE.md" || base == "GEMINI.md" {
+		return true
+	}
+	return strings.HasPrefix(trimmed, ".cursor/rules/")
+}
+
+func isSharedDocsReasonPath(norm string) bool {
+	trimmed := strings.TrimPrefix(norm, "cli/")
+	if strings.HasSuffix(strings.ToLower(trimmed), ".go") {
+		return false
+	}
+	return IsSharedDocPath(trimmed) || nonSubstantivePaths[trimmed] || strings.HasPrefix(trimmed, "docs/")
+}
+
+// ClassifyStaleReason maps a goal's drifted subject paths into a stable
+// canonical bucket so bulk shared-surface updates stay separate from
+// substantive source drift.
+func ClassifyStaleReason(changedPaths []string) string {
+	allDep, allDocs, allAgent, allShared := true, true, true, true
+	hasCLI, hasGoalsEngine := false, false
+	seen := 0
+	for _, raw := range changedPaths {
+		p := normalizeVerificationPath(raw)
+		if p == "" {
+			continue
+		}
+		seen++
+		trimmed := strings.TrimPrefix(p, "cli/")
+		isDep := isDependencyManifestPath(trimmed)
+		isDoc := isSharedDocsReasonPath(trimmed)
+		isAgent := isAgentRulePath(trimmed)
+		if !isDep {
+			allDep = false
+		}
+		if !isDoc {
+			allDocs = false
+		}
+		if !isAgent {
+			allAgent = false
+		}
+		if !isDep && !isDoc && !isAgent {
+			allShared = false
+		}
+		if strings.HasPrefix(trimmed, "cmd/sila/") {
+			hasCLI = true
+		}
+		if strings.HasPrefix(trimmed, "internal/goals/") {
+			hasGoalsEngine = true
+		}
+	}
+	if seen == 0 {
+		return "spec"
+	}
+	switch {
+	case allDep:
+		return "dependency"
+	case allDocs:
+		return "docs"
+	case allAgent:
+		return "agent_rules"
+	case allShared:
+		return "shared_surface"
+	case hasCLI:
+		return "cli_surface"
+	case hasGoalsEngine:
+		return "goals_engine"
+	default:
+		return "source"
+	}
+}
+
+// RebindSharedFilesAll rebinds every implemented goal whose verification drift
+// is strictly limited to shared rebindable files and refuses the rest without
+// mutating them.
+func RebindSharedFilesAll(rootDir string) (*ReanchorReport, error) {
+	return rebindSharedFilesAll(rootDir, false)
+}
+
+// RebindSharedFilesAllDryRun previews which implemented goals qualify for
+// shared-file rebinding without mutating any verification.json files.
+func RebindSharedFilesAllDryRun(rootDir string) (*ReanchorReport, error) {
+	return rebindSharedFilesAll(rootDir, true)
+}
+
+func rebindSharedFilesAll(rootDir string, dryRun bool) (*ReanchorReport, error) {
+	audit, err := ScanGoals(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	root := resolveGoalsRootDir(rootDir)
+	rep := &ReanchorReport{Goals: []ReanchorOutcome{}}
+	for _, g := range audit.Goals {
+		if g.Status != "implemented" {
+			continue
+		}
+		rep.Total++
+		out := ReanchorOutcome{Slug: g.Slug}
+		_, changed, err := rebindSharedFiles(root, g.Slug, dryRun)
+		if err != nil {
+			out.State = "refused"
+			out.Reason = err.Error()
+			rep.Refused++
+		} else {
+			if dryRun {
+				out.State = "would_rebind"
+				out.Reanchored = false
+			} else {
+				out.State = StateVerified
+				out.Reanchored = true
+			}
+			out.Reason = "rebind_shared: " + strings.Join(changed, ", ")
+			rep.Reanchored++
+		}
+		rep.Goals = append(rep.Goals, out)
+	}
+	sort.Slice(rep.Goals, func(i, j int) bool { return rep.Goals[i].Slug < rep.Goals[j].Slug })
+	return rep, nil
+}
+
 // AuditQueueVersion is the resumable batch-audit ledger schema.
 const AuditQueueVersion = "sila/verification-audit-queue/v1"
 

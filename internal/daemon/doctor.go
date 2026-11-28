@@ -23,11 +23,13 @@ type Proc struct {
 
 // MCPDoctorOptions configures the MCP-aware doctor.
 type MCPDoctorOptions struct {
-	SocketPath string
-	Home       string
-	DryRun     bool
-	Repair     bool
-	Processes  []Proc
+	SocketPath   string
+	Home         string
+	DryRun       bool
+	Repair       bool
+	RestartStale bool
+	Force        bool
+	Processes    []Proc
 }
 
 // MCPDoctorCheck is one health check result.
@@ -126,6 +128,25 @@ func RunMCPDoctor(opts MCPDoctorOptions) *MCPDoctorReport {
 		}
 	}
 
+	stale := staleMCPActions(processes)
+	if len(stale) == 0 {
+		report.add("stale", "pass", "no stale sila mcp processes")
+	} else {
+		report.add("stale", "warn", fmt.Sprintf("%d stale sila mcp process(es)", len(stale)))
+		for _, proc := range stale {
+			if !opts.RestartStale || !opts.Force || opts.DryRun {
+				report.Actions = append(report.Actions, fmt.Sprintf("would terminate stale pid %d (%s)", proc.PID, proc.Exe))
+				continue
+			}
+			if err := terminateProcess(proc.PID); err != nil {
+				report.Actions = append(report.Actions, fmt.Sprintf("failed to terminate stale pid %d: %v", proc.PID, err))
+				continue
+			}
+			report.Actions = append(report.Actions, fmt.Sprintf("terminated stale pid %d", proc.PID))
+			report.Repaired = true
+		}
+	}
+
 	cache := store.CheckMCPClientCache(opts.Home, store.DefaultContinuityToolCount)
 	status := "pass"
 	if string(cache.Status) == "fail" || string(cache.Status) == "warn" {
@@ -163,6 +184,32 @@ func orphanedMCPProcesses(processes []Proc) []Proc {
 		}
 	}
 	return orphans
+}
+
+// staleMCPActions returns verified sila mcp processes whose executable was
+// replaced. It never includes PID 1, the current process, foreign UIDs, or
+// non-sila commands.
+func staleMCPActions(processes []Proc) []Proc {
+	var stale []Proc
+	for _, proc := range processes {
+		if proc.PID <= 1 || proc.PID == os.Getpid() || proc.UID != os.Getuid() {
+			continue
+		}
+		if !strings.HasPrefix(filepath.Base(proc.Exe), "sila") || !strings.HasSuffix(proc.Exe, " (deleted)") {
+			continue
+		}
+		hasMCP := false
+		for _, arg := range proc.Args[1:] {
+			if arg == "mcp" {
+				hasMCP = true
+				break
+			}
+		}
+		if hasMCP {
+			stale = append(stale, proc)
+		}
+	}
+	return stale
 }
 
 func waitForExit(pid int, budget time.Duration) bool {

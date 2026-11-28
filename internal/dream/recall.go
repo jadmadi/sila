@@ -13,28 +13,31 @@ import (
 
 // RecallHit is one prior resolution found across projects.
 type RecallHit struct {
-	Kind        string  `json:"kind"` // lesson | fact | transcript
-	ID          string  `json:"id"`
-	MemoryID    string  `json:"memory_id,omitempty"`
-	ProjectID   string  `json:"project_id,omitempty"`
-	Tool        string  `json:"tool,omitempty"`
-	Role        string  `json:"role,omitempty"`
-	Timestamp   string  `json:"timestamp,omitempty"`
-	Symptom     string  `json:"symptom,omitempty"`
-	Cause       string  `json:"cause,omitempty"`
-	Fix         string  `json:"fix,omitempty"`
-	Resolution  string  `json:"resolution"`
-	Grounded    bool    `json:"grounded"`
-	Score       float64 `json:"score"`
-	RetrievalID string  `json:"retrieval_id,omitempty"`
-	Outcome     string  `json:"outcome,omitempty"`
-	SourceRef   string  `json:"source_ref,omitempty"`
+	Kind         string   `json:"kind"` // lesson | fact | transcript
+	ID           string   `json:"id"`
+	MemoryID     string   `json:"memory_id,omitempty"`
+	ProjectID    string   `json:"project_id,omitempty"`
+	Tool         string   `json:"tool,omitempty"`
+	Role         string   `json:"role,omitempty"`
+	Timestamp    string   `json:"timestamp,omitempty"`
+	Symptom      string   `json:"symptom,omitempty"`
+	Cause        string   `json:"cause,omitempty"`
+	Fix          string   `json:"fix,omitempty"`
+	Resolution   string   `json:"resolution"`
+	Grounded     bool     `json:"grounded"`
+	Stale        bool     `json:"stale,omitempty"`
+	StaleReason  string   `json:"stale_reason,omitempty"`
+	Score        float64  `json:"score"`
+	RetrievalID  string   `json:"retrieval_id,omitempty"`
+	Outcome      string   `json:"outcome,omitempty"`
+	SourceRef    string   `json:"source_ref,omitempty"`
+	MatchReasons []string `json:"match_reasons,omitempty"`
 
 	// Local scoring inputs. They are not part of the JSON contract: emitting
 	// them would echo stored path lists that recall never rendered before.
 	RepoFiles []string `json:"-"`
-	Branch    string   `json:"-"`
-	Head      string   `json:"-"`
+	Branch    string   `json:"branch,omitempty"`
+	Head      string   `json:"head,omitempty"`
 }
 
 // RecallResult is the full answer to a recall query.
@@ -62,11 +65,14 @@ type RecallResult struct {
 type RecallOptions struct {
 	Project         string
 	ProjectDir      string
+	ProjectOnly     bool
+	Global          bool
 	Limit           int
 	Semantic        bool
 	Context         *RecallContext
 	BudgetTokens    int
 	IncludeArchived bool
+	ExcludeStale    bool
 	Trace           *RecallTrace
 
 	// ACLScoped limits cross-project hits to the requester's own project plus
@@ -90,6 +96,8 @@ const (
 	recallFactBase       = 500.0
 	recallTranscriptBase = 100.0
 	recallProjectBoost   = 200.0
+	recallVerifiedBoost  = 50.0
+	recallRecencyMax     = 40.0
 )
 
 // RecallSolutions finds prior resolutions for a query in tier order: deliberate
@@ -130,7 +138,7 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 	if temporalTarget != nil && strings.TrimSpace(cleanQuery) != "" {
 		searchQuery = cleanQuery
 	}
-	terms := strings.Fields(searchQuery)
+	terms := TokenizeQueryTerms(searchQuery)
 	res := &RecallResult{Query: query, Project: opts.Project}
 	if len(terms) == 0 {
 		pack := BuildRecallPack(nil, budgetTokens, packLimit)
@@ -160,6 +168,14 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			excluded = blocked
 		}
 	}
+	scopeProject := ""
+	if opts.ProjectOnly && !opts.Global && strings.TrimSpace(opts.Project) != "" {
+		scopeProject = strings.TrimSpace(opts.Project)
+	}
+	factsProject := opts.Project
+	if opts.Global {
+		factsProject = ""
+	}
 	projectMatch := func(projectID string) bool {
 		return opts.Project != "" && strings.EqualFold(projectID, opts.Project)
 	}
@@ -175,103 +191,163 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 		}
 		return tools[0]
 	}
+	currentHEAD, _ := store.DetectGitHeadBranch(opts.ProjectDir)
+	if ctx != nil && ctx.Head != "" {
+		currentHEAD = ctx.Head
+	}
+	const recallStalePenalty = 150.0
 
-	// Tier 1: deliberate solution lessons, cross-project by default.
-	if lessons, err := st.LessonFacts("", 200); err == nil {
+	// Tier 1: deliberate solution lessons (project-scoped when scopeProject != "").
+	if lessons, err := st.LessonFacts(scopeProject, 200); err == nil {
 		lessons = store.FilterNonCurrentFacts(lessons, excluded)
 		for _, l := range lessons {
 			if seen[l.ID] {
 				continue
 			}
+			if scopeProject != "" && !projectMatch(l.ProjectID) {
+				continue
+			}
 			if !aclAllows(opts.ACLScoped, opts.RequesterProject, l.ProjectID, l.Visibility) {
+				continue
+			}
+			stale, staleReason := store.CheckFactFreshness(l, opts.ProjectDir, currentHEAD, now, 0)
+			if opts.ExcludeStale && stale {
 				continue
 			}
 			score := MatchScore(l, terms)
 			projectBoost := 0.0
+			matchedProj := ""
 			if projectMatch(l.ProjectID) {
 				projectBoost = recallProjectBoost
+				matchedProj = l.ProjectID
 			}
 			if score <= 0 {
 				opts.Trace.Add(RecallTraceEntry{Stage: "lesson", ID: l.ID, Kind: "lesson", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, Decision: "below-threshold", Reason: "no term overlap"})
 				continue
 			}
 			seen[l.ID] = true
-			opts.Trace.Add(RecallTraceEntry{Stage: "lesson", ID: l.ID, Kind: "lesson", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, FinalScore: recallLessonBase + float64(score) + projectBoost, Decision: "kept"})
+			grounded := l.FileRefsExist || l.Verified
+			recencyBoost, isRecent := recallRecencyScore(l.FirstSeen, now)
+			finalScore := boost(l.ProjectID, recallLessonBase+float64(score)) + recencyBoost
+			if grounded && !stale {
+				finalScore += recallVerifiedBoost
+			}
+			if stale {
+				finalScore -= recallStalePenalty
+			}
+			reasons := buildRecallMatchReasons(score, matchedProj, grounded, stale, isRecent, matchedRepoFilesForTerms(l.RepoFiles, terms))
+			opts.Trace.Add(RecallTraceEntry{Stage: "lesson", ID: l.ID, Kind: "lesson", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, FinalScore: finalScore, Decision: "kept"})
 			symptom, cause, fix, _ := store.ParseLesson(l.Claim)
 			resolution := fix
 			if resolution == "" {
 				resolution = symptom
 			}
 			res.Hits = append(res.Hits, RecallHit{
-				Kind:       "lesson",
-				ID:         l.ID,
-				ProjectID:  l.ProjectID,
-				Tool:       firstTool(l.Tools),
-				Timestamp:  l.FirstSeen,
-				Symptom:    symptom,
-				Cause:      cause,
-				Fix:        fix,
-				Resolution: resolution,
-				Grounded:   l.FileRefsExist || l.Verified,
-				Score:      boost(l.ProjectID, recallLessonBase+float64(score)),
-				SourceRef:  "sila lesson show " + l.ID,
-				RepoFiles:  l.RepoFiles,
+				Kind:         "lesson",
+				ID:           l.ID,
+				ProjectID:    l.ProjectID,
+				Tool:         firstTool(l.Tools),
+				Timestamp:    l.FirstSeen,
+				Symptom:      symptom,
+				Cause:        cause,
+				Fix:          fix,
+				Resolution:   resolution,
+				Grounded:     grounded,
+				Stale:        stale,
+				StaleReason:  staleReason,
+				Score:        finalScore,
+				SourceRef:    "sila lesson show " + l.ID,
+				MatchReasons: reasons,
+				RepoFiles:    l.RepoFiles,
+				Branch:       l.Branch,
+				Head:         l.HeadSHA,
 			})
 		}
 	}
 
-	// Tier 1b: deliberate architectural procedural cases, cross-project by default.
-	if cases, err := st.CaseFacts("", 200); err == nil {
+	// Tier 1b: deliberate architectural procedural cases.
+	if cases, err := st.CaseFacts(scopeProject, 200); err == nil {
 		cases = store.FilterNonCurrentFacts(cases, excluded)
 		for _, c := range cases {
 			if seen[c.ID] {
 				continue
 			}
+			if scopeProject != "" && !projectMatch(c.ProjectID) {
+				continue
+			}
 			if !aclAllows(opts.ACLScoped, opts.RequesterProject, c.ProjectID, c.Visibility) {
+				continue
+			}
+			stale, staleReason := store.CheckFactFreshness(c, opts.ProjectDir, currentHEAD, now, 0)
+			if opts.ExcludeStale && stale {
 				continue
 			}
 			score := MatchScore(c, terms)
 			projectBoost := 0.0
+			matchedProj := ""
 			if projectMatch(c.ProjectID) {
 				projectBoost = recallProjectBoost
+				matchedProj = c.ProjectID
 			}
 			if score <= 0 {
 				opts.Trace.Add(RecallTraceEntry{Stage: "case", ID: c.ID, Kind: "case", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, Decision: "below-threshold", Reason: "no term overlap"})
 				continue
 			}
 			seen[c.ID] = true
-			opts.Trace.Add(RecallTraceEntry{Stage: "case", ID: c.ID, Kind: "case", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, FinalScore: recallLessonBase + float64(score) + projectBoost, Decision: "kept"})
+			grounded := c.FileRefsExist || c.Verified
+			recencyBoost, isRecent := recallRecencyScore(c.FirstSeen, now)
+			finalScore := boost(c.ProjectID, recallLessonBase+float64(score)) + recencyBoost
+			if grounded && !stale {
+				finalScore += recallVerifiedBoost
+			}
+			if stale {
+				finalScore -= recallStalePenalty
+			}
+			reasons := buildRecallMatchReasons(score, matchedProj, grounded, stale, isRecent, matchedRepoFilesForTerms(c.RepoFiles, terms))
+			opts.Trace.Add(RecallTraceEntry{Stage: "case", ID: c.ID, Kind: "case", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, FinalScore: finalScore, Decision: "kept"})
 			intent, approach, invariant, _ := store.ParseCase(c.Claim)
 			resolution := approach
 			if resolution == "" {
 				resolution = intent
 			}
 			res.Hits = append(res.Hits, RecallHit{
-				Kind:       "case",
-				ID:         c.ID,
-				ProjectID:  c.ProjectID,
-				Tool:       firstTool(c.Tools),
-				Timestamp:  c.FirstSeen,
-				Symptom:    intent,
-				Cause:      approach,
-				Fix:        invariant,
-				Resolution: resolution,
-				Grounded:   c.FileRefsExist || c.Verified,
-				Score:      boost(c.ProjectID, recallLessonBase+float64(score)),
-				SourceRef:  "sila case show " + c.ID,
-				RepoFiles:  c.RepoFiles,
+				Kind:         "case",
+				ID:           c.ID,
+				ProjectID:    c.ProjectID,
+				Tool:         firstTool(c.Tools),
+				Timestamp:    c.FirstSeen,
+				Symptom:      intent,
+				Cause:        approach,
+				Fix:          invariant,
+				Resolution:   resolution,
+				Grounded:     grounded,
+				Stale:        stale,
+				StaleReason:  staleReason,
+				Score:        finalScore,
+				SourceRef:    "sila case show " + c.ID,
+				MatchReasons: reasons,
+				RepoFiles:    c.RepoFiles,
+				Branch:       c.Branch,
+				Head:         c.HeadSHA,
 			})
 		}
 	}
 
 	// Tier 2: grounded facts, memos, and distilled claims.
-	if facts, err := st.SearchFactsFTS(query, opts.Project, false, 25); err == nil {
+	if facts, err := st.SearchFactsFTS(searchQuery, factsProject, false, 25); err == nil {
 		facts = store.FilterNonCurrentFacts(facts, excluded)
 		for _, f := range facts {
 			if seen[f.ID] {
 				continue
 			}
+			if scopeProject != "" && !projectMatch(f.ProjectID) {
+				continue
+			}
 			if !aclAllows(opts.ACLScoped, opts.RequesterProject, f.ProjectID, f.Visibility) {
+				continue
+			}
+			stale, staleReason := store.CheckFactFreshness(f, opts.ProjectDir, currentHEAD, now, 0)
+			if opts.ExcludeStale && stale {
 				continue
 			}
 			seen[f.ID] = true
@@ -281,29 +357,52 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			}
 			match := MatchScore(f, terms)
 			projectBoost := 0.0
+			matchedProj := ""
 			if projectMatch(f.ProjectID) {
 				projectBoost = recallProjectBoost
+				matchedProj = f.ProjectID
 			}
-			opts.Trace.Add(RecallTraceEntry{Stage: "fact", ID: f.ID, Kind: "fact", Base: recallFactBase, Match: match, ProjectBoost: projectBoost, FinalScore: recallFactBase + float64(match) + projectBoost, Decision: "kept"})
+			grounded := f.FileRefsExist || f.Verified
+			recencyBoost, isRecent := recallRecencyScore(f.FirstSeen, now)
+			finalScore := recallFactBase + float64(match) + projectBoost + recencyBoost
+			if grounded && !stale {
+				finalScore += recallVerifiedBoost
+			}
+			if stale {
+				finalScore -= recallStalePenalty
+			}
+			if ceiling := recallFactBase + recallTierSpan; finalScore > ceiling {
+				finalScore = ceiling
+			}
+			reasons := buildRecallMatchReasons(match, matchedProj, grounded, stale, isRecent, matchedRepoFilesForTerms(f.RepoFiles, terms))
+			opts.Trace.Add(RecallTraceEntry{Stage: "fact", ID: f.ID, Kind: "fact", Base: recallFactBase, Match: match, ProjectBoost: projectBoost, FinalScore: finalScore, Decision: "kept"})
 			res.Hits = append(res.Hits, RecallHit{
-				Kind:       "fact",
-				ID:         f.ID,
-				ProjectID:  f.ProjectID,
-				Tool:       firstTool(f.Tools),
-				Timestamp:  f.FirstSeen,
-				Resolution: truncateRecall(text, 400),
-				Grounded:   f.FileRefsExist || f.Verified,
-				Score:      recallFactBase + float64(match) + projectBoost,
-				SourceRef:  "sila search expand " + f.ID,
-				RepoFiles:  f.RepoFiles,
+				Kind:         "fact",
+				ID:           f.ID,
+				ProjectID:    f.ProjectID,
+				Tool:         firstTool(f.Tools),
+				Timestamp:    f.FirstSeen,
+				Resolution:   truncateRecall(text, 400),
+				Grounded:     grounded,
+				Stale:        stale,
+				StaleReason:  staleReason,
+				Score:        finalScore,
+				SourceRef:    "sila search expand " + f.ID,
+				MatchReasons: reasons,
+				RepoFiles:    f.RepoFiles,
+				Branch:       f.Branch,
+				Head:         f.HeadSHA,
 			})
 		}
 	}
 
 	// Tier 3: raw transcript hits, preferring assistant turns over questions.
-	if msgs, err := st.SearchMessagesFTS(query, store.SearchMessagesOptions{Limit: 25}); err == nil {
+	if msgs, err := st.SearchMessagesFTS(searchQuery, store.SearchMessagesOptions{Project: scopeProject, Limit: 25}); err == nil {
 		for _, m := range msgs {
 			if seen[fmt.Sprint(m.ID)] {
+				continue
+			}
+			if scopeProject != "" && !projectMatch(m.ProjectID) {
 				continue
 			}
 			if !aclAllows(opts.ACLScoped, opts.RequesterProject, m.ProjectID, "") {
@@ -311,28 +410,33 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			}
 			seen[fmt.Sprint(m.ID)] = true
 			overlap := recallTermOverlap(m.Content, terms)
-			score := recallTranscriptBase + float64(overlap*5)
+			recencyBoost, isRecent := recallRecencyScore(m.TS, now)
+			score := recallTranscriptBase + float64(overlap*5) + recencyBoost
 			if m.Role == "assistant" {
 				score += 10
 			}
 			projectBoost := 0.0
+			matchedProj := ""
 			if projectMatch(m.ProjectID) {
 				projectBoost = recallProjectBoost
+				matchedProj = m.ProjectID
 			}
 			weight := OutcomeWeight(m.Outcome)
 			score *= weight
+			reasons := buildRecallMatchReasons(overlap, matchedProj, false, false, isRecent, nil)
 			opts.Trace.Add(RecallTraceEntry{Stage: "transcript", ID: fmt.Sprint(m.ID), Kind: "transcript", Base: recallTranscriptBase, Match: overlap, ProjectBoost: projectBoost, FinalScore: score + projectBoost, Decision: "kept"})
 			res.Hits = append(res.Hits, RecallHit{
-				Kind:       "transcript",
-				ID:         fmt.Sprint(m.ID),
-				ProjectID:  m.ProjectID,
-				Tool:       firstTool(m.SourceTools),
-				Role:       m.Role,
-				Timestamp:  m.TS,
-				Resolution: truncateRecall(m.Content, 400),
-				Score:      score + projectBoost,
-				SourceRef:  "sila search expand " + fmt.Sprint(m.ID),
-				Outcome:    m.Outcome,
+				Kind:         "transcript",
+				ID:           fmt.Sprint(m.ID),
+				ProjectID:    m.ProjectID,
+				Tool:         firstTool(m.SourceTools),
+				Role:         m.Role,
+				Timestamp:    m.TS,
+				Resolution:   truncateRecall(m.Content, 400),
+				Score:        score + projectBoost,
+				SourceRef:    "sila search expand " + fmt.Sprint(m.ID),
+				MatchReasons: reasons,
+				Outcome:      m.Outcome,
 			})
 		}
 	}
@@ -416,7 +520,8 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 		}
 	}
 
-	if opts.Context != nil {
+	// A valid project graph is enough to blend; a recall context is optional.
+	if opts.ProjectDir != "" {
 		if blended, changed := ApplyHybridGraphBlend(res.Hits, query, opts.Context, opts.ProjectDir); changed {
 			res.Hits = blended
 			sortRecallHits(res.Hits)
@@ -468,12 +573,27 @@ func sortRecallHits(hits []RecallHit) {
 	})
 }
 
-// recallTermOverlap counts query terms present in a text.
+// recallTermOverlap counts query terms present in a text, enforcing word
+// boundaries for short ASCII terms (<= 3 bytes).
 func recallTermOverlap(text string, terms []string) int {
 	lower := strings.ToLower(text)
 	n := 0
 	for _, t := range terms {
-		if t != "" && strings.Contains(lower, strings.ToLower(t)) {
+		tl := strings.ToLower(strings.TrimSpace(t))
+		if tl == "" {
+			continue
+		}
+		isShortASCII := len(tl) <= 3
+		for i := 0; isShortASCII && i < len(tl); i++ {
+			if tl[i] >= 0x80 {
+				isShortASCII = false
+			}
+		}
+		if isShortASCII {
+			if containsWordBoundary(lower, tl) {
+				n++
+			}
+		} else if strings.Contains(lower, tl) {
 			n++
 		}
 	}
@@ -491,4 +611,60 @@ func truncateRecall(s string, max int) string {
 		cut = cut[:idx]
 	}
 	return cut + "…"
+}
+
+// recallRecencyScore returns a bounded 0..40 boost quantized by age in days over
+// 30 days and reports whether the timestamp is recent (<= 22 days old). Day
+// buckets keep sequential identical queries byte-deterministic.
+func recallRecencyScore(ts string, now time.Time) (float64, bool) {
+	if strings.TrimSpace(ts) == "" {
+		return 0, false
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	parsed, ok := store.ParseDocTimestamp(ts)
+	if !ok || parsed.After(now) {
+		return 0, false
+	}
+	days := int(now.Sub(parsed) / (24 * time.Hour))
+	const maxDays = 30
+	if days >= maxDays {
+		return 0, false
+	}
+	boost := float64((maxDays-days)*40) / float64(maxDays)
+	return boost, days <= 22
+}
+
+func matchedRepoFilesForTerms(repoFiles, terms []string) []string {
+	for _, rf := range repoFiles {
+		lower := strings.ToLower(rf)
+		for _, t := range terms {
+			if t != "" && strings.Contains(lower, strings.ToLower(t)) {
+				return []string{"file_overlap"}
+			}
+		}
+	}
+	return nil
+}
+
+func buildRecallMatchReasons(termsMatched int, matchedProject string, verified, stale, recent bool, fileReasons []string) []string {
+	var reasons []string
+	if matchedProject != "" {
+		reasons = append(reasons, "project:"+matchedProject)
+	}
+	reasons = append(reasons, fileReasons...)
+	if verified && !stale {
+		reasons = append(reasons, "verified")
+	}
+	if recent {
+		reasons = append(reasons, "recent")
+	}
+	if stale {
+		reasons = append(reasons, "stale")
+	}
+	if termsMatched > 0 {
+		reasons = append(reasons, fmt.Sprintf("terms:%d", termsMatched))
+	}
+	return reasons
 }

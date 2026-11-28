@@ -4,11 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/jadmadi/sila/internal/store"
 )
+
+// Defaults for live-memory certification guardrails.
+const (
+	DefaultFactsMaxAge            = 24 * time.Hour
+	DefaultMaxConsecutiveDeferred = 3
+)
+
+// MemoryValidationOptions tightens live certification without changing the
+// legacy offline behavior of ValidateMemoryWrites.
+type MemoryValidationOptions struct {
+	RootDir                string
+	MaxConsecutiveDeferred int
+	FactsMaxAge            time.Duration
+}
 
 // MemoryWrites is the canonical sila/memory-writes/v1 evidence block.
 type MemoryWrites struct {
@@ -120,6 +138,12 @@ func ParseMemoryWrites(evidence string) (*MemoryWrites, []string) {
 // ValidateMemoryWrites checks a parsed block against the goal and, when
 // available, the live knowledge store. It returns diagnostic strings.
 func ValidateMemoryWrites(mw *MemoryWrites, goalSlug string, st *store.Store) []string {
+	return ValidateMemoryWritesWithOptions(mw, goalSlug, st, MemoryValidationOptions{})
+}
+
+// ValidateMemoryWritesWithOptions is ValidateMemoryWrites plus live guardrails
+// for fresh facts receipts and consecutive deferred handoffs.
+func ValidateMemoryWritesWithOptions(mw *MemoryWrites, goalSlug string, st *store.Store, opts MemoryValidationOptions) []string {
 	if mw == nil {
 		return []string{memoryBlockMissingMsg}
 	}
@@ -153,9 +177,14 @@ func ValidateMemoryWrites(mw *MemoryWrites, goalSlug string, st *store.Store) []
 	if strings.TrimSpace(mw.Handoff.ID) == "" && !mw.Handoff.Deferred && !allowed["handoff"] {
 		diags = append(diags, "MEMORY_HANDOFF_MISSING: handoff.id is required (or set handoff.deferred=true / handoff.id=\"session-end\" for mid-session goals, or a handoff waiver)")
 	}
+	if isDeferredHandoff(mw.Handoff) && opts.RootDir != "" {
+		diags = append(diags, validateDeferredHandoffCap(opts.RootDir, goalSlug, mw.Project, st, opts.MaxConsecutiveDeferred)...)
+	}
 
 	if st != nil {
+		diags = append(diags, validateFactsReceipt(mw, st, opts.FactsMaxAge)...)
 		for _, record := range append(append(append([]MemoryRecord{}, mw.Memos...), mw.Lessons...), mw.Cases...) {
+
 			if strings.TrimSpace(record.ID) == "" {
 				diags = append(diags, "MEMORY_FACT_UNKNOWN: empty fact ID")
 				continue
@@ -181,9 +210,114 @@ func LoadMemoryStore() (*store.Store, error) {
 	return store.OpenRO(store.DefaultDBPath())
 }
 
+// validateFactsReceipt requires a recent memory_events facts row so a copied
+// violation count cannot pass certification.
+func validateFactsReceipt(mw *MemoryWrites, st *store.Store, maxAge time.Duration) []string {
+	if maxAge <= 0 {
+		maxAge = DefaultFactsMaxAge
+	}
+	events, err := st.ListMemoryEvents(store.MemoryEventFilter{
+		ProjectID: mw.Project,
+		Since:     time.Now().UTC().Add(-maxAge),
+		Limit:     200,
+	})
+	if err == nil {
+		for _, event := range events {
+			if event.Verb == "facts" {
+				return nil
+			}
+		}
+	}
+	return []string{"MEMORY_FACTS_VERIFY_UNOBSERVED: run 'sila facts verify' in this window before claiming or waiving facts_verify"}
+}
+
+// validateDeferredHandoffCap blocks a deferred handoff once the trailing
+// streak of deferred certifications reaches the cap.
+func validateDeferredHandoffCap(rootDir, goalSlug, project string, st *store.Store, max int) []string {
+	if max <= 0 {
+		max = DefaultMaxConsecutiveDeferred
+	}
+	streak, oldest := deferredHandoffStreak(rootDir, goalSlug)
+	if streak == 0 {
+		return nil
+	}
+	if st != nil && !oldest.IsZero() {
+		if handoff, err := st.LatestHandoff(project); err == nil && handoff != nil {
+			if created, err := time.Parse(time.RFC3339, handoff.CreatedAt); err == nil && created.After(oldest) {
+				return nil
+			}
+		}
+	}
+	if streak >= max {
+		return []string{fmt.Sprintf("MEMORY_HANDOFF_DEFER_CAP: consecutive handoff.deferred limit (%d) reached; run 'sila handoff' before certifying another goal", max)}
+	}
+	return nil
+}
+
+// deferredHandoffStreak counts the newest-first run of certified goals whose
+// memory block deferred the handoff, returning its length and oldest time.
+func deferredHandoffStreak(rootDir, goalSlug string) (int, time.Time) {
+	entries, err := os.ReadDir(filepath.Join(rootDir, "goals"))
+	if err != nil {
+		return 0, time.Time{}
+	}
+	type record struct {
+		at       time.Time
+		deferred bool
+	}
+	var records []record
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == goalSlug {
+			continue
+		}
+		dir := filepath.Join(rootDir, "goals", entry.Name())
+		certPath := filepath.Join(dir, "certification.json")
+		evPath := filepath.Join(dir, "evidence.md")
+		rec := record{}
+		if data, err := os.ReadFile(evPath); err == nil {
+			if mw, _ := ParseMemoryWrites(string(data)); mw != nil {
+				rec.deferred = isDeferredHandoff(mw.Handoff)
+			}
+		}
+		if data, err := os.ReadFile(certPath); err == nil {
+			var cert CertificationRecord
+			if json.Unmarshal(data, &cert) == nil && !cert.CertifiedAt.IsZero() {
+				rec.at = cert.CertifiedAt
+			}
+		}
+		if rec.at.IsZero() {
+			if info, err := os.Stat(evPath); err == nil {
+				rec.at = info.ModTime()
+			} else if info, err := os.Stat(certPath); err == nil {
+				rec.at = info.ModTime()
+			}
+		}
+		if !rec.at.IsZero() {
+			records = append(records, rec)
+		}
+	}
+	sort.Slice(records, func(i, j int) bool { return records[i].at.Before(records[j].at) })
+	streak := 0
+	var oldest time.Time
+	for i := len(records) - 1; i >= 0; i-- {
+		if !records[i].deferred {
+			break
+		}
+		streak++
+		oldest = records[i].at
+	}
+	return streak, oldest
+}
+
 // ValidateMemoryEvidence parses the evidence block and validates it against the
 // live store. Required goals fail closed when the store cannot be opened.
 func ValidateMemoryEvidence(goalSlug, evidence string) []string {
+	return ValidateMemoryEvidenceInDir("", goalSlug, evidence)
+}
+
+// ValidateMemoryEvidenceInDir validates evidence and enforces repo-scoped
+// guardrails such as the consecutive deferred handoff cap.
+func ValidateMemoryEvidenceInDir(rootDir, goalSlug, evidence string) []string {
 	mw, diags := ParseMemoryWrites(evidence)
 	if len(diags) > 0 {
 		return diags
@@ -196,7 +330,7 @@ func ValidateMemoryEvidence(goalSlug, evidence string) []string {
 		return []string{"MEMORY_STORE_UNAVAILABLE: " + err.Error()}
 	}
 	defer st.Close()
-	return ValidateMemoryWrites(mw, goalSlug, st)
+	return ValidateMemoryWritesWithOptions(mw, goalSlug, st, MemoryValidationOptions{RootDir: rootDir})
 }
 
 // memoryBlockMissingMsg is a copy-pasteable remediation for a missing evidence block.

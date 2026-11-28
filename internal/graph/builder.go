@@ -114,9 +114,13 @@ func Build(ctx context.Context, repoRoot string, st *store.Store, opts BuildOpti
 	g.Head = gitHead(repoRoot)
 	g.RepoRoot = repoRoot
 	if newest := newestSourceMtime(repoRoot); !newest.IsZero() {
-		g.BuiltAt = newest.UTC().Format(time.RFC3339Nano)
-		g.SourceMtime = g.BuiltAt
+		g.SourceMtime = newest.UTC().Format(time.RFC3339Nano)
 	}
+	builtAt := opts.Now
+	if builtAt.IsZero() {
+		builtAt = time.Now()
+	}
+	g.BuiltAt = builtAt.UTC().Format(time.RFC3339Nano)
 	g.Sort()
 	return g, nil
 }
@@ -285,7 +289,14 @@ func memoryWords(text string) []string {
 func codeFileSet(repoRoot string) map[string]bool {
 	out := map[string]bool{}
 	_ = filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "vendor", "node_modules", "rm", "testdata":
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {

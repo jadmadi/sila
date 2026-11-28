@@ -703,7 +703,7 @@ func (u *UpstreamManager) getClient(serverName string) (UpstreamClient, error) {
 		if httpCli, ok := client.(*HTTPUpstreamClient); ok {
 			// Refresh credentials from srv or cfg if updated
 			authToken := srv.AuthToken
-			if authToken == "" && serverName == "cloudflare" && u.cfg != nil {
+			if authToken == "" && (serverName == "cloudflare" || strings.HasPrefix(serverName, "cloudflare-")) && u.cfg != nil {
 				authToken = u.cfg.CloudflareAPIToken
 			}
 			httpCli.UpdateCredentials(authToken, srv.Headers)
@@ -720,7 +720,7 @@ func (u *UpstreamManager) getClient(serverName string) (UpstreamClient, error) {
 	if srv.ServerURL != "" {
 		// Remote HTTP endpoint
 		authToken := srv.AuthToken
-		if authToken == "" && serverName == "cloudflare" && u.cfg != nil {
+		if authToken == "" && (serverName == "cloudflare" || strings.HasPrefix(serverName, "cloudflare-")) && u.cfg != nil {
 			authToken = u.cfg.CloudflareAPIToken
 		}
 		client = NewHTTPUpstreamClient(serverName, prefix, srv.ServerURL, srv.Headers, authToken, srv.AutoIngest)

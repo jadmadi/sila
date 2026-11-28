@@ -28,11 +28,11 @@ func TestPruneProjectsKeepsChainAndOtherProjects(t *testing.T) {
 		t.Fatalf("PruneProjects: %v", err)
 	}
 	audit, err := s.VerifyChain("")
-	if err != nil || !audit.Intact || audit.TotalBlocks != 2 {
-		t.Fatalf("chain broken after prune: err=%v audit=%+v", err, audit)
+	if err != nil || !audit.Intact || audit.TotalBlocks != 3 {
+		t.Fatalf("registration-only prune must preserve the chain: err=%v audit=%+v", err, audit)
 	}
-	if f, _ := s.FactByID("d1"); f != nil {
-		t.Fatalf("dead project fact survived: %+v", f)
+	if f, _ := s.FactByID("d1"); f == nil {
+		t.Fatal("registration-only prune deleted the dead project fact")
 	}
 	if f, _ := s.FactByID("k2"); f == nil {
 		t.Fatal("kept project fact was removed")

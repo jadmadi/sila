@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/jadmadi/sila/internal/render"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -58,7 +59,7 @@ func TestDaemonLifecycle(t *testing.T) {
 		t.Fatalf("stop code=%d out=%s", code, stopOut)
 	}
 	finalOut, code := daemonRun(t, bin, "daemon", "status", "--socket="+socket)
-	if code != 0 || !strings.Contains(finalOut, "not running") {
+	if code != 0 || !strings.Contains(finalOut, "stopped") {
 		t.Fatalf("final status code=%d out=%s", code, finalOut)
 	}
 }
@@ -68,5 +69,32 @@ func TestDaemonUsage(t *testing.T) {
 	out, code := daemonRun(t, bin, "daemon")
 	if code != 2 || !strings.Contains(out, "usage: sila daemon") {
 		t.Fatalf("usage code=%d out=%s", code, out)
+	}
+}
+
+func TestDaemonStatusViewNoScientificPID(t *testing.T) {
+	raw := []byte(`{"pid":1054397,"version":"dev","uptime_seconds":4549,"clients":2,"socket":"/tmp/s.sock","messages":10,"facts":20,"projects":3,"verified_facts":15,"goals_ready":4,"goals_in_flight":1,"claims":1,"sync_runs":7,"last_sync_at":"2026-11-27T10:00:00Z"}`)
+	view, err := decodeDaemonStatus(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := renderDaemonStatus(render.New(nil, false), view)
+	if strings.Contains(out, "1.054397e+06") || !strings.Contains(out, "1054397") {
+		t.Fatalf("PID rendering:\n%s", out)
+	}
+	if !strings.Contains(out, "1h 15m 49s") {
+		t.Fatalf("uptime rendering:\n%s", out)
+	}
+	for _, want := range []string{"projects 3", "facts 20", "messages 10", "claims 1"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDaemonStoppedRendering(t *testing.T) {
+	out := renderDaemonStopped(render.New(nil, false), "/tmp/s.sock")
+	if !strings.Contains(out, "stopped") || !strings.Contains(out, "/tmp/s.sock") || strings.Contains(out, "1.054397e+06") {
+		t.Fatalf("stopped rendering:\n%s", out)
 	}
 }

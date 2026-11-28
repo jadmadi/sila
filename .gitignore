@@ -42,3 +42,4 @@ node_modules/
 
 # Ephemeral goal claim locks (managed by sila)
 goals/*/claim.json
+rm/

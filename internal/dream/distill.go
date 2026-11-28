@@ -534,7 +534,43 @@ var directiveWords = map[string]bool{
 
 var userDirectivePrefixes = []string{
 	"never ", "always ", "do not ", "don't ", "must not ", "must always ",
-	"stop ", "avoid ", "do never ", "please do not ", "please don't ",
+	"stop using ", "stop writing ", "avoid ", "do never ", "please do not ", "please don't ",
+}
+
+// noiseDirectivePhrases are harness controls, turn-scoped instructions, and
+// response-formatting chatter that must never become a durable invariant.
+var noiseDirectivePhrases = []string{
+	"stop hook blocked", "[board]", "read_board", "system_message",
+	"tool_result", "pretooluse", "posttooluse",
+	"in your response", "in your reply", "as soon as you have",
+	"read-only inspection only", "do not use bold", "never use bold",
+}
+
+// isNoiseDirective rejects hook/control chatter, turn-only instructions, and
+// malformed markdown fragments before directive labels or prefixes are
+// considered. It is deliberately anchored to specific phrases so technical
+// directives that mention "stop", "policy", or bold formatting still pass.
+func isNoiseDirective(line string) bool {
+	low := strings.ToLower(line)
+	for _, phrase := range noiseDirectivePhrases {
+		if strings.Contains(low, phrase) {
+			return true
+		}
+	}
+	content := strings.TrimSpace(line)
+	for _, bullet := range []string{"- ", "* ", "+ ", "> "} {
+		if strings.HasPrefix(content, bullet) {
+			content = strings.TrimSpace(strings.TrimPrefix(content, bullet))
+			break
+		}
+	}
+	content = strings.TrimSpace(strings.TrimLeft(content, "#"))
+	// A bold label starts with ** and may close right after the colon; a
+	// truncated web fragment such as "Policy:** ..." does not.
+	if !strings.HasPrefix(content, "**") && (strings.Contains(content, ":**") || strings.Contains(content, ":__")) {
+		return true
+	}
+	return strings.Count(content, "**")%2 != 0
 }
 
 // isQuoted reports whether the text arrives as a quotation (block-comment
@@ -555,6 +591,9 @@ func isDirective(text string) (string, bool) {
 	for l := range strings.SplitSeq(text, "\n") {
 		l = strings.TrimSpace(l)
 		if len(l) < 20 {
+			continue
+		}
+		if isNoiseDirective(l) {
 			continue
 		}
 		l = directiveLabelRE.ReplaceAllString(l, "")

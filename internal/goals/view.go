@@ -816,6 +816,14 @@ func RenderGoalViewTerminal(ui render.UI, view *GoalView) string {
 
 	sb.WriteString(fmt.Sprintf("  %s %s %s %s%s\n\n", shapeBadgeDim(ui, view.Shape), tierBadge(ui, view.Tier), statusBadge, modeBadge, seqBadge))
 
+	if view.Reopen != nil {
+		if view.Reopen.Active {
+			sb.WriteString(fmt.Sprintf("  Reopened: %s (epoch %d, by %s)\n", view.Reopen.Reason, view.Reopen.ReopenEpoch, view.Reopen.ReopenedBy))
+		} else if view.Reopen.ResolutionNote != "" {
+			sb.WriteString(fmt.Sprintf("  Reopen resolved: %s\n", view.Reopen.ResolutionNote))
+		}
+	}
+
 	// Status detail / blockers / claims
 	if view.Blocked {
 		reason := view.BlockedReason

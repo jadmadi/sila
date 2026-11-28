@@ -217,9 +217,9 @@ func TestGoalCharter_ValidateStagedFiles(t *testing.T) {
 		t.Fatalf("unexpected error message: %v", err)
 	}
 
-	// 3. Outside allow_paths violation
+	// 3. Outside allow_paths violation (documentation is shared and exempt)
 	outsideFiles := []string{
-		"docs/unrelated.md",
+		"internal/unrelated/thing.go",
 	}
 	err = ValidateStagedFilesAgainstCharter(charter, outsideFiles)
 	if err == nil {
@@ -308,6 +308,7 @@ func TestExtractFactsContractPaths(t *testing.T) {
 
 ## Architectural Invariants & Constraints
 - Immutable log
+- Contract files prose mentioning ` + "`" + `handoff.deferred` + "`" + ` and ` + "`" + `isDeferredHandoff(mw.Handoff` + "`" + ` must be ignored
 
 ## File & Interface Contracts
 - Relevant files:
@@ -315,6 +316,7 @@ func TestExtractFactsContractPaths(t *testing.T) {
   - ` + "`" + `internal/goals/charter_test.go` + "`" + `
 - Loaders: ` + "`" + `internal/loaders/zcode.go` + "`" + `, ` + "`" + `internal/loaders/claude.go` + "`" + `
 - Helper function ` + "`" + `NewLoader(path) Loader` + "`" + ` is exported
+- Bogus dotted fields ` + "`" + `handoff.deferred` + "`" + ` and ` + "`" + `isDeferredHandoff(mw.Handoff` + "`" + `
 
 ## Accepted Facts
 - Valid
@@ -328,6 +330,9 @@ func TestExtractFactsContractPaths(t *testing.T) {
 		"internal/loaders/claude.go",
 	}
 
+	if len(paths) != len(expected) {
+		t.Fatalf("expected %d paths %v, got %d: %v", len(expected), expected, len(paths), paths)
+	}
 	for _, exp := range expected {
 		found := false
 		for _, p := range paths {
@@ -340,67 +345,315 @@ func TestExtractFactsContractPaths(t *testing.T) {
 			t.Errorf("expected path %q in extracted paths, got %v", exp, paths)
 		}
 	}
+}
 
-	// Non-path tokens like "NewLoader(path) Loader" should be filtered out
-	for _, p := range paths {
-		if strings.Contains(p, "NewLoader") {
-			t.Errorf("unexpected non-path token extracted: %q", p)
-		}
+func TestGoalCharter_ExtractFactsContractPathsHardened(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    []string
+	}{
+		{
+			name: "rejects dotted Go identifiers and expression punctuation inside contracts section",
+			content: "# Facts\n\n## File & Interface Contracts\n" +
+				"- `internal/goals/charter.go`\n" +
+				"- `internal/goals/`\n" +
+				"- `goals/*/verification.json`\n" +
+				"- `CHANGELOG.md`\n" +
+				"- `Makefile`\n" +
+				"- `.gitignore`\n" +
+				"- `handoff.deferred`\n" +
+				"- `mw.Handoff`\n" +
+				"- `isDeferredHandoff(mw.Handoff`\n" +
+				"- `items[0]`\n" +
+				"- `status=open`\n" +
+				"- `key:value`\n" +
+				"- `https://example.com/file.go`\n",
+			want: []string{
+				"internal/goals/charter.go",
+				"internal/goals",
+				"goals/*/verification.json",
+				"CHANGELOG.md",
+				"Makefile",
+				".gitignore",
+			},
+		},
+		{
+			name: "no whole-document prose fallback when contracts section is absent",
+			content: "# Facts\n\n## Observed Defect\n" +
+				"- The files contract broke on `handoff.deferred` and `isDeferredHandoff(mw.Handoff` and `cmd/sila/main.go`.\n",
+			want: nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ExtractFactsContractPaths(tc.content)
+			if len(got) != len(tc.want) {
+				t.Fatalf("ExtractFactsContractPaths() = %v, want %v", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Errorf("path[%d] = %q, want %q (all=%v)", i, got[i], tc.want[i], got)
+				}
+			}
+		})
 	}
 }
 
-func TestCreateCharter_AutoSeedFromFactsContracts(t *testing.T) {
-	tempDir := t.TempDir()
-	goalDir := filepath.Join(tempDir, "goals", "autoseed-test")
-	if err := os.MkdirAll(goalDir, 0755); err != nil {
-		t.Fatalf("create goal dir: %v", err)
-	}
+func TestGoalCharter_StrictSeedingFromGoalAndWorkPackage(t *testing.T) {
+	t.Run("ignores facts.md prose and seeds only from goal.md Files to Touch", func(t *testing.T) {
+		tempDir := t.TempDir()
+		slug := "strict-seed-goal"
+		goalDir := filepath.Join(tempDir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0755); err != nil {
+			t.Fatalf("create goal dir: %v", err)
+		}
 
-	factsMD := `# Facts: Test Autoseed
+		goalMD := `# Goal: Strict Seed
+
+## Goal Description
+Rejects ` + "`handoff.deferred`" + ` and ` + "`isDeferredHandoff(mw.Handoff`" + ` from prose.
+
+## Files to Touch
+- internal/goals/charter.go
+- internal/goals/
+- goals/*/verification.json
+`
+		factsMD := `# Facts: Strict Seed
+
+## Observed Defect
+Prose mentions ` + "`handoff.deferred`" + ` and ` + "`isDeferredHandoff(mw.Handoff`" + `.
 
 ## File & Interface Contracts
-- ` + "`" + `cmd/sila/main.go` + "`" + `
-- ` + "`" + `internal/goals/charter.go` + "`" + `
+- ` + "`cmd/sila/from_facts_only.go`" + `
+- ` + "`handoff.deferred`" + `
+- ` + "`isDeferredHandoff(mw.Handoff`" + `
 `
-	if err := os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte(factsMD), 0644); err != nil {
-		t.Fatalf("write facts.md: %v", err)
-	}
+		if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goalMD), 0644); err != nil {
+			t.Fatalf("write goal.md: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte(factsMD), 0644); err != nil {
+			t.Fatalf("write facts.md: %v", err)
+		}
 
-	// Create charter with nil allow_paths
-	charter, err := CreateCharter(tempDir, "autoseed-test", "agent", "", nil, nil, nil, 0)
-	if err != nil {
-		t.Fatalf("CreateCharter failed: %v", err)
-	}
+		charter, err := CreateCharter(tempDir, slug, "agent", "", nil, nil, nil, 0)
+		if err != nil {
+			t.Fatalf("CreateCharter failed: %v", err)
+		}
 
-	expectedPaths := []string{
-		"cmd/sila/main.go",
-		"internal/goals/charter.go",
-		"goals/autoseed-test/*",
-	}
-
-	for _, exp := range expectedPaths {
-		found := false
-		for _, a := range charter.AllowPaths {
-			if a == exp {
-				found = true
-				break
+		expected := []string{
+			"internal/goals/charter.go",
+			"internal/goals",
+			"goals/*/verification.json",
+			"goals/" + slug + "/*",
+		}
+		if len(charter.AllowPaths) != len(expected) {
+			t.Fatalf("AllowPaths = %v, want %v", charter.AllowPaths, expected)
+		}
+		for i, exp := range expected {
+			if charter.AllowPaths[i] != exp {
+				t.Errorf("AllowPaths[%d] = %q, want %q", i, charter.AllowPaths[i], exp)
 			}
 		}
-		if !found {
-			t.Errorf("expected charter to allow %q, got %v", exp, charter.AllowPaths)
+	})
+
+	t.Run("seeds from work-package.json and frontmatter while ignoring facts.md", func(t *testing.T) {
+		tempDir := t.TempDir()
+		slug := "wp-seed-goal"
+		goalDir := filepath.Join(tempDir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0755); err != nil {
+			t.Fatalf("create goal dir: %v", err)
 		}
+		if err := os.MkdirAll(filepath.Join(tempDir, "internal", "goals"), 0755); err != nil {
+			t.Fatalf("create internal/goals dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(tempDir, "internal", "goals", "charter.go"), []byte("package goals\n"), 0644); err != nil {
+			t.Fatalf("write charter.go: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(tempDir, "research"), 0755); err != nil {
+			t.Fatalf("create research dir: %v", err)
+		}
+
+		goalMD := `---
+title: Frontmatter Goal
+files_to_touch:
+  - internal/assess/completion.go
+---
+# Goal: Frontmatter Goal
+`
+		wp := &WorkPackage{
+			SchemaVersion: WorkPackageSchemaVersion,
+			GoalSlug:      slug,
+			Revision:      1,
+			Purpose:       "Verify strict charter seeding from work-package.json",
+			Tasks: []TaskContract{
+				{
+					ID:            "T-001",
+					Title:         "Seed edit and create paths",
+					Context:       "Test charter seeding",
+					Why:           "Ensure work-package paths seed allow_paths while deny paths are excluded",
+					Files:         TaskFiles{Edit: []string{"internal/goals/charter.go"}, Create: []string{"internal/goals/charter_extra_test.go", "research/secret.md"}},
+					AcceptanceIDs: []string{"AC-001"},
+					Checks: []Check{
+						{
+							ID:               "C-001",
+							Executable:       "go",
+							Args:             []string{"test"},
+							TimeoutSeconds:   10,
+							ExpectedExitCode: 0,
+							Scope:            "unit",
+							Capability:       "local",
+							Assertions:       []Assertion{{Kind: "go_test_pass", Target: "test", Expected: true}},
+						},
+					},
+					ReturnFormat: TaskResultReturnFormat,
+				},
+			},
+			Acceptance: []AcceptanceCase{
+				{
+					ID:            "AC-001",
+					Requirement:   "Charter includes work-package edit and create paths",
+					Given:         "Valid work-package.json",
+					Action:        "CreateCharter",
+					Expected:      "AllowPaths includes edit and create paths",
+					RequiredScope: "unit",
+					Mandatory:     true,
+					CheckIDs:      []string{"C-001"},
+				},
+			},
+		}
+		factsMD := "# Facts\n## File & Interface Contracts\n- `cmd/sila/ignored.go`\n- `handoff.deferred`\n"
+		if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goalMD), 0644); err != nil {
+			t.Fatalf("write goal.md: %v", err)
+		}
+		if err := SaveWorkPackage(tempDir, slug, wp); err != nil {
+			t.Fatalf("SaveWorkPackage failed: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte(factsMD), 0644); err != nil {
+			t.Fatalf("write facts.md: %v", err)
+		}
+
+		charter, err := CreateCharter(tempDir, slug, "agent", "", nil, nil, nil, 0)
+		if err != nil {
+			t.Fatalf("CreateCharter failed: %v", err)
+		}
+
+		expected := []string{
+			"internal/assess/completion.go",
+			"internal/goals/charter.go",
+			"internal/goals/charter_extra_test.go",
+			"goals/" + slug + "/*",
+		}
+		if len(charter.AllowPaths) != len(expected) {
+			t.Fatalf("AllowPaths = %v, want %v", charter.AllowPaths, expected)
+		}
+		for i, exp := range expected {
+			if charter.AllowPaths[i] != exp {
+				t.Errorf("AllowPaths[%d] = %q, want %q", i, charter.AllowPaths[i], exp)
+			}
+		}
+	})
+
+	t.Run("falls back to goal self directory when only facts.md exists", func(t *testing.T) {
+		tempDir := t.TempDir()
+		slug := "facts-only-goal"
+		goalDir := filepath.Join(tempDir, "goals", slug)
+		_ = os.MkdirAll(goalDir, 0755)
+		_ = os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte("# Facts\n## File & Interface Contracts\n- `cmd/sila/main.go`\n- `handoff.deferred`\n"), 0644)
+
+		charter, err := CreateCharter(tempDir, slug, "agent", "", nil, nil, nil, 0)
+		if err != nil {
+			t.Fatalf("CreateCharter failed: %v", err)
+		}
+		if len(charter.AllowPaths) != 1 || charter.AllowPaths[0] != "goals/"+slug+"/*" {
+			t.Fatalf("expected only self allow path, got %v", charter.AllowPaths)
+		}
+	})
+}
+
+func TestGoalCharter_MatchCharterPathDirectoryPrefixes(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		pattern string
+		want    bool
+	}{
+		{name: "dir prefix with trailing slash", path: "internal/goals/charter.go", pattern: "internal/goals/", want: true},
+		{name: "dir prefix without trailing slash", path: "internal/goals/charter.go", pattern: "internal/goals", want: true},
+		{name: "nested file under dir prefix with slash", path: "internal/goals/sub/file.go", pattern: "internal/goals/", want: true},
+		{name: "sibling dir does not match trailing slash", path: "internal/goals-other/charter.go", pattern: "internal/goals/", want: false},
+		{name: "sibling dir does not match bare prefix", path: "internal/goals_extra/charter.go", pattern: "internal/goals", want: false},
+		{name: "cli prefixed dir pattern matches subrepo path", path: "internal/goals/charter.go", pattern: "cli/internal/goals/", want: true},
+		{name: "glob verification pattern matches", path: "goals/my-goal/verification.json", pattern: "goals/*/verification.json", want: true},
+		{name: "glob verification pattern rejects non-match", path: "goals/my-goal/other.json", pattern: "goals/*/verification.json", want: false},
 	}
 
-	// Test graceful fallback when facts.md has no explicit file contracts
-	fallbackDir := filepath.Join(tempDir, "goals", "fallback-test")
-	_ = os.MkdirAll(fallbackDir, 0755)
-	_ = os.WriteFile(filepath.Join(fallbackDir, "facts.md"), []byte("# Facts\nNo file contracts here.\n"), 0644)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MatchCharterPath(tc.path, tc.pattern); got != tc.want {
+				t.Errorf("MatchCharterPath(%q, %q) = %v, want %v", tc.path, tc.pattern, got, tc.want)
+			}
+		})
+	}
+}
 
-	fallbackCharter, err := CreateCharter(tempDir, "fallback-test", "agent", "", nil, nil, nil, 0)
+func TestWorktreeDisjointChartersPassPreCommitIndependently(t *testing.T) {
+	t.Setenv("SILA_ACTIVE_GOAL", "")
+	_, wtA, wtB := setupGitRepoWithWorktrees(t, map[string][]string{
+		"goal-a": {"internal/foo/a.go"},
+		"goal-b": {"internal/bar/b.go"},
+	})
+
+	if _, _, err := ClaimGoalWithCharter(wtA, "goal-a", "agent-a", "worktree A", "", false, ClaimOptions{}); err != nil {
+		t.Fatalf("claim goal-a in wtA: %v", err)
+	}
+	if _, _, err := ClaimGoalWithCharter(wtB, "goal-b", "agent-b", "worktree B", "", false, ClaimOptions{}); err != nil {
+		t.Fatalf("claim goal-b in wtB: %v", err)
+	}
+
+	active, err := ListActiveCharters(wtA)
 	if err != nil {
-		t.Fatalf("CreateCharter fallback failed: %v", err)
+		t.Fatalf("ListActiveCharters: %v", err)
 	}
-	if len(fallbackCharter.AllowPaths) != 1 || fallbackCharter.AllowPaths[0] != "goals/fallback-test/*" {
-		t.Errorf("expected fallback charter to only allow goals/fallback-test/*, got %v", fallbackCharter.AllowPaths)
+	if len(active) != 2 {
+		t.Fatalf("expected 2 shared active charters, got %d", len(active))
+	}
+
+	// Stage each worktree's own authorized file.
+	if err := os.WriteFile(filepath.Join(wtA, "internal", "foo", "a.go"), []byte("package dummy\n// edited in wtA\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, wtA, "add", "internal/foo/a.go")
+
+	if err := os.WriteFile(filepath.Join(wtB, "internal", "bar", "b.go"), []byte("package dummy\n// edited in wtB\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, wtB, "add", "internal/bar/b.go")
+
+	if clean, err := RunCharterPreCommitAudit(wtA); !clean || err != nil {
+		t.Fatalf("RunCharterPreCommitAudit(wtA) = (%v, %v), want (true, nil)", clean, err)
+	}
+	if clean, err := RunCharterPreCommitAudit(wtB); !clean || err != nil {
+		t.Fatalf("RunCharterPreCommitAudit(wtB) = (%v, %v), want (true, nil)", clean, err)
+	}
+
+	// Negative: staging Worktree A's file inside Worktree B must fail closed.
+	if err := os.WriteFile(filepath.Join(wtB, "internal", "foo", "a.go"), []byte("package dummy\n// illegal edit in wtB\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, wtB, "add", "internal/foo/a.go")
+
+	if clean, err := RunCharterPreCommitAudit(wtB); clean || err == nil {
+		t.Fatalf("expected RunCharterPreCommitAudit(wtB) to fail when staging wtA's file, got (%v, %v)", clean, err)
+	}
+
+	// Release goal-b so wtB has no charter of its own; staging goal-a's file must still fail collision check.
+	if err := ReleaseGoal(wtB, "goal-b"); err != nil {
+		t.Fatalf("ReleaseGoal(wtB, goal-b): %v", err)
+	}
+	clean, err := RunCharterPreCommitAudit(wtB)
+	if clean || err == nil || !strings.Contains(err.Error(), "collides with active charter for goal \"goal-a\"") {
+		t.Fatalf("expected collision error against goal-a, got (%v, %v)", clean, err)
 	}
 }

@@ -783,7 +783,7 @@
         },
         "facts_only": {
           "type": "boolean",
-          "description": "Filter by promoted, LLM-distilled facts only"
+          "description": "Promoted distilled facts only"
         },
         "include_disputed": {
           "type": "boolean",
@@ -799,19 +799,19 @@
         },
         "limit": {
           "type": "integer",
-          "description": "Maximum number of results to return (default all)"
+          "description": "Max results (default all)"
         },
         "offset": {
           "type": "integer",
-          "description": "Number of results to skip (default 0)"
+          "description": "Results to skip (default 0)"
         },
         "project": {
           "type": "string",
-          "description": "Optional project ID or alias (default: active workspace)"
+          "description": "Project ID or alias"
         },
         "refs_exist_only": {
           "type": "boolean",
-          "description": "Filter by claims whose referenced files exist on disk"
+          "description": "Filter by existing files on disk"
         },
         "verified_only": {
           "type": "boolean",
@@ -1579,6 +1579,14 @@
           "type": "object",
           "description": "Optional task context object: {task, paths[], branch, head, symbols[]}. A JSON-encoded object string is also accepted. Unknown fields are rejected."
         },
+        "exclude_stale": {
+          "type": "boolean",
+          "description": "Drop stale TTL/HEAD memories (default false)"
+        },
+        "global": {
+          "type": "boolean",
+          "description": "Search across all projects instead of active project (default false)"
+        },
         "include_archived": {
           "type": "boolean",
           "description": "Include archived and superseded memories (default false)"
@@ -1605,7 +1613,7 @@
         },
         "project": {
           "type": "string",
-          "description": "Optional project selector; ranks its hits first, never filters them out"
+          "description": "Optional project selector; default scopes to active workspace project"
         },
         "query": {
           "type": "string",
@@ -1632,9 +1640,13 @@
           "type": "boolean",
           "description": "Optional simulation mode; if true, audits drift without writing updates to SQLite (default: false)"
         },
+        "global": {
+          "type": "boolean",
+          "description": "Optional cross-project mode; if true, reconciles all registered projects instead of the active project (default: false)"
+        },
         "project": {
           "type": "string",
-          "description": "Optional project ID or directory slug (empty to reconcile all projects)"
+          "description": "Optional project ID or directory slug (defaults to active workspace project unless global is true)"
         },
         "semantic": {
           "type": "boolean",
@@ -2079,6 +2091,10 @@
         "tool_name": {
           "type": "string",
           "description": "Client or tool name (e.g. antigravity, cursor, claude-code)"
+        },
+        "ttl_seconds": {
+          "type": "integer",
+          "description": "TTL seconds (0 disables expiry)"
         }
       },
       "required": [
@@ -2185,7 +2201,7 @@
         },
         "client_kind": {
           "type": "string",
-          "description": "Client runtime kind (e.g. ai_agent, human, ci_job)"
+          "description": "Client kind (ai_agent|human)"
         },
         "decisions": {
           "type": "array",
@@ -2197,7 +2213,7 @@
         },
         "files": {
           "type": "array",
-          "description": "Key repository files touched or referenced (alias: repo_files)"
+          "description": "Referenced repo files (alias: repo_files)"
         },
         "open_items": {
           "type": "array",
@@ -2205,15 +2221,15 @@
         },
         "origin_entity": {
           "type": "string",
-          "description": "Attribution identity or organization (e.g. org:waqftech, pat:personal, system)"
+          "description": "Attribution org/identity"
         },
         "project": {
           "type": "string",
-          "description": "Optional project ID or directory name (default: active workspace)"
+          "description": "Project ID or dir"
         },
         "repo_files": {
           "type": "array",
-          "description": "Key repository files touched or referenced (alias: files)"
+          "description": "Referenced repo files (alias: files)"
         },
         "summary": {
           "type": "string",
@@ -2221,7 +2237,11 @@
         },
         "tool_name": {
           "type": "string",
-          "description": "Client or tool name (e.g. antigravity, cursor, claude-code)"
+          "description": "Tool name"
+        },
+        "ttl_seconds": {
+          "type": "integer",
+          "description": "TTL seconds (default 86400)"
         }
       },
       "required": [
@@ -2238,7 +2258,7 @@
       "properties": {
         "agent": {
           "type": "string",
-          "description": "Agent or author identifier (default: user)"
+          "description": "Author identifier (default: user)"
         },
         "cause": {
           "type": "string",
@@ -2246,31 +2266,31 @@
         },
         "client_kind": {
           "type": "string",
-          "description": "Client runtime kind (e.g. ai_agent, human, ci_job)"
+          "description": "Client kind (ai_agent|human)"
         },
         "files": {
           "type": "array",
-          "description": "Evidence files that show the fix (alias: repo_files)"
+          "description": "Evidence files (alias: repo_files)"
         },
         "fix": {
           "type": "string",
-          "description": "What actually fixed it"
+          "description": "What fixed it"
         },
         "origin_entity": {
           "type": "string",
-          "description": "Attribution identity or organization (e.g. org:waqftech, pat:personal, system)"
+          "description": "Attribution org/identity"
         },
         "project": {
           "type": "string",
-          "description": "Optional project ID or directory name (default: active workspace)"
+          "description": "Project ID or dir"
         },
         "repo_files": {
           "type": "array",
-          "description": "Evidence files that show the fix (alias: files)"
+          "description": "Evidence files (alias: files)"
         },
         "symptom": {
           "type": "string",
-          "description": "What went wrong, in the words someone would search for"
+          "description": "What went wrong, in searchable terms"
         },
         "tags": {
           "type": "string",
@@ -2278,7 +2298,11 @@
         },
         "tool_name": {
           "type": "string",
-          "description": "Client or tool name (e.g. antigravity, cursor, claude-code)"
+          "description": "Tool name"
+        },
+        "ttl_seconds": {
+          "type": "integer",
+          "description": "TTL seconds (0 disables expiry)"
         }
       },
       "required": [
@@ -2295,11 +2319,11 @@
       "properties": {
         "agent": {
           "type": "string",
-          "description": "Agent or author identifier (default: user)"
+          "description": "Author identifier (default: user)"
         },
         "client_kind": {
           "type": "string",
-          "description": "Client runtime kind (e.g. ai_agent, human, ci_job)"
+          "description": "Client kind (ai_agent|human)"
         },
         "content": {
           "type": "string",
@@ -2307,27 +2331,31 @@
         },
         "decision": {
           "type": "string",
-          "description": "Optional associated addressed decision identifier (e.g. 'D1')"
+          "description": "Addressed decision ID (e.g. D1)"
         },
         "files": {
           "type": "array",
-          "description": "Referenced repository files (alias: repo_files)"
+          "description": "Referenced repo files (alias: repo_files)"
         },
         "origin_entity": {
           "type": "string",
-          "description": "Attribution identity or organization (e.g. org:waqftech, pat:personal, system)"
+          "description": "Attribution org/identity"
         },
         "project": {
           "type": "string",
-          "description": "Optional project ID or directory name (default: active workspace)"
+          "description": "Project ID or dir"
         },
         "repo_files": {
           "type": "array",
-          "description": "Referenced repository files (alias: files)"
+          "description": "Referenced repo files (alias: files)"
         },
         "tool_name": {
           "type": "string",
-          "description": "Client or tool name (e.g. antigravity, cursor, claude-code)"
+          "description": "Tool name"
+        },
+        "ttl_seconds": {
+          "type": "integer",
+          "description": "TTL seconds (0 disables expiry)"
         }
       },
       "required": [

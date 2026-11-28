@@ -51,11 +51,12 @@ func AnalyzeGraph(g *Graph) *AuditReport {
 	if g == nil {
 		return report
 	}
-	report.Communities = ClusterCommunities(g)
-	report.ModularityQ = ModularityQ(g)
-	_, degree, adjacency := canonicalWeights(g)
-	nodes := make(map[string]Node, len(g.Nodes))
-	for _, node := range g.Nodes {
+	work := g.Clone()
+	report.Communities = ClusterCommunities(work)
+	report.ModularityQ = ModularityQ(work)
+	_, degree, adjacency := canonicalWeights(work)
+	nodes := make(map[string]Node, len(work.Nodes))
+	for _, node := range work.Nodes {
 		nodes[node.ID] = node
 	}
 

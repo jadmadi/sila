@@ -50,12 +50,14 @@ func BuildDigest(repoRoot string) (string, error) {
 			return nil
 		}
 		name := d.Name()
-		if strings.HasSuffix(name, ".go") || name == "go.mod" || name == "go.sum" {
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				return nil
-			}
-			files = append(files, filepath.ToSlash(rel))
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		isGoalSpec := name == "goal.md" && strings.HasPrefix(relSlash, "goals/") && strings.Count(relSlash, "/") == 2
+		if strings.HasSuffix(name, ".go") || name == "go.mod" || name == "go.sum" || isGoalSpec {
+			files = append(files, relSlash)
 		}
 		return nil
 	})
@@ -239,6 +241,18 @@ type Graph struct {
 	Edges       []Edge `json:"edges"`
 }
 
+// Clone returns a shallow copy with independent node and edge slices so an
+// analysis can assign derived fields without mutating the cached graph.
+func (g *Graph) Clone() *Graph {
+	if g == nil {
+		return nil
+	}
+	out := *g
+	out.Nodes = append([]Node(nil), g.Nodes...)
+	out.Edges = append([]Edge(nil), g.Edges...)
+	return &out
+}
+
 // Freshness reports whether a graph still matches its source tree.
 type Freshness struct {
 	Stale     bool   `json:"stale"`
@@ -295,7 +309,12 @@ func newestSourceMtime(repoRoot string) time.Time {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(d.Name(), ".go") {
+		rel, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			return nil
+		}
+		isGoalSpec := d.Name() == "goal.md" && strings.HasPrefix(filepath.ToSlash(rel), "goals/") && strings.Count(filepath.ToSlash(rel), "/") == 2
+		if !strings.HasSuffix(d.Name(), ".go") && !isGoalSpec {
 			return nil
 		}
 		info, statErr := d.Info()
@@ -320,6 +339,7 @@ func gitHead(repoRoot string) string {
 type BuildOptions struct {
 	CodeOnly    bool
 	AllowShrink bool
+	Now         time.Time
 }
 
 // Sort canonicalizes nodes by ID and edges by (Source, Target, Relation).

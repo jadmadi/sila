@@ -1148,6 +1148,9 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("migration %d (%s) failed smoke A/B validation: %w", m.version, m.name, err)
 		}
 	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_near ON messages(project_id, role, ts)`); err != nil {
+		return fmt.Errorf("ensure idx_messages_near: %w", err)
+	}
 	return nil
 }
 

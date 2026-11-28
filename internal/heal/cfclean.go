@@ -60,14 +60,10 @@ func NeedsCFGitFilter(repoRoot string) bool {
 	outSmudge, errSmudge := cmdSmudge.Output()
 	smudgeVal := strings.TrimSpace(string(outSmudge))
 
-	if _, err := exec.LookPath("cfclean"); err == nil {
-		if errSmudge != nil || smudgeVal != "cfclean smudge" {
-			return true
-		}
-	} else {
-		if errSmudge != nil || smudgeVal == "" {
-			return true
-		}
+	// Clean-only mode ("cat") and explicit hydration ("cfclean smudge") are
+	// both valid. A missing value still needs configuration.
+	if errSmudge != nil || (smudgeVal != "cat" && smudgeVal != "cfclean smudge") {
+		return true
 	}
 
 	return false
@@ -85,23 +81,21 @@ func EnsureCFGitFilter(repoRoot string) (bool, error) {
 
 	modified := false
 
-	// Try running cfclean setup if cfclean is installed on PATH
+	// Try running cfclean setup if cfclean is installed on PATH. Clean-only is
+	// the default: never re-hydrate real IDs into the working tree on checkout.
 	if _, err := exec.LookPath("cfclean"); err == nil {
-		cmdSetup := exec.Command("cfclean", "setup", "--smudge")
+		cmdSetup := exec.Command("cfclean", "setup")
 		cmdSetup.Dir = repoRoot
 		if out, err := cmdSetup.CombinedOutput(); err == nil {
 			_ = out
-			return true, nil
-		}
-
-		// Fallback to cfclean setup without --smudge if an older version is installed
-		cmdSetupOld := exec.Command("cfclean", "setup")
-		cmdSetupOld.Dir = repoRoot
-		if out, err := cmdSetupOld.CombinedOutput(); err == nil {
-			_ = out
-			cmdSmudge := exec.Command("git", "config", "filter.cfclean.smudge", "cfclean smudge")
-			cmdSmudge.Dir = repoRoot
-			_ = cmdSmudge.Run()
+			// An older cfclean leaves smudge unset; pin clean-only mode.
+			cmdSmudgeGet := exec.Command("git", "config", "filter.cfclean.smudge")
+			cmdSmudgeGet.Dir = repoRoot
+			if cur, curErr := cmdSmudgeGet.Output(); curErr != nil || strings.TrimSpace(string(cur)) == "" {
+				cmdSmudge := exec.Command("git", "config", "filter.cfclean.smudge", "cat")
+				cmdSmudge.Dir = repoRoot
+				_ = cmdSmudge.Run()
+			}
 			return true, nil
 		}
 	}
@@ -113,14 +107,14 @@ func EnsureCFGitFilter(repoRoot string) (bool, error) {
 		modified = true
 	}
 
-	smudgeVal := "cat"
-	if _, err := exec.LookPath("cfclean"); err == nil {
-		smudgeVal = "cfclean smudge"
-	}
-	cmdSmudge := exec.Command("git", "config", "filter.cfclean.smudge", smudgeVal)
-	cmdSmudge.Dir = repoRoot
-	if err := cmdSmudge.Run(); err == nil {
-		modified = true
+	cmdSmudgeGet := exec.Command("git", "config", "filter.cfclean.smudge")
+	cmdSmudgeGet.Dir = repoRoot
+	if cur, err := cmdSmudgeGet.Output(); err != nil || strings.TrimSpace(string(cur)) == "" {
+		cmdSmudge := exec.Command("git", "config", "filter.cfclean.smudge", "cat")
+		cmdSmudge.Dir = repoRoot
+		if err := cmdSmudge.Run(); err == nil {
+			modified = true
+		}
 	}
 
 	gitAttrPath := filepath.Join(repoRoot, ".gitattributes")

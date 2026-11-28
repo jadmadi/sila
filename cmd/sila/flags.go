@@ -41,6 +41,8 @@ type rootFlags struct {
 	maxHopsFlag            *int
 	maxDepthFlag           *int
 	scan                   *bool
+	statusCache            *bool
+	statusCached           *bool
 	since                  *string
 	minSessions            *int
 	tagFlag                *string
@@ -171,6 +173,7 @@ type rootFlags struct {
 	evidenceFlag           *string
 	fullFlag               *bool
 	forceFlag              *bool
+	restartStaleFlag       *bool
 	ifStaleFlag            *bool
 	checkOnlyFlag          *bool
 	sourceFlag             *bool
@@ -212,6 +215,7 @@ type rootFlags struct {
 	noHooksFlag            *bool
 	noMCPFlag              *bool
 	shimFlag               *bool
+	trustHooksFlag         *bool
 	runFlag                *bool
 	dryRunFlag             *bool
 	cloudSyncFlag          *bool
@@ -288,6 +292,8 @@ type rootFlags struct {
 	postCommitFlag     *bool
 	trustTargetFlag    *string
 	showConfigFlag     *bool
+	networkFlag        *bool
+	allProfilesFlag    *bool
 }
 
 func newRootFlags(fs *flag.FlagSet, sub string) *rootFlags {
@@ -326,6 +332,8 @@ func newRootFlags(fs *flag.FlagSet, sub string) *rootFlags {
 	rf.maxDepthFlag = fs.Int("max-depth", 0, "maximum depth for graph query and blast radius")
 	rf.ifStaleFlag = fs.Bool("if-stale", false, "skip the graph build when the graph is already current")
 	rf.scan = fs.Bool("scan", false, "status: live-scan tool sources for new messages (slower; ~10s)")
+	rf.statusCache = fs.Bool("cache", false, "status: write a cached status snapshot for statuslines")
+	rf.statusCached = fs.Bool("cached", false, "status: read a fresh cached status snapshot; compute and refresh on a miss")
 	rf.since = fs.String("since", "", "only messages at or after RFC3339 or a duration (e.g. 24h)")
 	rf.minSessions = fs.Int("min-sessions", 0, "minimum project sessions to include in benchmark (sila benchmark)")
 	rf.tagFlag = fs.String("tag-range", "", "git tag range for changelog (e.g. v0.9.0..HEAD) (sila changelog)")
@@ -517,7 +525,8 @@ func newRootFlags(fs *flag.FlagSet, sub string) *rootFlags {
 	rf.rejectFlag = fs.Bool("reject", false, "reject approval request instead of approving (approve)")
 	rf.evidenceFlag = fs.String("evidence", "", "evidence report or test log file to certify a goal (goals certify)")
 	rf.fullFlag = fs.Bool("full", false, "ignore stored cursors and re-import all history, backfilling source provenance (sync, ingest); redraw the full view (goals stats live)")
-	rf.forceFlag = fs.Bool("force", false, "force repack and vacuum even if fragmentation is low (vacuum)")
+	rf.forceFlag = fs.Bool("force", false, "force repack and vacuum even if fragmentation is low (vacuum); with doctor --mcp --restart-stale, terminate verified stale servers")
+	rf.restartStaleFlag = fs.Bool("restart-stale", false, "terminate verified stale sila MCP processes (doctor --mcp; requires --force)")
 	fs.BoolVar(rf.forceFlag, "f", false, "shorthand for --force (vacuum)")
 	rf.checkOnlyFlag = fs.Bool("check", false, "check for newer releases without installing (upgrade, update)")
 	rf.sourceFlag = fs.Bool("source", false, "force rebuild from local source repository via ./build.sh (upgrade, update)")
@@ -553,6 +562,8 @@ func newRootFlags(fs *flag.FlagSet, sub string) *rootFlags {
 	rf.postCommitFlag = fs.Bool("post-commit", false, "install the managed post-commit hook that records commit receipts (gate install)")
 	rf.trustTargetFlag = fs.String("trust-target", "", "trust one full 40-character commit SHA for this gate run")
 	rf.showConfigFlag = fs.Bool("show-config", false, "print the trust identity, targets, and sensitive set, then exit (gate)")
+	rf.networkFlag = fs.Bool("network", false, "gate ready: allow the pkg.go.dev index lookup")
+	rf.allProfilesFlag = fs.Bool("all-profiles", false, "doctor: audit the full MCP catalog instead of the active profile")
 	rf.mcpTraceFlag = fs.Bool("trace-args", false, "append metadata-only MCP argument traces to the local trace file (mcp)")
 	rf.preCommitFlag = fs.Bool("pre-commit", false, "run fast pre-commit checks (<3s changed-package tests, formatting, secrets) (gate)")
 	fs.BoolVar(rf.preCommitFlag, "quick", false, "alias for --pre-commit (gate)")
@@ -582,6 +593,7 @@ func newRootFlags(fs *flag.FlagSet, sub string) *rootFlags {
 	rf.noHooksFlag = fs.Bool("no-hooks", false, "skip git hooks installation (sila install)")
 	rf.noMCPFlag = fs.Bool("no-mcp", false, "skip MCP registration (sila install)")
 	rf.shimFlag = fs.Bool("shim", false, "provision standalone workspace binary runner in .bin/sila for sandboxed agents (sila install)")
+	rf.trustHooksFlag = fs.Bool("trust-hooks", false, "install: also provision trust-required harnesses such as muse")
 	rf.runFlag = fs.Bool("run", false, "execute targeted test command immediately (test selector)")
 	rf.dryRunFlag = fs.Bool("dry-run", false, "simulate operation and preview planned changes without mutating database (sync, dream, install)")
 	fs.BoolVar(rf.dryRunFlag, "preview", false, "alias for --dry-run (sync, dream, install)")

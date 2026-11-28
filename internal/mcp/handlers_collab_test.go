@@ -120,3 +120,37 @@ func TestSalamAndPrimeContextOnUnregisteredProject(t *testing.T) {
 		assertToolResult(t, responses[1])
 	})
 }
+
+func TestPrimeContextEnsuresInstructionAlias(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	st, err := store.Open(filepath.Join(t.TempDir(), "alias.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	repo := filepath.Join(t.TempDir(), "alias-project")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Rules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}`
+	req := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"prime_context","arguments":{}}}`
+	var out bytes.Buffer
+	srv := NewServer(st, strings.NewReader(initialize+"\n"+req+"\n"), &out)
+	if err := srv.Run(); err != nil {
+		t.Fatalf("Server.Run: %v", err)
+	}
+	if !strings.Contains(out.String(), `"result"`) {
+		t.Fatalf("prime_context did not return a result:\n%s", out.String())
+	}
+	target, err := os.Readlink(filepath.Join(repo, "CLAUDE.md"))
+	if err != nil || target != "AGENTS.md" {
+		t.Fatalf("CLAUDE.md -> %q (err=%v)", target, err)
+	}
+}

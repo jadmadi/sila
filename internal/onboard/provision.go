@@ -340,6 +340,8 @@ func mcpHarnessName(path string) string {
 		return "opencode"
 	case strings.Contains(p, "zed"):
 		return "zed"
+	case strings.Contains(p, ".config/muse"):
+		return "muse"
 	default:
 		return "sila"
 	}
@@ -818,9 +820,20 @@ type MCPProvision struct {
 	Agent string
 }
 
+// MCPProvisionOptions controls opt-in MCP registrations.
+type MCPProvisionOptions struct {
+	IncludeMuse bool
+}
+
 // MCPProvisionPlan lists the MCP configs install would touch for this cwd and
 // home. Detection is shared with execution so the dry run cannot drift.
 func MCPProvisionPlan(cwd, home string) []MCPProvision {
+	return MCPProvisionPlanWithOptions(cwd, home, MCPProvisionOptions{})
+}
+
+// MCPProvisionPlanWithOptions adds opt-in harnesses such as muse. Trust-required
+// harnesses are never included by default.
+func MCPProvisionPlanWithOptions(cwd, home string, opts MCPProvisionOptions) []MCPProvision {
 	var out []MCPProvision
 	if fi, err := os.Stat(filepath.Join(cwd, ".cursor")); err == nil && fi.IsDir() {
 		path := filepath.Join(cwd, ".cursor", "mcp.json")
@@ -840,6 +853,12 @@ func MCPProvisionPlan(cwd, home string) []MCPProvision {
 	if _, err := os.Stat(filepath.Join(home, ".codex")); err == nil {
 		path := filepath.Join(home, ".codex", "config.toml")
 		out = append(out, MCPProvision{Kind: "toml", Path: path, Agent: "codex"})
+	}
+	if opts.IncludeMuse {
+		if _, err := os.Stat(filepath.Join(home, ".config", "muse")); err == nil {
+			path := filepath.Join(home, ".config", "muse", "settings.json")
+			out = append(out, MCPProvision{Kind: "json", Path: path, Agent: "muse"})
+		}
 	}
 	return out
 }

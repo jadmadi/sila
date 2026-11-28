@@ -48,6 +48,8 @@ type Handoff struct {
 	ClaimedBy     string   `json:"claimed_by,omitempty"`
 	ClaimedAt     string   `json:"claimed_at,omitempty"`
 	SessionID     string   `json:"session_id,omitempty"`
+	HeadSHA       string   `json:"head_sha,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds,omitempty"`
 
 	// Provenance metadata (Goal: agent-provenance-metadata-schema)
 	ToolName     string `json:"tool_name,omitempty"`     // e.g. "antigravity", "cursor", "claude_code"
@@ -129,6 +131,20 @@ func (s *Store) InsertHandoff(h Handoff) error {
 	if h.CreatedAt == "" {
 		h.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
+	if h.TTLSeconds == 0 {
+		h.TTLSeconds = int64(DefaultHandoffTTL.Seconds())
+	}
+	if h.HeadSHA == "" || h.Branch == "" {
+		if dir := s.projectDirByID(h.ProjectID); dir != "" {
+			dh, db := DetectGitHeadBranch(dir)
+			if h.HeadSHA == "" {
+				h.HeadSHA = dh
+			}
+			if h.Branch == "" {
+				h.Branch = db
+			}
+		}
+	}
 
 	openJSON, _ := json.Marshal(h.OpenItems)
 	decJSON, _ := json.Marshal(h.Decisions)
@@ -161,8 +177,8 @@ func (s *Store) InsertHandoff(h Handoff) error {
 	}
 
 	_, err = tx.Exec(`
-		INSERT INTO handoffs(id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO handoffs(id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			agent=excluded.agent,
 			branch=excluded.branch,
@@ -174,8 +190,10 @@ func (s *Store) InsertHandoff(h Handoff) error {
 			status=excluded.status,
 			claimed_by=excluded.claimed_by,
 			claimed_at=excluded.claimed_at,
-			session_id=excluded.session_id;
-	`, h.ID, h.ProjectID, h.Agent, h.Branch, h.Summary, string(openJSON), string(decJSON), string(filesJSON), refsExistInt, h.CreatedAt, h.Status, h.ClaimedBy, h.ClaimedAt, h.SessionID)
+			session_id=excluded.session_id,
+			head_sha=CASE WHEN excluded.head_sha != '' THEN excluded.head_sha ELSE handoffs.head_sha END,
+			ttl_seconds=CASE WHEN excluded.ttl_seconds != 0 THEN excluded.ttl_seconds ELSE handoffs.ttl_seconds END;
+	`, h.ID, h.ProjectID, h.Agent, h.Branch, h.Summary, string(openJSON), string(decJSON), string(filesJSON), refsExistInt, h.CreatedAt, h.Status, h.ClaimedBy, h.ClaimedAt, h.SessionID, h.HeadSHA, h.TTLSeconds)
 	if err != nil {
 		return fmt.Errorf("insert handoff: %w", err)
 	}
@@ -224,13 +242,13 @@ func (s *Store) ClaimHandoff(ctx context.Context, handoffID, claimingAgent, sess
 		var openJSON, decJSON, filesJSON string
 		var refsExistInt int
 		err := tx.QueryRowContext(ctx, `
-			SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+			SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 			FROM handoffs
 			WHERE id = ?
 		`, handoffID).Scan(
 			&existing.ID, &existing.ProjectID, &existing.Agent, &existing.Branch, &existing.Summary,
 			&openJSON, &decJSON, &filesJSON, &refsExistInt, &existing.CreatedAt, &existing.Status,
-			&existing.ClaimedBy, &existing.ClaimedAt, &existing.SessionID,
+			&existing.ClaimedBy, &existing.ClaimedAt, &existing.SessionID, &existing.HeadSHA, &existing.TTLSeconds,
 		)
 		if err == sql.ErrNoRows {
 			return nil, ErrHandoffNotFound
@@ -254,13 +272,13 @@ func (s *Store) ClaimHandoff(ctx context.Context, handoffID, claimingAgent, sess
 	var openJSON, decJSON, filesJSON string
 	var refsExistInt int
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs
 		WHERE id = ?
 	`, handoffID).Scan(
 		&claimed.ID, &claimed.ProjectID, &claimed.Agent, &claimed.Branch, &claimed.Summary,
 		&openJSON, &decJSON, &filesJSON, &refsExistInt, &claimed.CreatedAt, &claimed.Status,
-		&claimed.ClaimedBy, &claimed.ClaimedAt, &claimed.SessionID,
+		&claimed.ClaimedBy, &claimed.ClaimedAt, &claimed.SessionID, &claimed.HeadSHA, &claimed.TTLSeconds,
 	)
 	if err != nil {
 		return nil, err
@@ -320,7 +338,7 @@ func (s *Store) PopEligibleHandoff(ctx context.Context, projectID, branch, cwd, 
 	// Query newest pending handoff: prefer matching branch over branchless
 	branchArgs := append(args, branch, branch)
 	query := `
-		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs
 		WHERE project_id IN (` + placeholders + `) AND (status = 'pending' OR status = 'open') AND (branch = ? OR branch = '')
 		ORDER BY (CASE WHEN branch = ? THEN 0 ELSE 1 END), created_at DESC
@@ -332,7 +350,7 @@ func (s *Store) PopEligibleHandoff(ctx context.Context, projectID, branch, cwd, 
 	err = tx.QueryRowContext(ctx, query, branchArgs...).Scan(
 		&candidate.ID, &candidate.ProjectID, &candidate.Agent, &candidate.Branch, &candidate.Summary,
 		&openJSON, &decJSON, &filesJSON, &refsExistInt, &candidate.CreatedAt, &candidate.Status,
-		&candidate.ClaimedBy, &candidate.ClaimedAt, &candidate.SessionID,
+		&candidate.ClaimedBy, &candidate.ClaimedAt, &candidate.SessionID, &candidate.HeadSHA, &candidate.TTLSeconds,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil // No pending handoff
@@ -425,13 +443,13 @@ func (s *Store) GetHandoff(ctx context.Context, handoffID string) (*Handoff, err
 	var openJSON, decJSON, filesJSON string
 	var refsExistInt int
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs
 		WHERE id = ?
 	`, handoffID).Scan(
 		&h.ID, &h.ProjectID, &h.Agent, &h.Branch, &h.Summary,
 		&openJSON, &decJSON, &filesJSON, &refsExistInt, &h.CreatedAt, &h.Status,
-		&h.ClaimedBy, &h.ClaimedAt, &h.SessionID,
+		&h.ClaimedBy, &h.ClaimedAt, &h.SessionID, &h.HeadSHA, &h.TTLSeconds,
 	)
 	if err == sql.ErrNoRows {
 		return nil, ErrHandoffNotFound
@@ -486,7 +504,7 @@ func (s *Store) ListHandoffs(ctx context.Context, projectSel, status string, lim
 	where.WriteString(" ORDER BY created_at DESC LIMIT ?")
 	args = append(args, limit)
 
-	query := `SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+	query := `SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs ` + where.String()
 
 	return s.QueryRows(ctx, query, scanHandoff, args...)
@@ -525,7 +543,7 @@ func scanHandoff(rows *sql.Rows) (Handoff, error) {
 	if err := rows.Scan(
 		&h.ID, &h.ProjectID, &h.Agent, &h.Branch, &h.Summary,
 		&openJSON, &decJSON, &filesJSON, &refsExistInt, &h.CreatedAt, &h.Status,
-		&h.ClaimedBy, &h.ClaimedAt, &h.SessionID,
+		&h.ClaimedBy, &h.ClaimedAt, &h.SessionID, &h.HeadSHA, &h.TTLSeconds,
 	); err != nil {
 		return h, err
 	}
@@ -544,7 +562,7 @@ func scanHandoffRow(row *sql.Row) (Handoff, error) {
 	if err := row.Scan(
 		&h.ID, &h.ProjectID, &h.Agent, &h.Branch, &h.Summary,
 		&openJSON, &decJSON, &filesJSON, &refsExistInt, &h.CreatedAt, &h.Status,
-		&h.ClaimedBy, &h.ClaimedAt, &h.SessionID,
+		&h.ClaimedBy, &h.ClaimedAt, &h.SessionID, &h.HeadSHA, &h.TTLSeconds,
 	); err != nil {
 		return h, err
 	}
@@ -574,7 +592,7 @@ func (s *Store) LatestHandoff(projectSel string) (*Handoff, error) {
 
 	// Try first to find the latest 'pending' or 'open' handoff
 	query := `
-		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs
 		WHERE project_id IN (` + placeholders + `) AND (status='pending' OR status='open')
 		ORDER BY created_at DESC
@@ -590,7 +608,7 @@ func (s *Store) LatestHandoff(projectSel string) (*Handoff, error) {
 
 	// Fallback to most recent handoff regardless of status
 	queryAll := `
-		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs
 		WHERE project_id IN (` + placeholders + `)
 		ORDER BY created_at DESC
@@ -626,7 +644,7 @@ func (s *Store) HandoffsByProject(projectSel string, limit int) ([]Handoff, erro
 	args[len(matching)] = limit
 
 	query := `
-		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs
 		WHERE project_id IN (` + placeholders + `)
 		ORDER BY created_at DESC
@@ -674,6 +692,6 @@ func (s *Store) SearchHandoffs(query, projectSel string, limit int) ([]Handoff, 
 		where.WriteString(" ORDER BY created_at DESC")
 	}
 
-	return s.QueryRows(context.Background(), `SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id
+	return s.QueryRows(context.Background(), `SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs `+where.String(), scanHandoff, args...)
 }

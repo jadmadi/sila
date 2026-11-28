@@ -203,8 +203,7 @@ func LoadTaskCheckpoint(rootDir, slug, taskID string) (*TaskCheckpoint, error) {
 
 // LoadGoalClaim reads and returns the active GoalClaim for a goal slug, if present.
 func LoadGoalClaim(rootDir, slug string) (*GoalClaim, error) {
-	claimPath := filepath.Join(resolveGoalsRootDir(rootDir), "goals", slug, "claim.json")
-	return readClaim(claimPath)
+	return LoadEffectiveClaim(rootDir, slug)
 }
 
 // SaveTaskCheckpoint atomically writes an immutable sequence checkpoint and updates the latest pointer.

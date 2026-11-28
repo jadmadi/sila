@@ -221,15 +221,16 @@ func ReconcileRequirements(rootDir, goalSlug string, changedFiles []string) Reco
 	res.RequirementsCovered = len(criteria)
 
 	declaredTouch := extractFilesToTouch(content)
+	var resolvedTouch []string
+	var stagedDeletions []string
+	stagedLoaded := false
 	for _, dt := range declaredTouch {
-		clean := filepath.Clean(dt)
-		fullPath := filepath.Join(rootDir, clean)
-		if _, statErr := os.Stat(fullPath); os.IsNotExist(statErr) {
-			if isStagedDeletion(rootDir, clean) {
-				continue
-			}
-			res.MissingTouchedFiles = append(res.MissingTouchedFiles, clean)
+		matchedFiles, missingLabel, ok := reconcileDeclaredTouch(rootDir, dt, &stagedDeletions, &stagedLoaded)
+		if !ok {
+			res.MissingTouchedFiles = append(res.MissingTouchedFiles, missingLabel)
+			continue
 		}
+		resolvedTouch = append(resolvedTouch, matchedFiles...)
 	}
 
 	if len(res.MissingTouchedFiles) > 0 {
@@ -239,7 +240,7 @@ func ReconcileRequirements(rootDir, goalSlug string, changedFiles []string) Reco
 
 	filesToCheck := changedFiles
 	if len(filesToCheck) == 0 {
-		filesToCheck = declaredTouch
+		filesToCheck = resolvedTouch
 	}
 
 	for _, f := range filesToCheck {
@@ -554,29 +555,215 @@ func discoverGoPackages(root string) []string {
 
 func extractFilesToTouch(content string) []string {
 	var files []string
+	seen := make(map[string]bool)
+	addItem := func(raw string) {
+		item := cleanTouchListItem(raw)
+		if item == "" || seen[item] {
+			return
+		}
+		seen[item] = true
+		files = append(files, item)
+	}
+
 	lines := strings.Split(content, "\n")
 	inSection := false
 
 	for _, l := range lines {
 		trimmed := strings.TrimSpace(l)
-		if strings.HasPrefix(trimmed, "## Files to Touch") || strings.HasPrefix(trimmed, "### Files to Touch") {
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "## files to touch") || strings.HasPrefix(lower, "### files to touch") {
 			inSection = true
 			continue
 		}
 		if inSection {
-			if strings.HasPrefix(trimmed, "#") {
+			if strings.HasPrefix(trimmed, "#") || trimmed == "---" || trimmed == "***" || trimmed == "___" {
 				break
 			}
-			if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "*") {
-				item := strings.TrimSpace(strings.TrimLeft(trimmed, "-* \t`"))
-				item = strings.Trim(item, "`")
-				if item != "" && !strings.Contains(item, " ") {
+			if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "+") {
+				item := strings.TrimSpace(strings.TrimLeft(trimmed, "-*+ \t"))
+				addItem(item)
+			}
+		}
+	}
+
+	if len(files) > 0 {
+		return files
+	}
+
+	// Fallback to explicit YAML frontmatter files_to_touch when ## Files to Touch is absent.
+	for _, item := range extractFrontmatterFilesToTouch(content) {
+		addItem(item)
+	}
+	return files
+}
+
+func cleanTouchListItem(raw string) string {
+	item := strings.TrimSpace(raw)
+	item = strings.Trim(item, "`'\"")
+	item = strings.TrimSpace(item)
+	if item == "" || strings.ContainsAny(item, " \t\r\n") {
+		return ""
+	}
+	if strings.EqualFold(item, "none") || strings.EqualFold(item, "nil") || strings.EqualFold(item, "null") || item == "-" || item == "[]" {
+		return ""
+	}
+	return item
+}
+
+func extractFrontmatterFilesToTouch(content string) []string {
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	if !strings.HasPrefix(normalized, "---\n") {
+		return nil
+	}
+	rest := normalized[len("---\n"):]
+	endIdx := strings.Index(rest, "\n---")
+	if endIdx < 0 {
+		return nil
+	}
+	fm := rest[:endIdx]
+
+	var files []string
+	inTouchList := false
+	for _, line := range strings.Split(fm, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if inTouchList {
+			if after, ok := strings.CutPrefix(trimmed, "-"); ok {
+				val := stripYAMLInlineComment(after)
+				if item := cleanTouchListItem(val); item != "" {
 					files = append(files, item)
 				}
+				continue
+			}
+			if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+				inTouchList = false
+			}
+		}
+
+		parts := strings.SplitN(trimmed, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(parts[0]))
+		if key != "files_to_touch" {
+			continue
+		}
+		val := strings.TrimSpace(stripYAMLInlineComment(parts[1]))
+		if val == "" {
+			inTouchList = true
+			continue
+		}
+		if strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]") {
+			val = strings.Trim(val, "[]")
+		}
+		for _, part := range strings.Split(val, ",") {
+			if item := cleanTouchListItem(part); item != "" {
+				files = append(files, item)
 			}
 		}
 	}
 	return files
+}
+
+func stripYAMLInlineComment(s string) string {
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '#':
+			if !inSingle && !inDouble && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
+				return strings.TrimSpace(s[:i])
+			}
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func hasGlobMeta(path string) bool {
+	return strings.ContainsAny(path, "*?[")
+}
+
+func reconcileDeclaredTouch(rootDir, rawEntry string, deletedCache *[]string, deletedLoaded *bool) ([]string, string, bool) {
+	isDirPrefix := strings.HasSuffix(rawEntry, "/") || strings.HasSuffix(rawEntry, string(filepath.Separator))
+	loadDeleted := func() []string {
+		if !*deletedLoaded {
+			*deletedCache = stagedDeletedPaths(rootDir)
+			*deletedLoaded = true
+		}
+		return *deletedCache
+	}
+
+	if hasGlobMeta(rawEntry) {
+		trimmed := strings.TrimRight(rawEntry, "/\\")
+		cleanPat := filepath.ToSlash(filepath.Clean(trimmed))
+		matches, globErr := filepath.Glob(filepath.Join(rootDir, filepath.FromSlash(cleanPat)))
+		if globErr == nil && len(matches) > 0 {
+			if isDirPrefix {
+				var dirMatches []string
+				for _, m := range matches {
+					if info, err := os.Stat(m); err == nil && info.IsDir() {
+						dirMatches = append(dirMatches, m)
+					}
+				}
+				if len(dirMatches) > 0 {
+					return nil, "", true
+				}
+			} else {
+				return matches, "", true
+			}
+		}
+		for _, del := range loadDeleted() {
+			if matched, err := filepath.Match(cleanPat, del); err == nil && matched {
+				return nil, "", true
+			}
+		}
+		return nil, cleanPat, false
+	}
+
+	if isDirPrefix {
+		trimmed := strings.TrimRight(rawEntry, "/\\")
+		cleanDir := "."
+		if trimmed != "" {
+			cleanDir = filepath.Clean(trimmed)
+		}
+		fullPath := filepath.Join(rootDir, cleanDir)
+		if info, statErr := os.Stat(fullPath); statErr == nil && info.IsDir() {
+			return nil, "", true
+		}
+		prefix := filepath.ToSlash(cleanDir) + "/"
+		for _, del := range loadDeleted() {
+			if strings.HasPrefix(del, prefix) {
+				return nil, "", true
+			}
+		}
+		return nil, filepath.ToSlash(cleanDir), false
+	}
+
+	clean := filepath.Clean(rawEntry)
+	fullPath := filepath.Join(rootDir, clean)
+	if info, statErr := os.Stat(fullPath); statErr == nil {
+		if info.IsDir() {
+			return nil, "", true
+		}
+		return []string{fullPath}, "", true
+	}
+	target := filepath.ToSlash(clean)
+	for _, del := range loadDeleted() {
+		if del == target {
+			return nil, "", true
+		}
+	}
+	return nil, clean, false
 }
 
 func extractAcceptanceCriteria(content string) []string {
@@ -665,8 +852,15 @@ func findHollowStubsInFile(filePath string) []string {
 }
 
 func isAllowedAuxiliaryFile(path, goalSlug string) bool {
-	norm := filepath.ToSlash(path)
-	if norm == "CHANGELOG.md" || norm == "AGENTS.md" || norm == "README.md" {
+	norm := filepath.ToSlash(filepath.Clean(strings.TrimSpace(path)))
+	norm = strings.TrimPrefix(norm, "./")
+	if norm == "" || norm == "." {
+		return false
+	}
+	if norm == "CHANGELOG.md" || norm == "AGENTS.md" || norm == "README.md" || norm == "project.jsonc" {
+		return true
+	}
+	if goals.IsSharedLedgerFile(norm) {
 		return true
 	}
 	if strings.HasPrefix(norm, ".cursor/rules/") || strings.HasPrefix(norm, "goals/"+goalSlug+"/") {
@@ -675,23 +869,32 @@ func isAllowedAuxiliaryFile(path, goalSlug string) bool {
 	return false
 }
 
-func isStagedDeletion(rootDir, relPath string) bool {
+func stagedDeletedPaths(rootDir string) []string {
 	cmd := exec.Command("git", "diff", "--cached", "--name-status")
 	cmd.Dir = rootDir
 	out, err := cmd.Output()
 	if err != nil {
-		return false
+		return nil
 	}
-	target := filepath.ToSlash(filepath.Clean(relPath))
+	var deleted []string
 	lines := strings.Split(string(out), "\n")
 	for _, line := range lines {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 {
 			status := fields[0]
-			path := filepath.ToSlash(filepath.Clean(fields[1]))
-			if (status == "D" || strings.HasPrefix(status, "R")) && path == target {
-				return true
+			if status == "D" || strings.HasPrefix(status, "R") {
+				deleted = append(deleted, filepath.ToSlash(filepath.Clean(fields[1])))
 			}
+		}
+	}
+	return deleted
+}
+
+func isStagedDeletion(rootDir, relPath string) bool {
+	target := filepath.ToSlash(filepath.Clean(relPath))
+	for _, p := range stagedDeletedPaths(rootDir) {
+		if p == target {
+			return true
 		}
 	}
 	return false

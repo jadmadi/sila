@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-26",
+  "before": {
+    "scoped_sila_cli": {"intact": false, "violations": 9, "summary": {"order_gap": 9, "roots": 1, "cascades": 8}},
+    "global": {"intact": false, "violations": 9, "total_blocks": 3408},
+    "facts_rows": 36020
+  },
+  "quarantine": {
+    "project_id": "sila-cli",
+    "dry_run": false,
+    "quarantined_count": 9,
+    "quarantined_ids": [
+      "fact_32c9f726", "fact_7eb35b53", "fact_b6c1382c",
+      "fact_7995036d", "fact_8cd972a4", "fact_1bed75a7",
+      "fact_e471edbb", "fact_26e374ba", "fact_90f39f2d"
+    ],
+    "resealed_blocks": 27193,
+    "new_tip_hash": "45b3c4bb616534c5dd5b501d53b9b2509a5fce7a7b4c64cd628b25351763ad76"
+  },
+  "after": {
+    "scoped_sila_cli": {"intact": true, "violations": 0},
+    "global": {"intact": true, "violations": 0},
+    "facts_rows": 36021,
+    "quarantine_incidents": 9
+  },
+  "notes": [
+    "The fact row count rose by one during the run because the daemon synced a new record; no fact was deleted.",
+    "The 9 corrupt sila-cli rows are preserved with review_status=quarantined and forensic fact_incidents rows.",
+    "No other project required quarantine: the global and scoped verification now report zero violations."
+  ]
+}

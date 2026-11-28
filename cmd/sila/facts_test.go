@@ -98,3 +98,94 @@ func TestFactsCLI_RootReasonFlagReachesRebaseline(t *testing.T) {
 		t.Errorf("root --reason did not reach the rebaseline, got %v", res["reason"])
 	}
 }
+
+func TestFactsCLI_RecheckRefs(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "present.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(tmp, "recheck_cli.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p, err := st.EnsureProject(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFact(store.Fact{ID: "f_recheck", ProjectID: p.ID, Claim: "missing ref", RepoFiles: []string{"missing.txt"}, FileRefsExist: true, Confidence: "grounded"}); err != nil {
+		t.Fatal(err)
+	}
+	ui := render.New(os.Stdout, true)
+
+	out := captureStdout(t, func() {
+		runFactsRecheckRefs(ui, st, p.ID, true, []string{"--dry-run"})
+	})
+	var dry store.FileRefRecheckResult
+	if err := json.Unmarshal([]byte(out), &dry); err != nil {
+		t.Fatalf("dry-run JSON: %v\n%s", err, out)
+	}
+	if !dry.DryRun || dry.Checked != 1 || dry.NewlyStale != 1 {
+		t.Fatalf("dry run = %+v", dry)
+	}
+
+	out = captureStdout(t, func() {
+		runFactsRecheckRefs(ui, st, p.ID, true, nil)
+	})
+	var applied store.FileRefRecheckResult
+	if err := json.Unmarshal([]byte(out), &applied); err != nil {
+		t.Fatalf("apply JSON: %v\n%s", err, out)
+	}
+	if applied.DryRun || applied.Missing != 1 || applied.NewlyStale != 1 {
+		t.Fatalf("applied = %+v", applied)
+	}
+}
+
+func TestFactsCLI_LivenessAndRetire(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "liveness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p, err := st.EnsureProject(filepath.Join(tmp, "repo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFact(store.Fact{ID: "f-live", ProjectID: p.ID, Claim: "Rule: keep this", Kind: "invariant", Confidence: "invariant"}); err != nil {
+		t.Fatal(err)
+	}
+	ui := render.New(os.Stdout, true)
+
+	out := captureStdout(t, func() {
+		runFactsLiveness(ui, st, p.ID, true, nil)
+	})
+	var res struct {
+		Signals []store.NegativeSignal `json:"signals"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("liveness JSON: %v\n%s", err, out)
+	}
+	if len(res.Signals) != 1 || res.Signals[0].RuleID != "f-live" {
+		t.Fatalf("liveness signals = %+v", res.Signals)
+	}
+
+	out = captureStdout(t, func() {
+		runFactsRetire(ui, st, p.ID, true, "obsolete rule", []string{"f-live"})
+	})
+	var retired struct {
+		Retired bool `json:"retired"`
+	}
+	if err := json.Unmarshal([]byte(out), &retired); err != nil || !retired.Retired {
+		t.Fatalf("retire JSON = %s (err %v)", out, err)
+	}
+	fact, err := st.FactByID("f-live")
+	if err != nil || fact == nil || fact.ReviewStatus != "archived" {
+		t.Fatalf("fact after retire = %+v err=%v", fact, err)
+	}
+}

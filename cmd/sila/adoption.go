@@ -24,6 +24,7 @@ func runAdoption(ui render.UI, dbPath, project string, jsonOut, toonOut bool, ar
 	harness := ""
 	olderThan := 90 * 24 * time.Hour
 	yes := false
+	includePollers := false
 	for _, arg := range args {
 		switch {
 		case strings.HasPrefix(arg, "--since="):
@@ -42,6 +43,8 @@ func runAdoption(ui render.UI, dbPath, project string, jsonOut, toonOut bool, ar
 			}
 		case arg == "--yes" || arg == "-y":
 			yes = true
+		case arg == "--include-pollers":
+			includePollers = true
 		}
 	}
 
@@ -53,8 +56,12 @@ func runAdoption(ui render.UI, dbPath, project string, jsonOut, toonOut bool, ar
 			os.Exit(1)
 		}
 		defer st.Close()
+		excludeSource := "statusline"
+		if includePollers {
+			excludeSource = ""
+		}
 		report, err := adoption.BuildFunnelReport(context.Background(), st, adoption.ReportOptions{
-			Since: since, Until: until, ProjectID: project, Harness: harness,
+			Since: since, Until: until, ProjectID: project, Harness: harness, ExcludeSource: excludeSource,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sila adoption: %v\n", err)

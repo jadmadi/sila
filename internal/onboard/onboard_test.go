@@ -482,3 +482,118 @@ func TestWriteOpenCodePluginFlatpak(t *testing.T) {
 		t.Fatal("plugin content is missing the ~/.local/bin/sila fallback")
 	}
 }
+
+func TestDetectProjectStackDistinguishesViteFromWorker(t *testing.T) {
+	cases := []struct {
+		name     string
+		pkg      string
+		wrangler string
+		primary  string
+		fw       string
+	}{
+		{
+			name:     "vite assets only",
+			pkg:      `{"devDependencies":{"vite":"^7.0.0","typescript":"^5.6.0"}}`,
+			wrangler: `{"name":"vite-client","assets":{"directory":"./dist"}}`,
+			primary:  "node",
+			fw:       "vite",
+		},
+		{
+			name:     "worker with binding",
+			pkg:      `{"devDependencies":{"@cloudflare/workers-types":"^4.0.0"}}`,
+			wrangler: `{"main":"src/index.ts","d1_databases":[{"binding":"DB"}]}`,
+			primary:  "cloudflare",
+			fw:       "cloudflare",
+		},
+		{
+			name:     "assets only no framework",
+			pkg:      `{"name":"static"}`,
+			wrangler: `{"assets":{"directory":"./dist"}}`,
+			primary:  "cloudflare",
+			fw:       "cloudflare",
+		},
+		{
+			name:     "vite with worker entry",
+			pkg:      `{"devDependencies":{"vite":"^7.0.0"}}`,
+			wrangler: `{"main":"src/worker.ts","assets":{"directory":"./dist"}}`,
+			primary:  "cloudflare",
+			fw:       "cloudflare",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(tc.pkg), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "wrangler.jsonc"), []byte(tc.wrangler), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			info := DetectProjectStack(dir)
+			if info.Primary != tc.primary || info.Framework != tc.fw {
+				t.Fatalf("stack = %+v, want primary=%s framework=%s", info, tc.primary, tc.fw)
+			}
+			if tc.primary == "node" {
+				block := GenerateUniversalBlock(info)
+				if !strings.Contains(block, "Node") || strings.Contains(block, "D1 Query Batching") {
+					t.Fatalf("vite project must get Node rules, not Cloudflare rules:\n%s", block)
+				}
+			}
+		})
+	}
+}
+
+func TestProbeDetectsDocsExecutablePlan(t *testing.T) {
+	root := t.TempDir()
+	docs := filepath.Join(root, "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plan := "# Readiness Cards\n\n- [ ] Card one\n- [ ] Card two\n- [ ] Card three\n"
+	if err := os.WriteFile(filepath.Join(docs, "readiness.md"), []byte(plan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "notes.md"), []byte("# Notes\n\n- [ ] only one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := probeWithGoals(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, s := range rep.Surfaces {
+		if s.Kind == "plan" && strings.Contains(s.Path, "readiness.md") {
+			found = true
+			if s.State != "unmanaged" || !strings.Contains(s.Proposal, "goals adopt --from=docs/readiness.md") {
+				t.Fatalf("plan surface = %+v", s)
+			}
+		}
+		if s.Kind == "plan" && strings.Contains(s.Path, "notes.md") {
+			t.Fatalf("a file with fewer than three checkboxes must be ignored: %+v", s)
+		}
+	}
+	if !found {
+		t.Fatalf("docs executable plan not detected: %+v", rep.Surfaces)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, ".sila"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deferral := `{"deferrals":[{"surface":"docs/readiness.md","reason":"owned by the docs team","deferred_at":"2026-11-26T00:00:00Z"}]}`
+	if err := os.WriteFile(filepath.Join(root, ".sila", "deferrals.json"), []byte(deferral), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = probeWithGoals(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range rep.Surfaces {
+		if s.Kind == "plan" && strings.Contains(s.Path, "readiness.md") {
+			if s.State != "deferred" {
+				t.Fatalf("deferred plan must not stay unmanaged: %+v", s)
+			}
+			return
+		}
+	}
+	t.Fatal("deferred plan surface missing")
+}

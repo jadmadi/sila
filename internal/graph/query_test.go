@@ -3,6 +3,7 @@ package graph
 import (
 	"errors"
 	"math"
+	"strconv"
 	"testing"
 )
 
@@ -287,5 +288,92 @@ func TestSliceGraph(t *testing.T) {
 	}
 	if len(result.Nodes) > 1 {
 		t.Fatalf("budget slice = %+v", result)
+	}
+}
+
+func TestWeakestShortestPathPreservesEdgeOrder(t *testing.T) {
+	g := &Graph{
+		Version: 1,
+		Nodes: []Node{
+			{ID: "z", Label: "Z", Kind: "func"},
+			{ID: "a", Label: "A", Kind: "func"},
+			{ID: "m", Label: "M", Kind: "func"},
+		},
+		Edges: []Edge{
+			{Source: "z", Target: "a", Relation: "calls", Confidence: ConfidenceExtracted, ConfidenceScore: 1},
+			{Source: "a", Target: "m", Relation: "calls", Confidence: ConfidenceExtracted, ConfidenceScore: 1},
+		},
+	}
+	res, err := WeakestShortestPathWithOptions(g, "Z", "M", PathOptions{MaxHops: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Edges) != 2 || res.Edges[0].Source != "z" || res.Edges[1].Source != "a" {
+		t.Fatalf("edge order = %+v, want z->a then a->m", res.Edges)
+	}
+}
+
+func TestWeakestShortestPathKeepsShorterRouteWhenCheapRouteIsTooLong(t *testing.T) {
+	g := &Graph{
+		Version: 1,
+		Nodes: []Node{
+			{ID: "s", Label: "S", Kind: "func"},
+			{ID: "a1", Label: "A1", Kind: "func"},
+			{ID: "a2", Label: "A2", Kind: "func"},
+			{ID: "x", Label: "X", Kind: "func"},
+			{ID: "d", Label: "D", Kind: "func"},
+		},
+		Edges: []Edge{
+			{Source: "s", Target: "a1", Relation: "calls", Confidence: ConfidenceExtracted, ConfidenceScore: 1},
+			{Source: "a1", Target: "a2", Relation: "calls", Confidence: ConfidenceExtracted, ConfidenceScore: 1},
+			{Source: "a2", Target: "x", Relation: "calls", Confidence: ConfidenceExtracted, ConfidenceScore: 1},
+			{Source: "s", Target: "x", Relation: "calls", Confidence: ConfidenceInferred, ConfidenceScore: 0.6},
+			{Source: "x", Target: "d", Relation: "calls", Confidence: ConfidenceExtracted, ConfidenceScore: 1},
+		},
+	}
+	res, err := WeakestShortestPathWithOptions(g, "S", "D", PathOptions{MaxHops: 3, MinPathConfidence: 0.5})
+	if err != nil {
+		t.Fatalf("expected the shorter route to survive pruning: %v", err)
+	}
+	if res.HopCount != 2 {
+		t.Fatalf("HopCount = %d, want the 2-hop route", res.HopCount)
+	}
+}
+
+func TestQuerySubgraphCapsNodes(t *testing.T) {
+	g := &Graph{Version: 1}
+	for i := 0; i < MaxSubgraphNodes+300; i++ {
+		g.Nodes = append(g.Nodes, Node{ID: "n" + strconv.Itoa(i), Label: "n" + strconv.Itoa(i), Kind: "func"})
+		if i > 0 {
+			g.Edges = append(g.Edges, Edge{Source: "n" + strconv.Itoa(i-1), Target: "n" + strconv.Itoa(i), Relation: "calls", Confidence: ConfidenceExtracted, ConfidenceScore: 1})
+		}
+	}
+	res, err := QuerySubgraph(g, "n0", QueryOptions{MaxDepth: MaxSubgraphNodes + 10, TokenBudget: 10000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Nodes) > MaxSubgraphNodes {
+		t.Fatalf("subgraph nodes = %d, cap = %d", len(res.Nodes), MaxSubgraphNodes)
+	}
+}
+
+func TestSliceGraphWithOptionsHonorsDepth(t *testing.T) {
+	g := &Graph{Version: 1}
+	for i := 0; i < 5; i++ {
+		g.Nodes = append(g.Nodes, Node{ID: "n" + strconv.Itoa(i), Label: "n" + strconv.Itoa(i), Kind: "func"})
+		if i > 0 {
+			g.Edges = append(g.Edges, Edge{Source: "n" + strconv.Itoa(i-1), Target: "n" + strconv.Itoa(i), Relation: "calls", Confidence: ConfidenceExtracted, ConfidenceScore: 1})
+		}
+	}
+	shallow, err := SliceGraphWithOptions(g, "n0", nil, 50, 1, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deep, err := SliceGraphWithOptions(g, "n0", nil, 50, 4, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deep.Nodes) <= len(shallow.Nodes) {
+		t.Fatalf("depth 4 nodes=%d, depth 1 nodes=%d", len(deep.Nodes), len(shallow.Nodes))
 	}
 }

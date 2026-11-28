@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jadmadi/sila/internal/store"
 )
@@ -76,7 +77,8 @@ func TestBuildCodeAndMemoryGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := Build(context.Background(), repoRoot, st, BuildOptions{})
+	fixedNow := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	first, err := Build(context.Background(), repoRoot, st, BuildOptions{Now: fixedNow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +111,7 @@ func TestBuildCodeAndMemoryGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		again, err := Build(context.Background(), repoRoot, st, BuildOptions{})
+		again, err := Build(context.Background(), repoRoot, st, BuildOptions{Now: fixedNow})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,4 +189,49 @@ func countTier(g *Graph, tier ConfidenceTier) int {
 		}
 	}
 	return count
+}
+
+func TestCodeFileSetPrunesRubbishDirectories(t *testing.T) {
+	repo := t.TempDir()
+	for _, dir := range []string{"vendor", "node_modules", "testdata", "rm"} {
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, dir, "x.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := codeFileSet(repo)
+	if !set["main.go"] || len(set) != 1 {
+		t.Fatalf("codeFileSet = %v, want only main.go", set)
+	}
+}
+
+func TestBuildStampsBuildTimeAndSourceMtime(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module buildtime\n\ngo 1.26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(repo, "main.go")
+	if err := os.WriteFile(src, []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-6 * time.Hour)
+	_ = os.Chtimes(src, old, old)
+	start := time.Now().Add(-time.Second)
+	g, err := Build(context.Background(), repo, nil, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := time.Parse(time.RFC3339Nano, g.BuiltAt)
+	if err != nil || built.Before(start) {
+		t.Fatalf("BuiltAt = %q, want build time", g.BuiltAt)
+	}
+	source, err := time.Parse(time.RFC3339Nano, g.SourceMtime)
+	if err != nil || source.Sub(old).Abs() > time.Second {
+		t.Fatalf("SourceMtime = %q, want source mtime %v", g.SourceMtime, old)
+	}
 }

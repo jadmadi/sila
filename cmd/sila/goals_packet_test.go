@@ -279,6 +279,42 @@ func TestGoalsPacketCLI(t *testing.T) {
 		t.Errorf("unexpected packet state: task_id=%s, executable=%v", packet.TaskID, packet.Executable)
 	}
 
+	// 4b. --brief plain output -> six compact sections, no full Markdown body
+	stdout, _, exitCode = runPacketCLI(t, dir, false, "packet", slug, "T-001", "--brief")
+	if exitCode != 0 {
+		t.Fatalf("expected exit code 0 for --brief, got %d", exitCode)
+	}
+	for _, header := range []string{"JOB\n", "INPUT\n", "OUTPUT\n", "DONE WELL\n", "NEVER\n", "ASK ME FIRST\n"} {
+		if !strings.Contains(stdout, header) {
+			t.Errorf("brief output missing %q:\n%s", header, stdout)
+		}
+	}
+	if strings.Contains(stdout, "## Context") {
+		t.Errorf("brief output must not include full packet sections:\n%s", stdout)
+	}
+
+	// 4c. --brief --json -> structured brief alongside existing keys
+	stdout, _, exitCode = runPacketCLI(t, dir, true, "packet", slug, "T-001", "--brief", "--json")
+	if exitCode != 0 {
+		t.Fatalf("expected exit code 0 for --brief --json, got %d", exitCode)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+		t.Fatalf("decode brief envelope: %v\n%s", err, stdout)
+	}
+	for _, key := range []string{"schema_version", "packet_digest", "task", "brief"} {
+		if _, ok := envelope[key]; !ok {
+			t.Errorf("brief JSON missing existing or new key %q", key)
+		}
+	}
+	var brief goals.TaskBrief
+	if err := json.Unmarshal(envelope["brief"], &brief); err != nil {
+		t.Fatalf("decode brief object: %v", err)
+	}
+	if brief.Job == "" || len(brief.AskMeFirst) == 0 {
+		t.Errorf("unexpected brief object: %+v", brief)
+	}
+
 	// 5. Dependent unready task T-002 -> exit code 1 (blocked)
 	stdout, _, exitCode = runPacketCLI(t, dir, false, "packet", slug, "T-002")
 	if exitCode != 1 {

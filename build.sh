@@ -336,6 +336,15 @@ if [[ -n "$INSTALL_DIR" ]]; then
             exit 1
         fi
         target="$INSTALL_DIR/$(basename "$src")"
+        if [[ "$src" == */* ]]; then
+            smoke_bin="$src"
+        else
+            smoke_bin="./$src"
+        fi
+        if ! "$smoke_bin" --version >/dev/null 2>&1 || ! "$smoke_bin" help >/dev/null 2>&1; then
+            echo -e "${RED}Error: Built binary '${src}' failed startup smoke check; refusing to overwrite ${target}.${RESET}" >&2
+            exit 1
+        fi
         # Atomic install using temporary file to prevent text file busy (ETXTBSY) if running as daemon/MCP
         tmp_target="${target}.tmp.$$"
         cp "$src" "$tmp_target"
@@ -366,6 +375,13 @@ if [[ -n "$INSTALL_DIR" ]]; then
             if [[ -w "$gopath_bin/bin" ]]; then
                 ln -sf "$target" "$gopath_bin/bin/$(basename "$src")" 2>/dev/null || true
                 echo -e "${GREEN}✔ Linked to GOPATH/bin:${RESET} ${BOLD}${gopath_bin}/bin/$(basename "$src")${RESET}"
+            fi
+        fi
+
+        # Auto-restart background sila daemon if running so it never lingers on an unlinked (deleted) binary
+        if "$target" daemon status --json 2>/dev/null | grep -q '"pid"'; then
+            if "$target" daemon restart >/dev/null 2>&1; then
+                echo -e "${GREEN}✔ Restarted background daemon:${RESET} ${BOLD}${target} daemon restart${RESET}"
             fi
         fi
     fi

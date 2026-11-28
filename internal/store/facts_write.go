@@ -211,8 +211,8 @@ func upsertFactInTx(tx *sql.Tx, f Fact) (string, error) {
 		bEnd = -1
 	}
 
-	_, err := tx.Exec(`INSERT INTO facts(id,project_id,claim,confidence,verified,file_refs_exist,repo_files,tools,session_ref,first_seen,promoted_at,refs_checked_at,distilled,distill_status,kind,review_status,origin_role,quoted,fact_hash,prev_hash,compacted_at,supersedes_id,access_count,last_accessed_at,distinct_tools,tier,salience,is_stale,byte_start,byte_end,source_ref,visibility)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := tx.Exec(`INSERT INTO facts(id,project_id,claim,confidence,verified,file_refs_exist,repo_files,tools,session_ref,first_seen,promoted_at,refs_checked_at,distilled,distill_status,kind,review_status,origin_role,quoted,fact_hash,prev_hash,compacted_at,supersedes_id,access_count,last_accessed_at,distinct_tools,tier,salience,is_stale,byte_start,byte_end,source_ref,visibility,head_sha,branch,ttl_seconds)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			confidence      = excluded.confidence,
 			verified        = excluded.verified,
@@ -240,13 +240,16 @@ func upsertFactInTx(tx *sql.Tx, f Fact) (string, error) {
 			byte_start      = CASE WHEN excluded.byte_start >= 0 THEN excluded.byte_start ELSE facts.byte_start END,
 			byte_end        = CASE WHEN excluded.byte_end >= 0 THEN excluded.byte_end ELSE facts.byte_end END,
 			source_ref      = CASE WHEN excluded.source_ref != '' THEN excluded.source_ref ELSE facts.source_ref END,
-			visibility      = CASE WHEN excluded.visibility = 'global' THEN 'global' ELSE facts.visibility END`,
+			visibility      = CASE WHEN excluded.visibility = 'global' THEN 'global' ELSE facts.visibility END,
+			head_sha        = CASE WHEN excluded.head_sha != '' THEN excluded.head_sha ELSE facts.head_sha END,
+			branch          = CASE WHEN excluded.branch != '' THEN excluded.branch ELSE facts.branch END,
+			ttl_seconds     = CASE WHEN excluded.ttl_seconds != 0 THEN excluded.ttl_seconds ELSE facts.ttl_seconds END`,
 		f.ID, f.ProjectID, f.Claim, conf, boolInt(f.Verified), boolInt(f.FileRefsExist),
 		joinJSON(f.RepoFiles), joinJSON(f.Tools), f.SessionRef, f.FirstSeen, f.PromotedAt,
 		refsChecked, f.Distilled, distStatus, f.Kind, reviewStatus, f.OriginRole, boolInt(f.Quoted),
 		f.FactHash, f.PrevHash, f.CompactedAt, f.SupersedesID,
 		f.AccessCount, f.LastAccessedAt, distinct, tier, salience, boolInt(f.IsStaleFlag),
-		bStart, bEnd, f.SourceRef, f.Visibility)
+		bStart, bEnd, f.SourceRef, f.Visibility, f.HeadSHA, f.Branch, f.TTLSeconds)
 	if err != nil {
 		return "", fmt.Errorf("insert/update fact %s: %w", f.ID, err)
 	}
@@ -485,6 +488,23 @@ func (s *Store) InsertMemoWithProvenanceAndVisibility(projectID, content, agent,
 	if originRole == "" {
 		originRole = "user"
 	}
+	headSHA := strings.TrimSpace(prov.HeadSHA)
+	branch := strings.TrimSpace(prov.Branch)
+	if headSHA == "" || branch == "" {
+		gitDir := projectDir
+		if gitDir == "" {
+			gitDir = s.projectDirByID(projectID)
+		}
+		if gitDir != "" {
+			dh, db := DetectGitHeadBranch(gitDir)
+			if headSHA == "" {
+				headSHA = dh
+			}
+			if branch == "" {
+				branch = db
+			}
+		}
+	}
 	fact := Fact{
 		ID:            FactID(projectID, content),
 		ProjectID:     projectID,
@@ -508,6 +528,9 @@ func (s *Store) InsertMemoWithProvenanceAndVisibility(projectID, content, agent,
 		ToolName:      prov.ToolName,
 		ClientKind:    prov.ClientKind,
 		OriginEntity:  prov.OriginEntity,
+		HeadSHA:       headSHA,
+		Branch:        branch,
+		TTLSeconds:    prov.TTLSeconds,
 	}
 
 	if env := legacyMemoryEnvelope(projectID, content, kind, agent, agent, prov); env != nil {

@@ -51,7 +51,6 @@ func AcquireLock(lockPath string, timeout time.Duration) (*FileLock, error) {
 				_ = f.Truncate(0)
 				_, _ = f.Seek(0, 0)
 				_, _ = f.Write(infoBytes)
-				_ = f.Sync()
 
 				lock := &FileLock{
 					Path:  lockPath,

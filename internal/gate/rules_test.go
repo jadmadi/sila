@@ -194,3 +194,124 @@ func TestRepairRuleBudget(t *testing.T) {
 		t.Fatalf("expected repaired GEMINI.md -> AGENTS.md, got %q", geminiTarget2)
 	}
 }
+
+func TestRepairRuleBudgetBidirectionalParity(t *testing.T) {
+	t.Run("only CLAUDE.md links AGENTS.md", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("# Claude Rules\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		repaired, err := RepairRuleBudget(dir)
+		if err != nil {
+			t.Fatalf("RepairRuleBudget: %v", err)
+		}
+		if len(repaired) != 1 || !strings.Contains(repaired[0], "AGENTS.md -> CLAUDE.md") {
+			t.Fatalf("repaired = %v", repaired)
+		}
+		target, err := os.Readlink(filepath.Join(dir, "AGENTS.md"))
+		if err != nil || target != "CLAUDE.md" {
+			t.Fatalf("AGENTS.md -> %q (err=%v)", target, err)
+		}
+		content, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
+		if err != nil || string(content) != "# Claude Rules\n" {
+			t.Fatalf("CLAUDE.md content changed: %q (err=%v)", content, err)
+		}
+	})
+
+	t.Run("only AGENTS.md with Claude integration links CLAUDE.md", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# Canonical Rules\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		repaired, err := RepairRuleBudget(dir)
+		if err != nil {
+			t.Fatalf("RepairRuleBudget: %v", err)
+		}
+		if len(repaired) != 1 || !strings.Contains(repaired[0], "CLAUDE.md -> AGENTS.md") {
+			t.Fatalf("repaired = %v", repaired)
+		}
+		target, err := os.Readlink(filepath.Join(dir, "CLAUDE.md"))
+		if err != nil || target != "AGENTS.md" {
+			t.Fatalf("CLAUDE.md -> %q (err=%v)", target, err)
+		}
+	})
+
+	t.Run("both regular files are left alone", func(t *testing.T) {
+		dir := t.TempDir()
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("# "+name+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		repaired, err := RepairRuleBudget(dir)
+		if err != nil {
+			t.Fatalf("RepairRuleBudget: %v", err)
+		}
+		if len(repaired) != 0 {
+			t.Fatalf("repaired = %v, want none", repaired)
+		}
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+			fi, err := os.Lstat(filepath.Join(dir, name))
+			if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+				t.Fatalf("%s must stay a regular file", name)
+			}
+		}
+	})
+
+	t.Run("neither file fails closed", func(t *testing.T) {
+		if _, err := RepairRuleBudget(t.TempDir()); err == nil {
+			t.Fatal("expected an error when neither rule file exists")
+		}
+	})
+}
+
+func TestAuditRuleBudget_SymlinkAuditedOnce(t *testing.T) {
+	dir := t.TempDir()
+	nearCap := strings.Repeat("N", 21000)
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(nearCap), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("AGENTS.md", filepath.Join(dir, "GEMINI.md")); err != nil {
+		t.Fatal(err)
+	}
+	res := AuditRuleBudget(dir)
+	geminiWarnings := 0
+	agentsWarnings := 0
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "GEMINI.md") {
+			geminiWarnings++
+		}
+		if strings.Contains(w, "AGENTS.md") {
+			agentsWarnings++
+		}
+	}
+	if geminiWarnings != 0 || agentsWarnings != 1 {
+		t.Fatalf("warnings = %v; want one AGENTS.md warning and no GEMINI.md warning", res.Warnings)
+	}
+}
+
+func TestAuditRuleBudget_RegularFilesAuditedSeparately(t *testing.T) {
+	dir := t.TempDir()
+	nearCap := strings.Repeat("R", 21000)
+	for _, name := range []string{"AGENTS.md", "GEMINI.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(nearCap), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := AuditRuleBudget(dir)
+	agentsWarnings, geminiWarnings := 0, 0
+	for _, w := range res.Warnings {
+		if strings.HasPrefix(w, "AGENTS.md (") {
+			agentsWarnings++
+		}
+		if strings.HasPrefix(w, "GEMINI.md (") {
+			geminiWarnings++
+		}
+	}
+	if agentsWarnings != 1 || geminiWarnings != 1 {
+		t.Fatalf("regular files must be audited separately: %v", res.Warnings)
+	}
+}

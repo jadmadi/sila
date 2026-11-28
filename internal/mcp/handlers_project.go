@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jadmadi/sila/internal/agents"
 	"github.com/jadmadi/sila/internal/assist"
 	"github.com/jadmadi/sila/internal/config"
 	"github.com/jadmadi/sila/internal/dream"
@@ -235,6 +236,7 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 	case "reconcile_drift":
 		var args struct {
 			Project  string `json:"project"`
+			Global   bool   `json:"global"`
 			DryRun   bool   `json:"dry_run"`
 			Semantic bool   `json:"semantic"`
 		}
@@ -242,6 +244,15 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
 				s.sendError(req.ID, -32602, "Invalid params", err.Error())
 				return true
+			}
+		}
+		if args.Global {
+			args.Project = ""
+		} else if strings.TrimSpace(args.Project) == "" && s.store != nil {
+			if projectDir, _ := s.resolveTargetProjectDir(""); projectDir != "" {
+				if proj, ok, pErr := s.store.ProjectForDir(projectDir); pErr == nil && ok && proj.ID != "" {
+					args.Project = proj.ID
+				}
 			}
 		}
 		if args.Semantic {
@@ -331,6 +342,9 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 			}
 		}
 		projectDir, _ := s.resolveTargetProjectDir(args.Project)
+		if projectDir != "" {
+			_, _ = agents.EnsureInstructionAlias(projectDir)
+		}
 		projectID, err := s.resolveTargetProject(args.Project)
 		if err != nil {
 			s.sendError(req.ID, -32602, "Invalid params", err.Error())
@@ -407,6 +421,8 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 		if disputedLine, derr := s.store.DisputedFactLine(projectID); derr == nil && disputedLine != "" {
 			outputMD = disputedLine + "\n\n" + outputMD
 		}
+		outputMD = FilterProfileToolReferences(outputMD, s.Profile())
+		outputMD = applyProfileScopedPrimeContract(outputMD, s.Profile(), projectID)
 		if args.IncludeMarkdown {
 			prime.Markdown = outputMD
 		}
@@ -435,6 +451,7 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 			ClientKind       string   `json:"client_kind"`
 			OriginEntity     string   `json:"origin_entity"`
 			ExpectedRevision string   `json:"expected_revision"`
+			TTLSeconds       int64    `json:"ttl_seconds"`
 		}
 		if len(rawArgs) > 0 {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -473,6 +490,7 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 			ClientKind:   args.ClientKind,
 			OriginEntity: args.OriginEntity,
 			SessionID:    s.sessionID,
+			TTLSeconds:   args.TTLSeconds,
 		}
 		latest, _ := s.store.LatestHandoffForBranch(projectID, branch)
 		latestRevision, ownerAgent := "", ""
@@ -735,4 +753,38 @@ func graphBriefSection(projectDir string) string {
 		fmt.Fprintf(&b, "- `%s` degree %d\n", node.id, node.degree)
 	}
 	return b.String()
+}
+
+// formatProfileScopedPrimeContract returns the compact substitution header for
+// curated profiles. Empty and full profiles keep the long contract untouched.
+func formatProfileScopedPrimeContract(profile, projectID string) string {
+	if profile == "" || strings.EqualFold(profile, ProfileFull) {
+		return ""
+	}
+	title := projectID
+	if title == "" {
+		title = "global"
+	}
+	return fmt.Sprintf("### 🧠 Project Memory (sila · project: %s)\n\n**Working Contract (9-Verb Memory Loop)**: `sila prime` → `sila goals ready` → `sila recall` → `sila memo/lesson/case` → `sila facts verify` → `sila gate` → `sila handoff`. **Capability Triggers**: history → `sila search --omni`; activity → `sila standup`; domains → `sila guide`.\n", title)
+}
+
+// applyProfileScopedPrimeContract replaces the full contract header with the
+// compact variant when the profile is curated and the full header is present.
+func applyProfileScopedPrimeContract(markdown, profile, projectID string) string {
+	compact := formatProfileScopedPrimeContract(profile, projectID)
+	if compact == "" {
+		return markdown
+	}
+	marker := "**Working Contract (9-Verb Memory Loop)**:"
+	idx := strings.Index(markdown, marker)
+	if idx < 0 {
+		return markdown
+	}
+	rest := markdown[idx:]
+	endMarker := "MCP tools directly._\n"
+	end := strings.Index(rest, endMarker)
+	if end < 0 {
+		return markdown
+	}
+	return compact + rest[end+len(endMarker):]
 }

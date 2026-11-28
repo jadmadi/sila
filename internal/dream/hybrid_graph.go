@@ -178,7 +178,15 @@ func hybridGraphNorm(hit RecallHit, ctx *RecallContext, g *graph.Graph, subIDs m
 				if node.ID == "" {
 					continue
 				}
-				if node.Label == symbol || node.ID == symbol || strings.HasSuffix(node.ID, "::"+symbol) {
+				if node.Label != symbol && node.ID != symbol && !strings.HasSuffix(node.ID, "::"+symbol) {
+					continue
+				}
+				// The symbol only boosts a hit that touches the matching node:
+				// the hit must reference the node's file or mention the symbol.
+				if node.SourceFile != "" && hitTouchesFile(hit, node.SourceFile) {
+					return 1.0
+				}
+				if hitMentionsSymbol(hit, symbol) {
 					return 1.0
 				}
 			}
@@ -235,4 +243,28 @@ func loadHybridGraph(projectDir string) *graph.Graph {
 	}
 	hybridGraphCache.mu.Unlock()
 	return &g
+}
+
+// hitTouchesFile reports whether the hit references the file or its basename.
+func hitTouchesFile(hit RecallHit, file string) bool {
+	clean := filepath.ToSlash(filepath.Clean(file))
+	for _, repoFile := range hit.RepoFiles {
+		if filepath.ToSlash(filepath.Clean(repoFile)) == clean {
+			return true
+		}
+	}
+	return false
+}
+
+// hitMentionsSymbol reports whether the hit's knowledge text names the symbol.
+func hitMentionsSymbol(hit RecallHit, symbol string) bool {
+	if strings.TrimSpace(symbol) == "" {
+		return false
+	}
+	for _, text := range []string{hit.Symptom, hit.Cause, hit.Fix, hit.Resolution} {
+		if strings.Contains(text, symbol) {
+			return true
+		}
+	}
+	return false
 }

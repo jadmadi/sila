@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/jadmadi/sila/internal/dream"
 	"github.com/jadmadi/sila/internal/render"
@@ -38,6 +39,27 @@ func runExport(ui render.UI, dbPath, project, target, outFile string, verbose bo
 			os.Exit(1)
 		}
 		if outFile != "" {
+			base := filepath.Base(outFile)
+			sibling := ""
+			switch base {
+			case "AGENTS.md":
+				sibling = filepath.Join(filepath.Dir(outFile), "CLAUDE.md")
+			case "CLAUDE.md":
+				sibling = filepath.Join(filepath.Dir(outFile), "AGENTS.md")
+			}
+			if sibling != "" && !force {
+				if _, err := os.Lstat(outFile); os.IsNotExist(err) {
+					if _, serr := os.Lstat(sibling); serr == nil {
+						if lerr := os.Symlink(filepath.Base(sibling), outFile); lerr != nil {
+							fmt.Fprintf(os.Stderr, "sila export rules: %s already exists; refusing to write a diverging %s. Create the link manually (ln -s %s %s) or pass --force.\n",
+								filepath.Base(sibling), base, filepath.Base(sibling), base)
+							os.Exit(1)
+						}
+						fmt.Fprintln(os.Stdout, ui.Green("✔")+" Linked "+base+" -> "+filepath.Base(sibling)+" instead of writing a diverging copy")
+						return
+					}
+				}
+			}
 			if err := os.WriteFile(outFile, []byte(rulesText), 0644); err != nil {
 				fmt.Fprintf(os.Stderr, "sila: %v\n", err)
 				os.Exit(1)

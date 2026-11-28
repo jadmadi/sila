@@ -230,7 +230,7 @@ Verdict: ACCEPTED WITH FINDINGS
 		t.Fatal(err)
 	}
 
-	head := commitClosureFixture(t, dir, "chore: fixture for markdown certification")
+	head := commitClosureFixture(t, dir, "chore: fixture for markdown certification (goals/"+slug+"/goal.md)")
 
 	stdout, stderr, code := runGoalsClosureCLI(t, dir,
 		"goals", "--project="+dir, "certify", slug,
@@ -312,5 +312,114 @@ func TestGoalsCheckJSONAndUpdateDependsOn(t *testing.T) {
 	}
 	if checkOut["in_sync"] != true {
 		t.Fatalf("expected in_sync=true, got %v", checkOut)
+	}
+}
+
+func TestGoalsClaimReportsInternalSubjectOnly(t *testing.T) {
+	dir := initClosureGitRepo(t)
+	slug := "registry-only-claim"
+	goalDir := filepath.Join(dir, "goals", slug)
+	if err := os.MkdirAll(goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goal := "# Goal: Registry Only Claim\n\n- **Files To Touch**: goals/" + slug + "/README.md\n"
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goal), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goalDir, "plan.md"), []byte("# Plan\n\n- [ ] Phase 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goalDir, "README.md"), []byte("registry only\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, code := runGoalsClosureCLI(t, dir,
+		"goals", "--project="+dir, "claim", slug, "--agent=tester", "--json")
+	if code != 0 {
+		t.Fatalf("claim exit=%d stderr=%s stdout=%s", code, stderr, stdout)
+	}
+	var res map[string]any
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("claim JSON: %v\n%s", err, stdout)
+	}
+	if res["internal_subject_only"] != true {
+		t.Fatalf("expected internal_subject_only=true, got %v", res["internal_subject_only"])
+	}
+	if res["files_to_touch_missing"] != false {
+		t.Fatalf("expected files_to_touch_missing=false, got %v", res["files_to_touch_missing"])
+	}
+}
+
+func TestGoalsUpdateDependentWithoutDependencyExits2(t *testing.T) {
+	dir := initClosureGitRepo(t)
+	slug := "dependent-guard"
+	goalDir := filepath.Join(dir, "goals", slug)
+	if err := os.MkdirAll(goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# Goal: Dependent Guard\n\n## Dependencies & Execution Order\n- **Mode**: Independent\n- **Depends On**: none\n- **Sequence**: 1\n"
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, code := runGoalsClosureCLI(t, dir, "goals", "--project="+dir, "update", slug, "--dependent", "--no-sync")
+	if code != 2 {
+		t.Fatalf("expected exit 2, got %d (stderr %s)", code, stderr)
+	}
+	if !strings.Contains(stderr, "needs at least one dependency") {
+		t.Fatalf("stderr must explain the dependency requirement: %s", stderr)
+	}
+
+	_, stderr, code = runGoalsClosureCLI(t, dir, "goals", "--project="+dir, "update", slug, "--dependent", "--depends-on=prereq-goal", "--no-sync")
+	if code != 0 {
+		t.Fatalf("dependent with a dependency must succeed, exit=%d stderr=%s", code, stderr)
+	}
+}
+
+func TestGoalsReopenResolveRequiresReasonAndForce(t *testing.T) {
+	dir := initClosureGitRepo(t)
+	slug := "reopen-resolve-guard"
+	goalDir := filepath.Join(dir, "goals", slug)
+	if err := os.MkdirAll(goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# Goal: Reopen Resolve Guard\n\n- **Files To Touch**: README.md\n"
+	if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goalDir, "plan.md"), []byte("# Plan\n\n- [x] Phase 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte("# Facts\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitClosureFixture(t, dir, "feat: reopen resolve fixture (goals/"+slug+"/goal.md)")
+
+	_, stderr, code := runGoalsClosureCLI(t, dir, "goals", "--project="+dir, "reopen", slug, "--reason=harness false positive", "--agent=auditor")
+	if code != 0 {
+		t.Fatalf("reopen exit=%d stderr=%s", code, stderr)
+	}
+
+	_, _, code = runGoalsClosureCLI(t, dir, "goals", "--project="+dir, "reopen", "resolve", slug)
+	if code != 2 {
+		t.Fatalf("resolve without a reason must exit 2, got %d", code)
+	}
+	_, stderr, code = runGoalsClosureCLI(t, dir, "goals", "--project="+dir, "reopen", "resolve", slug, "--reason=harness false positive")
+	if code != 1 {
+		t.Fatalf("resolve without a receipt or --force must exit 1, got %d", code)
+	}
+	if !strings.Contains(stderr, "no passing audit receipt") {
+		t.Fatalf("stderr must explain the receipt guard: %s", stderr)
+	}
+	_, stderr, code = runGoalsClosureCLI(t, dir, "goals", "--project="+dir, "reopen", "resolve", slug, "--reason=harness false positive", "--force")
+	if code != 0 {
+		t.Fatalf("forced resolve must succeed, got %d stderr=%s", code, stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(goalDir, "reopen.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"active": false`) || !strings.Contains(string(data), "harness false positive") {
+		t.Fatalf("reopen.json not resolved with a note:\n%s", data)
 	}
 }

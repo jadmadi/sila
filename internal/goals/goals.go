@@ -3,6 +3,7 @@ package goals
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jadmadi/sila/internal/render"
@@ -41,6 +43,7 @@ type Goal struct {
 	HasFactsMd         bool           `json:"has_facts_md"`
 	MissingFiles       []string       `json:"missing_files,omitempty"`
 	Commit             string         `json:"commit,omitempty"`
+	PinPoints          *GitPinPoints  `json:"pin_points,omitempty"`
 	Task               string         `json:"task,omitempty"`
 	// SkippedCandidates lists commits that mention this goal but are
 	// documentation-only (docs/test/chore(goals) subjects), so a pending goal
@@ -69,6 +72,7 @@ type Goal struct {
 	Certification      *CertificationRecord `json:"certification,omitempty"`
 	VerificationStatus string               `json:"verification_status,omitempty"`
 	VerificationLabel  string               `json:"verification_label,omitempty"`
+	StaleReason        string               `json:"stale_reason,omitempty"`
 	PendingReason      string               `json:"pending_reason,omitempty"`
 	PreFlight          *PreFlightReport     `json:"preflight,omitempty"`
 	State              GoalState            `json:"state,omitempty"`       // 8-state isnad lifecycle state
@@ -91,8 +95,10 @@ type AuditResult struct {
 	VerifiedCount         int            `json:"verified_count"`
 	UnverifiedCount       int            `json:"unverified_count"`
 	StaleCount            int            `json:"stale_count,omitempty"`
+	StaleByReason         map[string]int `json:"stale_by_reason,omitempty"`
 	UnboundCount          int            `json:"unbound_count,omitempty"`
 	SupersededCount       int            `json:"superseded_count,omitempty"`
+	ArchivedCount         int            `json:"archived_count,omitempty"`
 	ReopenedCount         int            `json:"reopened_count,omitempty"`
 	TaintedCount          int            `json:"tainted_count,omitempty"`
 	ClaimedCount          int            `json:"claimed_count"`
@@ -146,6 +152,81 @@ var (
 	personaHeaderRE       = regexp.MustCompile(`(?i)^[ \t]*(?:[-*][ \t]*(?:\*\*)?(?:Personas|Review\s*Squad|Squad|Reviewers)(?:\*\*)?|(?:personas|review_squad|squad|reviewers))[ \t]*:?[ \t]*$`)
 	personaSectionRE      = regexp.MustCompile(`(?i)^##+[ \t]*(?:Review\s*Squad|Personas|Reviewers)\b`)
 	alienPropertyBulletRE = regexp.MustCompile(`(?i)^[-*+][ \t]*(?:\*\*)?(?:Mode|Depends\s*On|Prerequisites|Dependencies|Blocked\s*By|Requires|Sequence|Order|Seq|Shape|Tier|Priority|Status|Commit|Personas|Review\s*Squad|Squad|Reviewers|Files\s*To\s*Touch|Files|Touch)(?:\*\*)?[ \t]*:`)
+)
+
+// goalMetadata is the parsed result for one goal.md body. It exists so
+// parseGoalMetadataFull can be memoized: the parse is a pure function of the
+// file content, but callers rescan the whole goals tree several times per
+// command, which made the regex passes the largest single cost in `prime`.
+type goalMetadata struct {
+	title, desc    string
+	independent    bool
+	dependsOn      []string
+	seq            int
+	filesToTouch   []string
+	shape          string
+	tier           string
+	personas       []string
+	depWarnings    []string
+	memoryProtocol string
+}
+
+// parseGoalMetadataCached returns the parsed metadata for content, reusing a
+// previously computed result when the same goal.md body is scanned again. The
+// cache is keyed by the file content itself, so a changed goal.md can never
+// read stale metadata.
+func parseGoalMetadataCached(content string) goalMetadata {
+	key := hashString(content)
+	goalMetadataMu.RLock()
+	cached, ok := goalMetadataCache[key]
+	goalMetadataMu.RUnlock()
+	if ok {
+		// parseGoalMetadataFull warns about every unparsable dependency
+		// remainder on each call. Replay the stored remainders so a cache hit
+		// produces exactly the same diagnostics as a fresh parse.
+		for _, rem := range cached.depWarnings {
+			warnDependencyRemainder(rem, rem)
+		}
+		return cloneGoalMetadata(cached)
+	}
+
+	title, desc, independent, dependsOn, seq, filesToTouch, shape, tier, personas, depWarnings := parseGoalMetadataFull(content)
+	meta := goalMetadata{
+		title:          title,
+		desc:           desc,
+		independent:    independent,
+		dependsOn:      slices.Clone(dependsOn),
+		seq:            seq,
+		filesToTouch:   slices.Clone(filesToTouch),
+		shape:          shape,
+		tier:           tier,
+		personas:       slices.Clone(personas),
+		depWarnings:    slices.Clone(depWarnings),
+		memoryProtocol: ParseMemoryProtocol(content),
+	}
+
+	goalMetadataMu.Lock()
+	if goalMetadataCache == nil {
+		goalMetadataCache = make(map[string]goalMetadata, 64)
+	}
+	goalMetadataCache[key] = meta
+	goalMetadataMu.Unlock()
+	return cloneGoalMetadata(meta)
+}
+
+// cloneGoalMetadata copies the slices so callers can never mutate a cached
+// entry, and a cached entry can never be corrupted by an earlier caller.
+func cloneGoalMetadata(meta goalMetadata) goalMetadata {
+	meta.dependsOn = slices.Clone(meta.dependsOn)
+	meta.filesToTouch = slices.Clone(meta.filesToTouch)
+	meta.personas = slices.Clone(meta.personas)
+	meta.depWarnings = slices.Clone(meta.depWarnings)
+	return meta
+}
+
+var (
+	goalMetadataMu    sync.RWMutex
+	goalMetadataCache map[string]goalMetadata
 )
 
 func stripInlineComment(s string) string {
@@ -922,7 +1003,15 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 		dir := filepath.Join(goalsDir, slug)
 		goalPath, hasGoal := findGoalFile(dir, "goal.md")
 		planPath, hasPlan := findGoalFile(dir, "plan.md")
-		_, hasFacts := findGoalFile(dir, "facts.md")
+		factsPath, hasFacts := findGoalFile(dir, "facts.md")
+		var pinPoints *GitPinPoints
+		if hasFacts {
+			if data, err := os.ReadFile(factsPath); err == nil {
+				if pp := ParseGitPinPoints(string(data)); !pp.IsZero() {
+					pinPoints = &pp
+				}
+			}
+		}
 
 		title := slug
 		description := ""
@@ -940,25 +1029,25 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 		if hasGoal {
 			data, err := os.ReadFile(goalPath)
 			if err == nil {
-				title, description, independent, dependsOn, seq, filesToTouch, shape, tier, personas, depWarnings = parseGoalMetadataFull(string(data))
+				meta := parseGoalMetadataCached(string(data))
+				title, description = meta.title, meta.desc
+				independent, dependsOn, seq = meta.independent, meta.dependsOn, meta.seq
+				filesToTouch, shape, tier = meta.filesToTouch, meta.shape, meta.tier
+				personas, depWarnings = meta.personas, meta.depWarnings
 				if title == "" {
 					title = slugToTitle(slug)
 				}
-				memoryProtocol = ParseMemoryProtocol(string(data))
+				memoryProtocol = meta.memoryProtocol
 				isnad = ParseIsnadHeader(string(data))
 			}
 		}
 
-		var claim *GoalClaim
-		claimPath := filepath.Join(dir, "claim.json")
-		if fileExists(claimPath) {
-			claim, _ = readClaim(claimPath)
-			if claim != nil {
-				if len(claim.FilesToTouch) > 0 {
-					filesToTouch = claim.FilesToTouch
-				} else if len(filesToTouch) > 0 {
-					claim.FilesToTouch = filesToTouch
-				}
+		claim, _ := LoadEffectiveClaim(rootDir, slug)
+		if claim != nil {
+			if len(claim.FilesToTouch) > 0 {
+				filesToTouch = claim.FilesToTouch
+			} else if len(filesToTouch) > 0 {
+				claim.FilesToTouch = filesToTouch
 			}
 		}
 
@@ -1169,16 +1258,19 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 		statusMap[slug] = status
 
 		contentState := ""
+		var contentChanged []string
 		if status == "implemented" {
 			if vrec, verr := LoadVerification(rootDir, slug); verr == nil && vrec != nil {
-				if st, _, serr := ComputeVerificationState(rootDir, slug, vrec); serr == nil {
+				if st, changed, serr := ComputeVerificationState(rootDir, slug, vrec); serr == nil {
 					contentState = st
+					contentChanged = changed
 				}
 			}
 		}
 
 		verificationStatus := "unverified"
 		verificationLabel := "unverified"
+		staleReason := ""
 
 		if isReopened {
 			verificationStatus = "reopened"
@@ -1189,6 +1281,12 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 			// is reported as unbound rather than promoted to verified.
 			if contentState != "" {
 				verificationStatus = contentState
+				switch contentState {
+				case StateStale:
+					staleReason = ClassifyStaleReason(contentChanged)
+				case StateStaleSpec:
+					staleReason = "spec"
+				}
 			} else {
 				verificationStatus = StateUnbound
 			}
@@ -1214,6 +1312,21 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 		if certRec != nil && certRec.Memory != nil {
 			certMemory = certRec.Memory
 			certMemoryStatus = certRec.Memory.Status
+		}
+
+		if validShortSHA(commit) {
+			if pinPoints == nil {
+				pinPoints = &GitPinPoints{}
+			}
+			pinPoints.Committed = commit
+		}
+		if contentState == StateStale && pinPoints != nil && pinPoints.LastVerified != "" {
+			hint := fmt.Sprintf("stale since %s; inspect with git diff %s HEAD", pinPoints.LastVerified, pinPoints.LastVerified)
+			if pendingReason == "" {
+				pendingReason = hint
+			} else {
+				pendingReason += "; " + hint
+			}
 		}
 
 		rawList = append(rawList, Goal{
@@ -1242,6 +1355,7 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 			HasFactsMd:         hasFacts,
 			MissingFiles:       missingFiles,
 			Commit:             commit,
+			PinPoints:          pinPoints,
 			Task:               task,
 			LaunchCmd:          fmt.Sprintf("/goal goals/%s/goal.md", slug),
 			Claim:              claim,
@@ -1258,6 +1372,7 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 			Certification:      certRec,
 			VerificationStatus: verificationStatus,
 			VerificationLabel:  verificationLabel,
+			StaleReason:        staleReason,
 			PendingReason:      pendingReason,
 			State:              state,
 			StateLabel:         state.Label(),
@@ -1265,6 +1380,14 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 			ReopenEpoch:        reopenEpoch,
 			Personas:           personas,
 		})
+	}
+
+	archivedEntries, _ := ParseGoalsLog(filepath.Join(rootDir, "goals", "GOALS_LOG.md"))
+	archivedCount := len(archivedEntries)
+	for _, entry := range archivedEntries {
+		if _, exists := statusMap[entry.Slug]; !exists {
+			statusMap[entry.Slug] = "implemented"
+		}
 	}
 
 	// Build DependencyGraph for cycle detection and downstream impact calculation
@@ -1307,6 +1430,7 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 	var list []Goal
 	var implemented, claimed, pending, ready, blocked, contestedCount, independentCount, draft, reopenedCount, supersededCount, taintedCount int
 	var verifiedCount, unverifiedCount, staleCount, unboundCount int
+	var staleByReason map[string]int
 	var readyIndependentCount, readyUnblockedCount int
 	var immediateCount, roadmapCount, niceToHaveCount, wontFixCount int
 	var totalTasks, completedTasks int
@@ -1382,7 +1506,7 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 				if ac.GoalSlug == g.Slug {
 					continue
 				}
-				overlaps := OverlappingPaths(g.FilesToTouch, ac.FilesToTouch)
+				overlaps, _ := PartitionOverlaps(g.FilesToTouch, ac.FilesToTouch)
 				if len(overlaps) > 0 {
 					agentName := ac.Agent
 					if agentName == "" {
@@ -1419,8 +1543,20 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 			switch g.VerificationStatus {
 			case "verified":
 				verifiedCount++
-			case "stale":
+			case StateStale, StateStaleSpec:
 				staleCount++
+				reason := g.StaleReason
+				if reason == "" {
+					if g.VerificationStatus == StateStaleSpec {
+						reason = "spec"
+					} else {
+						reason = "source"
+					}
+				}
+				if staleByReason == nil {
+					staleByReason = make(map[string]int)
+				}
+				staleByReason[reason]++
 			case "unbound":
 				unboundCount++
 			case "unverified":
@@ -1567,8 +1703,10 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 		VerifiedCount:         verifiedCount,
 		UnverifiedCount:       unverifiedCount,
 		StaleCount:            staleCount,
+		StaleByReason:         staleByReason,
 		UnboundCount:          unboundCount,
 		SupersededCount:       supersededCount,
+		ArchivedCount:         archivedCount,
 		ReopenedCount:         reopenedCount,
 		TaintedCount:          taintedCount,
 		ClaimedCount:          claimed,
@@ -1617,8 +1755,20 @@ func (r *AuditResult) FilterByTier(tier string) *AuditResult {
 				switch g.VerificationStatus {
 				case "verified":
 					out.VerifiedCount++
-				case "stale":
+				case StateStale, StateStaleSpec:
 					out.StaleCount++
+					reason := g.StaleReason
+					if reason == "" {
+						if g.VerificationStatus == StateStaleSpec {
+							reason = "spec"
+						} else {
+							reason = "source"
+						}
+					}
+					if out.StaleByReason == nil {
+						out.StaleByReason = make(map[string]int)
+					}
+					out.StaleByReason[reason]++
 				case "unbound":
 					out.UnboundCount++
 				case "unverified":
@@ -1684,26 +1834,27 @@ func GoalsBySession(res *AuditResult, session string) []Goal {
 
 // CreateGoalParams contains options for scaffolding a new goal package.
 type CreateGoalParams struct {
-	RootDir      string       `json:"root_dir,omitempty"`
-	Slug         string       `json:"slug"`
-	Title        string       `json:"title,omitempty"`
-	Description  string       `json:"description,omitempty"`
-	DependsOn    []string     `json:"depends_on,omitempty"`
-	Independent  *bool        `json:"independent,omitempty"`
-	Sequence     int          `json:"sequence,omitempty"`
-	FilesToTouch []string     `json:"files_to_touch,omitempty"`
-	Overwrite    bool         `json:"overwrite,omitempty"`
-	Shape        string       `json:"shape,omitempty"` // "ship" (default) or "scout"
-	Tier         string       `json:"tier,omitempty"`  // "immediate", "roadmap" (default), "nice-to-have", "wont-fix"
-	Invariants   []string     `json:"invariants,omitempty"`
-	Tasks        []string     `json:"tasks,omitempty"`
-	Status       string       `json:"status,omitempty"` // "pending" (default) or "implemented" (retrospective)
-	Commit       string       `json:"commit,omitempty"` // commit SHA for retrospective goal
-	Personas     []string     `json:"personas,omitempty"`
-	Strict       bool         `json:"strict,omitempty"` // if true, reject creation if warnings/collisions exist
-	WorkPackage  *WorkPackage `json:"work_package,omitempty"`
-	SpecReview   *SpecReview  `json:"spec_review,omitempty"`
-	TemplateDir  string       `json:"template_dir,omitempty"`
+	RootDir        string       `json:"root_dir,omitempty"`
+	Slug           string       `json:"slug"`
+	Title          string       `json:"title,omitempty"`
+	Description    string       `json:"description,omitempty"`
+	DependsOn      []string     `json:"depends_on,omitempty"`
+	Independent    *bool        `json:"independent,omitempty"`
+	Sequence       int          `json:"sequence,omitempty"`
+	FilesToTouch   []string     `json:"files_to_touch,omitempty"`
+	Overwrite      bool         `json:"overwrite,omitempty"`
+	Shape          string       `json:"shape,omitempty"` // "ship" (default) or "scout"
+	Tier           string       `json:"tier,omitempty"`  // "immediate", "roadmap" (default), "nice-to-have", "wont-fix"
+	Invariants     []string     `json:"invariants,omitempty"`
+	Tasks          []string     `json:"tasks,omitempty"`
+	Status         string       `json:"status,omitempty"` // "pending" (default) or "implemented" (retrospective)
+	Commit         string       `json:"commit,omitempty"` // commit SHA for retrospective goal
+	Personas       []string     `json:"personas,omitempty"`
+	Strict         bool         `json:"strict,omitempty"` // if true, reject creation if warnings/collisions exist
+	WorkPackage    *WorkPackage `json:"work_package,omitempty"`
+	SpecReview     *SpecReview  `json:"spec_review,omitempty"`
+	TemplateDir    string       `json:"template_dir,omitempty"`
+	NoTemplateScan bool         `json:"no_template_scan,omitempty"`
 }
 
 // CreateGoal scaffolds a complete goal package directory with goal.md, facts.md, and plan.md.
@@ -1846,6 +1997,9 @@ func CreateGoal(params CreateGoalParams) (*Goal, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find goal template: %w", err)
 	}
+	if goalTmplPath == "" && !params.NoTemplateScan {
+		tmplData.Custom, tmplData.HeaderLines = DetectGoalHeaderConventions(rootDir, slug)
+	}
 	if goalTmplPath != "" {
 		rendered, err := RenderTemplateFile(goalTmplPath, tmplData)
 		if err != nil {
@@ -1857,6 +2011,12 @@ func CreateGoal(params CreateGoalParams) (*Goal, error) {
 	} else {
 		var b strings.Builder
 		b.WriteString(fmt.Sprintf("# Goal: %s\n\n", title))
+		for _, line := range tmplData.HeaderLines {
+			b.WriteString(line + "\n")
+		}
+		if len(tmplData.HeaderLines) > 0 {
+			b.WriteString("\n")
+		}
 		b.WriteString("## Goal Description\n")
 		b.WriteString(desc + "\n\n")
 
@@ -2115,6 +2275,11 @@ func CreateGoal(params CreateGoalParams) (*Goal, error) {
 		}
 	}
 
+	// Record the creation pin point before the registry scan so JSON includes it.
+	if sha := CurrentShortSHA(rootDir); sha != "" {
+		_ = UpsertGitPinPoints(filepath.Join(goalDir, "facts.md"), GitPinPoints{Created: sha})
+	}
+
 	// Auto-sync README
 	audit, err := ScanGoals(rootDir)
 	if err == nil {
@@ -2198,6 +2363,9 @@ func sliceContains(list []string, item string) bool {
 }
 
 // UpdateGoal updates an existing goal package's metadata, dependencies, and files.
+// ErrDependentNeedsDependency reports a dependent goal with no prerequisite.
+var ErrDependentNeedsDependency = errors.New("dependent mode needs at least one dependency")
+
 func UpdateGoal(params UpdateGoalParams) (*Goal, error) {
 	if params.Slug == "" {
 		return nil, fmt.Errorf("goal slug is required")
@@ -2285,6 +2453,11 @@ func UpdateGoal(params UpdateGoalParams) (*Goal, error) {
 		} else {
 			newIndep = true
 		}
+	}
+	// A dependent goal with no prerequisite contradicts itself. Refuse it
+	// instead of writing a mode that every scan will override.
+	if params.Independent != nil && !*params.Independent && len(newDeps) == 0 {
+		return nil, fmt.Errorf("%w: pass --depends-on or --independent", ErrDependentNeedsDependency)
 	}
 
 	// Cycle validation
@@ -2954,13 +3127,13 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 					if len(activeFiles) == 0 {
 						activeFiles = otherGoal.FilesToTouch
 					}
-					overlaps := OverlappingPaths(candidateFiles, activeFiles)
-					if len(overlaps) > 0 {
+					blocking, _ := PartitionOverlaps(candidateFiles, activeFiles)
+					if len(blocking) > 0 {
 						agentName := otherGoal.Claim.Agent
 						if agentName == "" {
 							agentName = otherGoal.Claim.ClaimedBy
 						}
-						return nil, nil, fmt.Errorf("cannot claim goal %q: file conflict on %v with active goal %q (claimed by @%s). Use --force to override", slug, overlaps, otherGoal.Slug, agentName)
+						return nil, nil, fmt.Errorf("cannot claim goal %q: file conflict on %v with active goal %q (claimed by @%s). Use --force to override", slug, blocking, otherGoal.Slug, agentName)
 					}
 				}
 			}
@@ -3015,28 +3188,25 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 
 	var originalClaimedAt time.Time
 	existingSession := ""
-	if fileExists(claimPath) {
-		existing, err := readClaim(claimPath)
-		if err == nil && existing != nil {
-			existingSession = existing.SessionID
-			existingAgent := strings.TrimPrefix(existing.ClaimedBy, "@")
-			if existingAgent == "" {
-				existingAgent = strings.TrimPrefix(existing.Agent, "@")
-			}
-			isSameAgent := strings.EqualFold(normalizedAgent, existingAgent)
+	if existing, err := LoadEffectiveClaim(rootDir, slug); err == nil && existing != nil {
+		existingSession = existing.SessionID
+		existingAgent := strings.TrimPrefix(existing.ClaimedBy, "@")
+		if existingAgent == "" {
+			existingAgent = strings.TrimPrefix(existing.Agent, "@")
+		}
+		isSameAgent := strings.EqualFold(normalizedAgent, existingAgent)
 
-			if existing.Stale || isSameAgent {
-				// Cleanly reclaim stale claim, or refresh active claim idempotently for the holding agent
-				if isSameAgent && !existing.ClaimedAt.IsZero() {
-					originalClaimedAt = existing.ClaimedAt
-				}
-			} else if !force {
-				dur := "recently"
-				if !existing.ClaimedAt.IsZero() {
-					dur = time.Since(existing.ClaimedAt).Round(time.Second).String() + " ago"
-				}
-				return nil, nil, fmt.Errorf("goal %q is already claimed by %q (%s). Use --force to override or release it first", slug, existingAgent, dur)
+		if existing.Stale || isSameAgent {
+			// Cleanly reclaim stale claim, or refresh active claim idempotently for the holding agent
+			if isSameAgent && !existing.ClaimedAt.IsZero() {
+				originalClaimedAt = existing.ClaimedAt
 			}
+		} else if !force {
+			dur := "recently"
+			if !existing.ClaimedAt.IsZero() {
+				dur = time.Since(existing.ClaimedAt).Round(time.Second).String() + " ago"
+			}
+			return nil, nil, fmt.Errorf("goal %q is already claimed by %q (%s). Use --force to override or release it first", slug, existingAgent, dur)
 		}
 	}
 
@@ -3062,6 +3232,7 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 		Hostname:     hostname,
 		PID:          os.Getppid(),
 		SessionID:    sessionID,
+		WorktreePath: canonicalWorktreePath(rootDir),
 		Status:       "in_progress",
 		Note:         note,
 		FilesToTouch: candidateFiles,
@@ -3074,12 +3245,20 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 	if err := AtomicWriteFile(claimPath, data, 0644); err != nil {
 		return nil, nil, fmt.Errorf("write claim file: %w", err)
 	}
+	if err := SaveSharedClaim(rootDir, slug, claim); err != nil {
+		return nil, nil, fmt.Errorf("write shared claim file: %w", err)
+	}
 
 	if err := SaveCharter(rootDir, charter); err != nil {
 		return nil, nil, fmt.Errorf("save charter file: %w", err)
 	}
 
 	_, _ = EnsureGitIgnoreClaim(rootDir)
+
+	// Record the claim pin point once the claim is durable.
+	if sha := CurrentShortSHA(rootDir); sha != "" {
+		RecordGitPinPoint(rootDir, slug, GitPinPoints{Claimed: sha})
+	}
 
 	return claim, charter, nil
 }
@@ -3099,12 +3278,17 @@ func ReleaseGoal(rootDir, slug string) error {
 	defer unlock()
 
 	claimPath := filepath.Join(goalDir, "claim.json")
-	if !fileExists(claimPath) {
+	hasLocal := fileExists(claimPath)
+	hasShared := fileExists(SharedClaimPath(rootDir, slug))
+	if !hasLocal && !hasShared {
 		return fmt.Errorf("goal %q is not currently claimed", slug)
 	}
-	if err := os.Remove(claimPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove claim file: %w", err)
+	if hasLocal {
+		if err := os.Remove(claimPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove claim file: %w", err)
+		}
 	}
+	RemoveSharedClaim(rootDir, slug)
 	_ = RemoveCharter(rootDir, slug)
 	return nil
 }
@@ -4008,6 +4192,7 @@ func ClearClosedClaims(rootDir string, res *AuditResult) ([]string, error) {
 	for _, g := range res.Goals {
 		if g.Status == "implemented" || g.Status == "superseded" {
 			_ = RemoveCharter(rootDir, g.Slug)
+			RemoveSharedClaim(rootDir, g.Slug)
 		}
 		if g.Claim == nil || (g.Status != "implemented" && g.Status != "superseded") {
 			continue
@@ -4424,7 +4609,7 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 			switch g.VerificationStatus {
 			case "verified":
 				verStr = "verified 📜"
-			case "stale":
+			case StateStale, StateStaleSpec:
 				verStr = "stale ⚠️"
 			case "unbound":
 				verStr = "unbound ○"
@@ -4622,7 +4807,7 @@ func PrintAuditTable(ui render.UI, res *AuditResult, filterMode string, showAll 
 			switch g.VerificationStatus {
 			case "verified":
 				vBadge = " " + ui.Green("[verified 📜]")
-			case "stale":
+			case StateStale, StateStaleSpec:
 				vBadge = " " + ui.Yellow("[stale ⚠️]")
 			case "unbound":
 				vBadge = " " + ui.Yellow("[unbound ○]")
@@ -5769,6 +5954,7 @@ type GlobalAuditResult struct {
 	VerifiedCount         int                     `json:"verified_count"`
 	UnverifiedCount       int                     `json:"unverified_count"`
 	StaleCount            int                     `json:"stale_count,omitempty"`
+	StaleByReason         map[string]int          `json:"stale_by_reason,omitempty"`
 	UnboundCount          int                     `json:"unbound_count,omitempty"`
 	SupersededCount       int                     `json:"superseded_count,omitempty"`
 	ClaimedCount          int                     `json:"claimed_count"`
@@ -5914,6 +6100,14 @@ func ScanAllProjectsGoals(st *store.Store) (*GlobalAuditResult, error) {
 		res.VerifiedCount += audit.VerifiedCount
 		res.UnverifiedCount += audit.UnverifiedCount
 		res.StaleCount += audit.StaleCount
+		for reason, count := range audit.StaleByReason {
+			if count > 0 {
+				if res.StaleByReason == nil {
+					res.StaleByReason = make(map[string]int)
+				}
+				res.StaleByReason[reason] += count
+			}
+		}
 		res.UnboundCount += audit.UnboundCount
 		res.SupersededCount += audit.SupersededCount
 		res.ClaimedCount += audit.ClaimedCount

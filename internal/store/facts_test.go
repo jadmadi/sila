@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFactsTableMigrated(t *testing.T) {
@@ -802,5 +803,82 @@ func TestReconcileFactDriftFileSHA256(t *testing.T) {
 	}
 	if len(facts) != 1 || !facts[0].FileRefsExist || !facts[0].Verified {
 		t.Fatalf("rewritten file demoted the fact: %+v", facts)
+	}
+}
+
+func TestRecheckFileRefsDryRunAndApply(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "present.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(filepath.Join(root, "recheck.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p, err := st.EnsureProject(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, f := range []Fact{
+		{ID: "fact-present", ProjectID: p.ID, Claim: "present file", RepoFiles: []string{"present.txt"}, FileRefsExist: true, Confidence: "grounded", FirstSeen: now},
+		{ID: "fact-missing", ProjectID: p.ID, Claim: "missing file", RepoFiles: []string{"missing.txt"}, FileRefsExist: true, Confidence: "grounded", FirstSeen: now},
+	} {
+		if err := st.SaveFact(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dry, err := st.RecheckFileRefs(p.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dry.Checked != 2 || dry.Missing != 1 || dry.NewlyStale != 1 || !dry.DryRun {
+		t.Fatalf("dry run = %+v", dry)
+	}
+	var flag int
+	if err := st.DB.QueryRow(`SELECT file_refs_exist FROM facts WHERE id='fact-missing'`).Scan(&flag); err != nil || flag != 1 {
+		t.Fatalf("dry run must not write: flag=%d err=%v", flag, err)
+	}
+
+	applied, err := st.RecheckFileRefs(p.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.NewlyStale != 1 || applied.Missing != 1 {
+		t.Fatalf("applied = %+v", applied)
+	}
+	var stale int
+	var reason string
+	if err := st.DB.QueryRow(`SELECT file_refs_exist, is_stale, stale_reason FROM facts WHERE id='fact-missing'`).Scan(&flag, &stale, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if flag != 0 || stale != 1 || reason != "referenced files missing" {
+		t.Fatalf("missing fact flag=%d stale=%d reason=%q", flag, stale, reason)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "missing.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := st.RecheckFileRefs(p.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Recovered != 1 || recovered.Missing != 0 {
+		t.Fatalf("recovered = %+v", recovered)
+	}
+	if err := st.DB.QueryRow(`SELECT file_refs_exist, is_stale FROM facts WHERE id='fact-missing'`).Scan(&flag, &stale); err != nil {
+		t.Fatal(err)
+	}
+	if flag != 1 || stale != 0 {
+		t.Fatalf("recovered fact flag=%d stale=%d", flag, stale)
+	}
+
+	if audit, err := st.VerifyChain(""); err != nil || !audit.Intact {
+		t.Fatalf("chain must stay intact: err=%v intact=%v", err, audit.Intact)
 	}
 }

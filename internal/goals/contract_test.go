@@ -134,3 +134,173 @@ max_rounds: 3
 		t.Errorf("unexpected max rounds: %d", c.MaxRounds)
 	}
 }
+
+func TestContractLoadVerified(t *testing.T) {
+	t.Run("empty_slug_returns_nil", func(t *testing.T) {
+		dir := t.TempDir()
+		c, err := LoadVerifiedContract(dir, "   ")
+		if err != nil || c != nil {
+			t.Fatalf("LoadVerifiedContract empty slug = (%v, %v), want (nil, nil)", c, err)
+		}
+	})
+
+	t.Run("missing_contract_returns_nil", func(t *testing.T) {
+		dir := t.TempDir()
+		slug := "no-contract-goal"
+		goalDir := filepath.Join(dir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte("# Goal: No Contract\n"), 0o644); err != nil {
+			t.Fatalf("write goal.md: %v", err)
+		}
+
+		c, err := LoadVerifiedContract(dir, slug)
+		if err != nil {
+			t.Fatalf("LoadVerifiedContract missing contract error = %v, want nil", err)
+		}
+		if c != nil {
+			t.Fatalf("LoadVerifiedContract missing contract = %+v, want nil", c)
+		}
+	})
+
+	t.Run("valid_contract_json_passes", func(t *testing.T) {
+		dir := t.TempDir()
+		slug := "valid-contract-goal"
+		goalDir := filepath.Join(dir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		testPath := filepath.Join(goalDir, "check_test.go")
+		if err := os.WriteFile(testPath, []byte("package check\n"), 0o644); err != nil {
+			t.Fatalf("write test file: %v", err)
+		}
+		orig, err := CreateVerificationContract(dir, "go test ./...", 60, 3, 0, []string{testPath})
+		if err != nil {
+			t.Fatalf("CreateVerificationContract: %v", err)
+		}
+		if err := SaveContract(dir, slug, orig); err != nil {
+			t.Fatalf("SaveContract: %v", err)
+		}
+
+		got, err := LoadVerifiedContract(dir, slug)
+		if err != nil {
+			t.Fatalf("LoadVerifiedContract valid contract error = %v", err)
+		}
+		if got == nil || got.Command != orig.Command || got.ContractHash != orig.ContractHash {
+			t.Fatalf("LoadVerifiedContract valid contract = %+v, want %+v", got, orig)
+		}
+	})
+
+	t.Run("valid_embedded_contract_passes", func(t *testing.T) {
+		dir := t.TempDir()
+		slug := "embedded-valid-goal"
+		goalDir := filepath.Join(dir, "goals", slug)
+		if err := os.MkdirAll(goalDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		hash, err := ComputeContractHash(dir, "go test ./internal/goals", nil)
+		if err != nil {
+			t.Fatalf("ComputeContractHash: %v", err)
+		}
+		goalMD := "---\nverification_command: \"go test ./internal/goals\"\ncontract_hash: \"" + hash + "\"\ncontract_timeout: 45\n---\n# Goal\n"
+		if err := os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte(goalMD), 0o644); err != nil {
+			t.Fatalf("write goal.md: %v", err)
+		}
+
+		got, err := LoadVerifiedContract(dir, slug)
+		if err != nil {
+			t.Fatalf("LoadVerifiedContract embedded contract error = %v", err)
+		}
+		if got == nil || got.Command != "go test ./internal/goals" || got.ContractHash != hash {
+			t.Fatalf("LoadVerifiedContract embedded contract = %+v", got)
+		}
+	})
+
+	t.Run("tampered_and_malformed_contracts_fail_closed", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			setup func(t *testing.T, dir, slug string)
+		}{
+			{
+				name: "tampered_hash",
+				setup: func(t *testing.T, dir, slug string) {
+					c, err := CreateVerificationContract(dir, "go test ./...", 60, 3, 0, nil)
+					if err != nil {
+						t.Fatalf("CreateVerificationContract: %v", err)
+					}
+					c.ContractHash = "deadbeef00000000000000000000000000000000000000000000000000000000"
+					if err := SaveContract(dir, slug, c); err != nil {
+						t.Fatalf("SaveContract: %v", err)
+					}
+				},
+			},
+			{
+				name: "tampered_command",
+				setup: func(t *testing.T, dir, slug string) {
+					c, err := CreateVerificationContract(dir, "go test ./...", 60, 3, 0, nil)
+					if err != nil {
+						t.Fatalf("CreateVerificationContract: %v", err)
+					}
+					c.Command = "true"
+					if err := SaveContract(dir, slug, c); err != nil {
+						t.Fatalf("SaveContract: %v", err)
+					}
+				},
+			},
+			{
+				name: "tampered_test_file",
+				setup: func(t *testing.T, dir, slug string) {
+					testPath := filepath.Join(dir, "goals", slug, "bound_test.go")
+					if err := os.WriteFile(testPath, []byte("package bound\n// original\n"), 0o644); err != nil {
+						t.Fatalf("write test file: %v", err)
+					}
+					c, err := CreateVerificationContract(dir, "go test ./...", 60, 3, 0, []string{testPath})
+					if err != nil {
+						t.Fatalf("CreateVerificationContract: %v", err)
+					}
+					if err := SaveContract(dir, slug, c); err != nil {
+						t.Fatalf("SaveContract: %v", err)
+					}
+					if err := os.WriteFile(testPath, []byte("package bound\n// tampered\n"), 0o644); err != nil {
+						t.Fatalf("tamper test file: %v", err)
+					}
+				},
+			},
+			{
+				name: "malformed_json",
+				setup: func(t *testing.T, dir, slug string) {
+					if err := os.WriteFile(ContractPath(dir, slug), []byte("{not-json"), 0o644); err != nil {
+						t.Fatalf("write malformed contract.json: %v", err)
+					}
+				},
+			},
+			{
+				name: "empty_hash",
+				setup: func(t *testing.T, dir, slug string) {
+					if err := os.WriteFile(ContractPath(dir, slug), []byte(`{"command":"go test ./..."}`), 0o644); err != nil {
+						t.Fatalf("write empty hash contract.json: %v", err)
+					}
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				slug := "reject-" + tc.name
+				if err := os.MkdirAll(filepath.Join(dir, "goals", slug), 0o755); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				tc.setup(t, dir, slug)
+				got, err := LoadVerifiedContract(dir, slug)
+				if err == nil {
+					t.Fatalf("LoadVerifiedContract(%s) succeeded with %+v, want error", tc.name, got)
+				}
+				if got != nil {
+					t.Fatalf("LoadVerifiedContract(%s) returned non-nil contract %+v on error", tc.name, got)
+				}
+			})
+		}
+	})
+}

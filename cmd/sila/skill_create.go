@@ -88,9 +88,9 @@ func runSkills(ui render.UI, dbPath string, jsonOut, toonOut bool, opts skillCre
 			return
 		}
 		switch cleanArgs[0] {
-		case "show", "get", "info":
+		case "show", "get", "info", "load", "read":
 			if len(cleanArgs) < 2 {
-				fmt.Fprintf(os.Stderr, "Usage: sila skills show <name>\n")
+				fmt.Fprintf(os.Stderr, "Usage: sila skills load <name>\n")
 				os.Exit(1)
 			}
 			runSkillShow(ui, jsonOut, toonOut, targetDir, cleanArgs[1])
@@ -169,9 +169,9 @@ func runSkills(ui render.UI, dbPath string, jsonOut, toonOut bool, opts skillCre
 		case "list", "ls":
 			runSkillsList(ui, jsonOut, toonOut, opts.compact, targetDir)
 			return
-		case "show", "get", "info":
+		case "show", "get", "info", "load", "read":
 			if len(cleanArgs) < 2 {
-				fmt.Fprintf(os.Stderr, "Usage: sila skill show <name>\n")
+				fmt.Fprintf(os.Stderr, "Usage: sila skill load <name>\n")
 				os.Exit(1)
 			}
 			runSkillShow(ui, jsonOut, toonOut, targetDir, cleanArgs[1])
@@ -188,9 +188,15 @@ func runSkills(ui render.UI, dbPath string, jsonOut, toonOut bool, opts skillCre
 				return
 			}
 		}
-		// Treat cleanArgs as topic tokens for skill creation (graceful singular shortcut)
-		runSkillCreate(ui, dbPath, jsonOut, toonOut, opts, cleanArgs)
-		return
+		// Fail closed: an unknown verb or missing skill must never scaffold a
+		// new skill directory as a side effect.
+		msg := fmt.Sprintf("unknown skill subcommand or skill %q; run 'sila skill create <topic>' to scaffold a new skill", strings.Join(cleanArgs, " "))
+		if jsonOut {
+			emitJSON(map[string]any{"error": msg, "created": false})
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stderr, "sila skill: "+msg)
+		os.Exit(1)
 
 	default: // "skill-create", "skills-create"
 		runSkillCreate(ui, dbPath, jsonOut, toonOut, opts, cleanArgs)

@@ -17,6 +17,7 @@ Usage
   sila goals audit <slug> [--evidence=<file>] [--agent=<name>] [--note="..."]
   sila goals test <slug> [--json] [--toon]
   sila goals import <slug> [--from=<dir>]
+  sila goals archive <slug...> [--dry-run] [--force] [--json]
   sila goals claim <slug> [--agent=<name>] [--note="..."] [--force]
   sila goals focus <slug> --session=<id> [--agent=<name>] [--note="..."] [--force]
   sila goals touch <slug> [--agent=<name>]

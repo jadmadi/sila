@@ -733,6 +733,29 @@ Verify deliverable probe synthesis from markdown verification blocks.
 	}
 }
 
+func TestSynthesizeProbes_BuildDeliverableTimeout(t *testing.T) {
+	contract := &StrippedContract{
+		Requirements:         []string{"build succeeds"},
+		VerificationCommands: []string{"./build.sh", "go build ./...", "sila --version"},
+	}
+	probes := SynthesizeProbes(contract, SurfaceCLIBinary, "sila")
+	got := map[string]time.Duration{}
+	for _, p := range probes {
+		if strings.HasPrefix(p.ID, "CLI-DELIV-") {
+			got[p.ID] = p.Timeout
+		}
+	}
+	if got["CLI-DELIV-001"] != 5*time.Minute {
+		t.Fatalf("./build.sh probe timeout = %v, want 5m", got["CLI-DELIV-001"])
+	}
+	if got["CLI-DELIV-002"] != 5*time.Minute {
+		t.Fatalf("go build probe timeout = %v, want 5m", got["CLI-DELIV-002"])
+	}
+	if got["CLI-DELIV-003"] != 30*time.Second {
+		t.Fatalf("fast probe timeout = %v, want 30s", got["CLI-DELIV-003"])
+	}
+}
+
 func TestExecuteMysteryAudit_DeliverableFailureRejects(t *testing.T) {
 	tempDir := t.TempDir()
 	goalDir := filepath.Join(tempDir, "goals", "broken-deliverable-goal")

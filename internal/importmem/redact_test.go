@@ -3,6 +3,8 @@ package importmem
 import (
 	"strings"
 	"testing"
+
+	"github.com/jadmadi/sila/internal/loaders"
 )
 
 func TestRedactSecrets(t *testing.T) {
@@ -84,10 +86,73 @@ func TestRedactFailureClosed(t *testing.T) {
 	if _, err := Redact("\x01\x02\x03", ""); err == nil || CodeOf(err) != CodeRedactionFailed {
 		t.Fatalf("empty result error: %v", err)
 	}
-	// The shared scrubber only recognizes 36-character GitHub tokens. A short
-	// residual token must fail closed instead of being stored.
+	// The shared scrubber now recognizes short residual GitHub tokens too, so
+	// this input is scrubbed instead of failing closed.
 	short := "ghp_" + strings.Repeat("a", 20)
-	if _, err := Redact(short, ""); err == nil || CodeOf(err) != CodeRedactionFailed {
-		t.Fatalf("residual secret error: %v", err)
+	if _, err := Redact(short, ""); err != nil {
+		t.Fatalf("short GitHub token must be scrubbed, got %v", err)
+	}
+}
+
+func TestResidualSecretDiagnosticNamesRuleAndLine(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("a", 30)
+	err := residualSecretError("safe line\nsafe line\n" + secret)
+	if err == nil {
+		t.Fatal("expected a residual secret error")
+	}
+	if CodeOf(err) != CodeRedactionFailed {
+		t.Fatalf("code = %v, want %v", CodeOf(err), CodeRedactionFailed)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "rule=github_token") || !strings.Contains(msg, "line=3") {
+		t.Fatalf("diagnostic = %s, want rule=github_token line=3", msg)
+	}
+	if strings.Contains(msg, secret) || strings.Contains(msg, strings.Repeat("a", 10)) {
+		t.Fatalf("diagnostic leaked secret bytes: %s", msg)
+	}
+}
+
+func TestResidualLayerDiagnosticNamesLayerAndLine(t *testing.T) {
+	r := &Redactor{}
+	err := r.residualLayerError("first line\npassword = \"hunter2\"\n")
+	if err == nil {
+		t.Fatal("expected a residual layer error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "layer=password_kv") || !strings.Contains(msg, "line=2") {
+		t.Fatalf("diagnostic = %s, want layer=password_kv line=2", msg)
+	}
+	if strings.Contains(msg, "hunter2") {
+		t.Fatalf("diagnostic leaked secret bytes: %s", msg)
+	}
+}
+
+func TestScrubSecretsCoversResidualPatterns(t *testing.T) {
+	samples := map[string]string{
+		"github_token":   "ghp_" + strings.Repeat("a", 36),
+		"github_pat":     "github_pat_" + strings.Repeat("b", 40),
+		"aws_access_key": "AKIA" + strings.Repeat("C", 16),
+		"api_key":        "sk-" + strings.Repeat("d", 24),
+		"jwt":            "eyJ" + strings.Repeat("e", 12) + "." + strings.Repeat("f", 12) + "." + strings.Repeat("g", 12),
+		"private_key":    "-----BEGIN RSA " + "PRIVATE KEY-----",
+		"bearer_token":   "Bearer " + strings.Repeat("h", 24),
+	}
+	for _, pat := range residualSecretPatterns {
+		sample, ok := samples[pat.Name]
+		if !ok {
+			t.Fatalf("no parity sample for residual rule %q", pat.Name)
+		}
+		clean := loaders.ScrubSecrets(sample)
+		if line, found := firstMatchLine(clean, pat.Pattern); found {
+			t.Errorf("rule %q survived ScrubSecrets at line %d: %q", pat.Name, line, clean)
+		}
+	}
+	for _, pat := range residualLayerPatterns {
+		if pat.Name == "password_kv" || pat.Name == "assignment" || pat.Name == "dsn_password" || pat.Name == "secret_put" || pat.Name == "pem" {
+			continue
+		}
+		if pat.Pattern == nil {
+			t.Errorf("layer %q has no pattern", pat.Name)
+		}
 	}
 }

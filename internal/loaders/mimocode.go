@@ -41,11 +41,17 @@ func hasMiMoActorMarkers(db *sql.DB) bool {
 // OpenCode has neither column nor table, so the rules do not apply there.
 func loadMiMoOpenCode(db *sql.DB, tool string, project *string, watermark string) ([]Message, string, error) {
 	actorMarkers := hasMiMoActorMarkers(db)
+	joinKeyword := "JOIN"
+	if watermark != "" {
+		// Force SQLite to filter the compact message table by time_created before
+		// probing part_message_id_id_idx instead of full-scanning the 100MB+ part table.
+		joinKeyword = "CROSS JOIN"
+	}
 	q := `
 		SELECT m.id, m.session_id, COALESCE(s.directory,''), m.time_created, m.data, p.data
 		FROM message m
-		JOIN session s ON s.id = m.session_id
-		JOIN part p ON p.message_id = m.id`
+		` + joinKeyword + ` session s ON s.id = m.session_id
+		` + joinKeyword + ` part p ON p.message_id = m.id`
 	if actorMarkers {
 		q += `
 		LEFT JOIN actor_registry a ON a.session_id = m.session_id AND a.actor_id = m.agent_id`
@@ -198,15 +204,31 @@ func (l miMoOpenCodeLoader) Load(wm string, p *string) ([]Message, string, error
 }
 
 func (l miMoOpenCodeLoader) loadOne(path, wm string, p *string) ([]Message, string, error) {
+	threshold, _ := strconv.ParseInt(wm, 10, 64)
+	modNano, size, walModNano, walSize, skip := shouldSkipUnchangedSQLite(l.tool, path, p, wm, threshold)
+	if skip {
+		return nil, wm, nil
+	}
 	db, err := openReadOnly(path)
 	if err != nil {
 		return nil, "", err
 	}
 	defer db.Close()
+	var msgs []Message
+	var nextWM string
 	if l.tool == "opencode" && hasOpenCodeV2Schema(db) {
-		return loadOpenCodeV2(db, p, wm)
+		msgs, nextWM, err = loadOpenCodeV2(db, p, wm)
+	} else {
+		msgs, nextWM, err = loadMiMoOpenCode(db, l.tool, p, wm)
 	}
-	return loadMiMoOpenCode(db, l.tool, p, wm)
+	if err == nil {
+		nextInt, _ := strconv.ParseInt(nextWM, 10, 64)
+		if nextInt < threshold {
+			nextInt = threshold
+		}
+		recordSQLiteStat(l.tool, path, p, modNano, size, walModNano, walSize, nextWM, nextInt)
+	}
+	return msgs, nextWM, err
 }
 
 // Count returns the number of candidate messages across configured stores.

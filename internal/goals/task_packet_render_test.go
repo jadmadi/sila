@@ -273,3 +273,70 @@ func TestTaskPacketNoTruncation(t *testing.T) {
 		t.Errorf("step S-001 was unexpectedly dropped from Markdown")
 	}
 }
+
+func TestBuildTaskBriefAndRender(t *testing.T) {
+	packet := sampleRenderPacket()
+	packet.SourcePins = []SourcePin{{Path: "docs/spec.md", SHA256: "abc123"}}
+	packet.SpecDigest = "spec-digest-001"
+
+	brief, err := BuildTaskBrief(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"T-001", "Assemble Engine Kernel", "sample-engine-delivery", "S-001 Instantiate"} {
+		if !strings.Contains(brief.Job, want) {
+			t.Errorf("job missing %q: %s", want, brief.Job)
+		}
+	}
+	if !containsBriefLine(brief.Input, "read: docs/spec.md") ||
+		!containsBriefLine(brief.Input, "pin: docs/spec.md sha256:abc123") ||
+		!containsBriefLine(brief.Input, "spec: spec-digest-001") {
+		t.Errorf("input = %v", brief.Input)
+	}
+	if !containsBriefLine(brief.Output, "edit: internal/kernel/engine.go") ||
+		!containsBriefLine(brief.Output, "create: internal/kernel/output.go") ||
+		!containsBriefLine(brief.Output, "attribution: (goals/sample-engine-delivery/goal.md)") {
+		t.Errorf("output = %v", brief.Output)
+	}
+	if !containsBriefLine(brief.DoneWell, "C-001: go test -v ./internal/kernel (cwd cli) -> exit 0") {
+		t.Errorf("done well = %v", brief.DoneWell)
+	}
+	if !containsBriefLine(brief.Never, "never touch: research/*") ||
+		!containsBriefLine(brief.Never, "never push to a remote without explicit permission") ||
+		!containsBriefLine(brief.Never, "never print, commit, or paste secrets") ||
+		!containsBriefLine(brief.Never, "never claim a check or test passed without running it") {
+		t.Errorf("never = %v", brief.Never)
+	}
+	if !containsBriefLine(brief.AskMeFirst, "2 review rounds failed: stop retrying and send the exact failed checks") {
+		t.Errorf("ask me first = %v", brief.AskMeFirst)
+	}
+
+	out, err := RenderTaskPacketBrief(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, header := range []string{"JOB\n", "\nINPUT\n", "\nOUTPUT\n", "\nDONE WELL\n", "\nNEVER\n", "\nASK ME FIRST\n"} {
+		if !strings.Contains(out, header) {
+			t.Errorf("brief missing section %q:\n%s", header, out)
+		}
+	}
+	again, _ := RenderTaskPacketBrief(packet)
+	if out != again {
+		t.Fatal("brief rendering is not deterministic")
+	}
+	if _, err := BuildTaskBrief(nil); err == nil {
+		t.Fatal("nil packet must fail")
+	}
+	if _, err := RenderTaskPacketBrief(nil); err == nil {
+		t.Fatal("nil packet must fail rendering")
+	}
+}
+
+func containsBriefLine(lines []string, want string) bool {
+	for _, line := range lines {
+		if line == want {
+			return true
+		}
+	}
+	return false
+}

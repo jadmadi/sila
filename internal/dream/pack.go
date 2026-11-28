@@ -374,6 +374,9 @@ func recallTaskTerms(task string) []string {
 // authority tier. The clamp runs after the boost so a boosted fact can never
 // outrank an unboosted lesson.
 func ApplyRecallContext(hit RecallHit, ctx RecallContext, projectDir string) RecallHit {
+	if len(matchedContextPaths(hit, ctx)) > 0 {
+		hit.MatchReasons = appendUniqueReason(hit.MatchReasons, "file_overlap")
+	}
 	boost := ContextBoost(hit, ctx, projectDir)
 	if boost <= 0 {
 		return hit
@@ -385,6 +388,34 @@ func ApplyRecallContext(hit RecallHit, ctx RecallContext, projectDir string) Rec
 		}
 	}
 	return hit
+}
+
+func matchedContextPaths(hit RecallHit, ctx RecallContext) []string {
+	var out []string
+	for _, wanted := range ctx.Paths {
+		for _, have := range hit.RepoFiles {
+			if recallPathIntersects(wanted, have) {
+				out = append(out, have)
+				break
+			}
+		}
+		if len(out) >= 2 {
+			break
+		}
+	}
+	return out
+}
+
+func appendUniqueReason(reasons []string, reason string) []string {
+	if reason == "" {
+		return reasons
+	}
+	for _, existing := range reasons {
+		if existing == reason {
+			return reasons
+		}
+	}
+	return append(reasons, reason)
 }
 
 // recallTierBase maps a hit kind to its authority tier base.
@@ -464,14 +495,15 @@ func BuildRecallPack(hits []RecallHit, budgetTokens, limit int) RecallPack {
 			break
 		}
 		item := RecallPackItem{
-			Kind:       h.Kind,
-			ID:         h.ID,
-			MemoryID:   h.MemoryID,
-			ProjectID:  h.ProjectID,
-			Resolution: truncateRecall(h.Resolution, 400),
-			Score:      h.Score,
-			Grounded:   h.Grounded,
-			SourceRef:  h.SourceRef,
+			Kind:         h.Kind,
+			ID:           h.ID,
+			MemoryID:     h.MemoryID,
+			ProjectID:    h.ProjectID,
+			Resolution:   truncateRecall(h.Resolution, 400),
+			Score:        h.Score,
+			Grounded:     h.Grounded,
+			SourceRef:    h.SourceRef,
+			MatchReasons: h.MatchReasons,
 		}
 		raw, _ := json.Marshal(item)
 		cost := store.EstimateTokens(len(raw))
@@ -498,9 +530,19 @@ func BuildRecallPackForContext(st *store.Store, projectSel, projectDir string, c
 	if query == "" {
 		return nil, nil
 	}
+	projectOnly := false
+	if strings.TrimSpace(projectSel) != "" {
+		projectOnly = true
+	} else if st != nil && strings.TrimSpace(projectDir) != "" {
+		if p, ok, pErr := st.ProjectForDir(projectDir); pErr == nil && ok && p.ID != "" {
+			projectSel = p.ID
+			projectOnly = true
+		}
+	}
 	res, err := RecallSolutions(st, query, RecallOptions{
 		Project:      projectSel,
 		ProjectDir:   projectDir,
+		ProjectOnly:  projectOnly,
 		Limit:        limit,
 		Context:      &ctx,
 		BudgetTokens: budget,

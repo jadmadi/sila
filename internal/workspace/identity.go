@@ -47,7 +47,11 @@ func ProjectID(path string) string {
 	if wsID, ok := DetectProjectID(path); ok && wsID != "" {
 		return wsID
 	}
-	norm := config.NormalizePath(path)
+	target := path
+	if mainRoot, ok := MainWorktreeRoot(path); ok {
+		target = mainRoot
+	}
+	norm := config.NormalizePath(target)
 	norm = strings.TrimRight(norm, "/")
 	idx := strings.LastIndex(norm, "/")
 	dir := norm
@@ -59,6 +63,116 @@ func ProjectID(path string) string {
 		slug = "project"
 	}
 	return slug
+}
+
+// MainWorktreeRoot resolves a linked git worktree path back to its main
+// repository root by inspecting the `.git` pointer file (`gitdir:` + `commondir`)
+// or worktree path markers. It returns ("", false) for main checkouts and
+// non-git directories, and never mutates or collapses ActiveDir callers.
+func MainWorktreeRoot(path string) (string, bool) {
+	if strings.TrimSpace(path) == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		abs = filepath.Clean(path)
+	}
+	if eval, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = eval
+	}
+	if fi, err := os.Stat(abs); err == nil && !fi.IsDir() {
+		abs = filepath.Dir(abs)
+	}
+
+	cur := abs
+	for {
+		gitPath := filepath.Join(cur, ".git")
+		if fi, err := os.Stat(gitPath); err == nil {
+			if fi.Mode().IsRegular() {
+				if mainRepo, ok := resolveMainRootFromGitFile(cur, gitPath); ok {
+					return mainRepo, true
+				}
+			}
+			if candidate, ok := mainRootFromWorktreeMarkers(cur); ok {
+				return candidate, true
+			}
+			return "", false
+		}
+		if candidate, ok := mainRootFromWorktreeMarkers(cur); ok {
+			return candidate, true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur || parent == "." || parent == string(filepath.Separator) {
+			break
+		}
+		cur = parent
+	}
+	return "", false
+}
+
+func resolveMainRootFromGitFile(worktreeRoot, gitFilePath string) (string, bool) {
+	data, err := os.ReadFile(gitFilePath)
+	if err != nil {
+		return "", false
+	}
+	line := strings.TrimSpace(string(data))
+	after, ok := strings.CutPrefix(line, "gitdir:")
+	if !ok {
+		return "", false
+	}
+	gitdir := strings.TrimSpace(after)
+	if gitdir == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(worktreeRoot, gitdir)
+	}
+	gitdir = filepath.Clean(gitdir)
+	if eval, err := filepath.EvalSymlinks(gitdir); err == nil {
+		gitdir = eval
+	}
+
+	if cdData, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
+		cd := strings.TrimSpace(string(cdData))
+		if cd != "" {
+			commonGitDir := cd
+			if !filepath.IsAbs(commonGitDir) {
+				commonGitDir = filepath.Join(gitdir, cd)
+			}
+			commonGitDir = filepath.Clean(commonGitDir)
+			if eval, err := filepath.EvalSymlinks(commonGitDir); err == nil {
+				commonGitDir = eval
+			}
+			mainRepo := filepath.Dir(commonGitDir)
+			if mfi, err := os.Stat(mainRepo); err == nil && mfi.IsDir() && !samePath(mainRepo, worktreeRoot) {
+				return mainRepo, true
+			}
+		}
+	}
+
+	slashGitDir := filepath.ToSlash(gitdir)
+	for _, marker := range []string{"/.git/worktrees/", "/.git/sila-worktrees/", "/.git/worktree/"} {
+		if idx := strings.Index(slashGitDir, marker); idx > 0 {
+			mainRepo := filepath.Clean(filepath.FromSlash(slashGitDir[:idx]))
+			if mfi, err := os.Stat(mainRepo); err == nil && mfi.IsDir() && !samePath(mainRepo, worktreeRoot) {
+				return mainRepo, true
+			}
+		}
+	}
+	return "", false
+}
+
+func mainRootFromWorktreeMarkers(cur string) (string, bool) {
+	slashCur := filepath.ToSlash(cur)
+	for _, marker := range []string{"/.worktrees/", "/sila-worktrees/"} {
+		if idx := strings.Index(slashCur, marker); idx > 0 {
+			candidate := filepath.Clean(filepath.FromSlash(slashCur[:idx]))
+			if cfi, err := os.Stat(candidate); err == nil && cfi.IsDir() && !samePath(candidate, cur) {
+				return candidate, true
+			}
+		}
+	}
+	return "", false
 }
 
 // CanonicalRoot returns the nearest repository root for path. If path is not
@@ -116,6 +230,22 @@ func Resolve(dir string) (Identity, error) {
 		canon = CanonicalRoot(abs)
 	}
 	id := Identity{ActiveDir: canon}
+
+	if !hasWorkspace {
+		if mainRoot, ok := MainWorktreeRoot(canon); ok {
+			if wsRoot, wsID, wsOK := findWorkspaceRoot(mainRoot); wsOK {
+				id.WorkspaceRoot = wsRoot
+				id.WorkspaceID = wsID
+				id.ProjectID = ProjectID(mainRoot)
+				if hasGoalPackages(canon) {
+					id.Source = "root-goals"
+				} else {
+					id.Source = "repo"
+				}
+				return id, nil
+			}
+		}
+	}
 
 	// 1. The canonical directory itself owns goal packages.
 	if hasGoalPackages(canon) {
@@ -282,6 +412,8 @@ func findWorkspaceRoot(dir string) (root, wsID string, ok bool) {
 
 // DetectProjectID inspects parent and ancestor directories for a
 // *.code-workspace file and derives a workspace-prefixed project ID.
+// For external linked git worktrees outside the workspace tree, it falls back
+// to scanning the main repository root's ancestors.
 func DetectProjectID(path string) (string, bool) {
 	if strings.TrimSpace(path) == "" {
 		return "", false
@@ -294,6 +426,18 @@ func DetectProjectID(path string) (string, bool) {
 		absPath = filepath.Dir(absPath)
 	}
 
+	if projID, ok := detectProjectIDDirect(absPath); ok {
+		return projID, true
+	}
+	if mainRoot, ok := MainWorktreeRoot(absPath); ok {
+		if projID, ok := detectProjectIDDirect(mainRoot); ok {
+			return projID, true
+		}
+	}
+	return "", false
+}
+
+func detectProjectIDDirect(absPath string) (string, bool) {
 	cur := absPath
 	for hops := 0; hops < 4; hops++ {
 		entries, err := os.ReadDir(cur)

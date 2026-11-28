@@ -339,3 +339,121 @@ func TestFailedHeartbeatDoesNotSuppressNegativeSignals(t *testing.T) {
 		t.Fatalf("expected passed heartbeat to suppress negative signal, but got %d signals: %+v", len(signalsAfterPass), signalsAfterPass)
 	}
 }
+
+func TestNegativeSignalReportExemptsDurableMemory(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "sila.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.EnsureProject(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertMemo(p.ID, "durable architecture decision", "user", repo, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFact(Fact{
+		ID: "fact-real-invariant", ProjectID: p.ID, Claim: "Rule: never bypass the ledger",
+		Kind: "invariant", Tier: "episodic", Confidence: "invariant",
+		FirstSeen: time.Now().UTC().Add(-40 * 24 * time.Hour).Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := st.DetectNegativeSignalReport(context.Background(), p.ID, 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.DurableExempted != 1 {
+		t.Fatalf("durable exempted = %d, want 1", report.DurableExempted)
+	}
+	if len(report.Signals) != 1 || report.Signals[0].RuleID != "fact-real-invariant" {
+		t.Fatalf("signals = %+v, want only the real invariant", report.Signals)
+	}
+}
+
+func TestRetireInvariantArchivesWithAudit(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "sila.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p, err := st.EnsureProject(filepath.Join(dir, "repo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFact(Fact{ID: "fact-retire", ProjectID: p.ID, Claim: "Rule: obsolete", Kind: "invariant", Confidence: "invariant"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RetireInvariant("fact-retire", "superseded by the new gate", "tester"); err != nil {
+		t.Fatal(err)
+	}
+	fact, err := st.FactByID("fact-retire")
+	if err != nil || fact == nil {
+		t.Fatalf("fact = %+v err=%v", fact, err)
+	}
+	if fact.ReviewStatus != "archived" || !fact.IsStaleFlag || fact.StaleReason != "retired: superseded by the new gate" {
+		t.Fatalf("retired fact = %+v", fact)
+	}
+	incidents, err := st.FactIncidents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, inc := range incidents {
+		if inc.FactID == "fact-retire" && inc.IncidentType == "retirement" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("retirement incident missing: %+v", incidents)
+	}
+	if audit, err := st.VerifyChain(""); err != nil || !audit.Intact {
+		t.Fatalf("chain must stay intact: err=%v intact=%v", err, audit.Intact)
+	}
+}
+
+func TestAssertFactClearsSignal(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(filepath.Join(dir, "sila.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p, err := st.EnsureProject(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFact(Fact{ID: "fact-assert", ProjectID: p.ID, Claim: "Rule: keep this", Kind: "invariant", Confidence: "invariant", RepoFiles: []string{"a.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := st.AssertFact("fact-assert", "file", "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Verified || a.VerificationError != "" {
+		t.Fatalf("assertion = %+v", a)
+	}
+	report, err := st.DetectNegativeSignalReport(context.Background(), p.ID, 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sig := range report.Signals {
+		if sig.RuleID == "fact-assert" {
+			t.Fatalf("asserted invariant still in the signal set: %+v", sig)
+		}
+	}
+}
