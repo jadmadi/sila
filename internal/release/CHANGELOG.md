@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-11-29
+
+### Changed
+- Dependency refresh: `modernc.org/sqlite` v1.62.0 → v1.63.0, `modernc.org/libc` v1.80.1 → v1.82.14, and `modernc.org/memory` v1.12.1 → v1.13.1 via `go get -u ./...` and `go mod tidy`; dependabot PR #9 is superseded by this source-of-truth bump (`go.mod`, `go.sum`).
+
 ## [1.2.1] - 2026-11-29
 
 ### Fixed
