@@ -1,7 +1,7 @@
 {
   "$schema": "https://jadmadi.net/schemas/project.schema.json",
   // Timestamp of the last metadata revision (Format: YY-MM-DD-HH-MM)
-  "lastEdit": "26-11-29-07-44",
+  "lastEdit": "26-11-29-11-20",
   "id": "sila",
   "title": "Sila (صِلَة)",
   "tagline": "Local-first continuity, memory, and governance for AI coding agents",
@@ -53,7 +53,7 @@
     "Read-only loaders for 12 session sources plus Git history",
     "Grounded claims with file-reference drift reconciliation",
     "Local SQLite WAL + FTS5 search with transcript expansion and provenance",
-    "90-tool native MCP server with a focused 36-tool continuity profile",
+    "90-tool native MCP server with a focused 10-tool continuity profile and a 13-tool graph profile",
     "Goal lifecycle, claim leases, task contracts, acceptance packets, and audits",
     "Pre-commit quality gates, rule compilation, and harness hook adapters",
     "Project skill governor with atomic apply, rollback, and on-demand MCP loading",
@@ -75,7 +75,7 @@
     },
     {
       "question": "What is the difference between the continuity and full MCP profiles?",
-      "answer": "The default continuity profile exposes 36 tools for orientation, search, recall, memory writes, handoffs, goals, gates, skills, and activity. The full profile exposes all 90 tools, including administrative, external-network, and multi-agent coordination surfaces."
+      "answer": "The default continuity profile exposes 10 tools: prime_context, recall, omni_search, save_memo, save_lesson, save_handoff, get_project_facts, list_goals, reconcile_drift, and get_status. The graph profile adds query_graph, shortest_path, and graph_report (13 tools). The full profile exposes all 90 tools, including administrative, external-network, and multi-agent coordination surfaces."
     },
     {
       "question": "Is every feature verified?",

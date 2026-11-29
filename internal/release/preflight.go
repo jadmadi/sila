@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -496,9 +497,27 @@ func checkDocsAndChangelog(repoDir string) CheckResult {
 		hasRef = true
 	}
 
+	hasReadme := false
+	if _, err := os.Stat(filepath.Join(repoDir, "README.md")); err == nil {
+		hasReadme = true
+	}
+
+	if stale := staleVersionClaims(repoDir, targetVer); len(stale) > 0 {
+		return CheckResult{
+			Name:     "Documentation & Changelog Parity",
+			Category: "Documentation & Contracts",
+			Status:   StatusFail,
+			Detail: fmt.Sprintf("README/manifest claim a version other than %s: %s",
+				version.Version, strings.Join(stale, "; ")),
+		}
+	}
+
 	detail := "CHANGELOG.md contains release notes"
 	if hasRef {
 		detail += "; docs/reference.md verified"
+	}
+	if hasReadme {
+		detail += fmt.Sprintf("; README and project.jsonc claim %s", version.Version)
 	}
 
 	return CheckResult{
@@ -508,6 +527,63 @@ func checkDocsAndChangelog(repoDir string) CheckResult {
 		Detail:   detail,
 	}
 }
+
+// staleVersionClaims reports README and manifest version claims that disagree
+// with the release being prepared. A pre-release user reads the README first,
+// so a stale badge or "Sila vX.Y.Z" sentence ships a contradiction with the
+// binary. Goal 553 adds the generated-counts pass; this guard catches the
+// version only, which is the claim that breaks on every cut.
+func staleVersionClaims(repoDir, targetVer string) []string {
+	var stale []string
+	// public/README.md is what a GitHub visitor and an installer read first, so
+	// it is checked alongside the source README.
+	for _, rel := range []string{"README.md", filepath.Join("public", "README.md")} {
+		data, err := os.ReadFile(filepath.Join(repoDir, rel))
+		if err != nil {
+			continue
+		}
+		text := string(data)
+		if m := readmeChangelogBadge.FindStringSubmatch(text); m != nil && m[1] != targetVer {
+			stale = append(stale, fmt.Sprintf("%s changelog badge says %s", rel, m[1]))
+		}
+		if m := releaseBadge.FindStringSubmatch(text); m != nil && m[1] != targetVer {
+			stale = append(stale, fmt.Sprintf("%s release badge says %s", rel, m[1]))
+		}
+		for _, m := range readmeVersionClaim.FindAllStringSubmatch(text, -1) {
+			if m[1] != targetVer {
+				stale = append(stale, fmt.Sprintf("%s claims v%s", rel, m[1]))
+			}
+		}
+		for _, m := range readmeVersionPin.FindAllStringSubmatch(text, -1) {
+			if m[1] != targetVer {
+				stale = append(stale, fmt.Sprintf("%s pins @v%s", rel, m[1]))
+			}
+		}
+	}
+	for _, rel := range []string{"project.jsonc", filepath.Join("public", "project.jsonc")} {
+		data, err := os.ReadFile(filepath.Join(repoDir, rel))
+		if err != nil {
+			continue
+		}
+		if m := jsoncVersion.FindStringSubmatch(string(data)); m != nil && m[1] != targetVer {
+			stale = append(stale, fmt.Sprintf("%s version is %s", rel, m[1]))
+		}
+	}
+	return stale
+}
+
+var (
+	// Changelog badge in the README: .../badge/Changelog-1.2.2-orange
+	readmeChangelogBadge = regexp.MustCompile(`badge/Changelog-([0-9]+\.[0-9]+\.[0-9]+)`)
+	// Release badge in the public README: .../badge/Release-v1.2.2-orange
+	releaseBadge = regexp.MustCompile(`badge/Release-v([0-9]+\.[0-9]+\.[0-9]+)`)
+	// Prose claims such as "Sila v0.17.0" or "in v1.2.2."
+	readmeVersionClaim = regexp.MustCompile(`\b(?:Sila|sila)\s+v(\d+\.\d+\.\d+)\b`)
+	// Install pins such as cmd/sila@v1.2.2
+	readmeVersionPin = regexp.MustCompile(`@v(\d+\.\d+\.\d+)`)
+	// Top-level manifest version field.
+	jsoncVersion = regexp.MustCompile(`(?m)^\s*"version"\s*:\s*"([^"]+)"`)
+)
 
 func checkRemoteReachability(repoDir string, opts PreflightOptions) (CheckResult, bool) {
 	if opts.Offline {

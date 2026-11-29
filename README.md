@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go)](go.mod)
 [![MCP](https://img.shields.io/badge/MCP-Native%20Server-8A2BE2)](docs/mcp.md)
-[![Release](https://img.shields.io/badge/Release-v0.18.2-orange)](https://github.com/jadmadi/sila/releases)
+[![Release](https://img.shields.io/badge/Release-v1.2.2-orange)](https://github.com/jadmadi/sila/releases)
 
 Sila is a single static Go binary that reads the session stores of the AI coding
 tools you already use, normalizes them into one local SQLite store, grounds
@@ -23,7 +23,7 @@ and failed approaches. Sila gives every harness one local, inspectable memory:
 - **Cross-session continuity** — handoffs, active goals, and prior decisions.
 - **Cross-harness ingestion** — read-only loaders for 12 session sources.
 - **Grounded recall** — claims cite files; drift is surfaced, not hidden.
-- **Native MCP** — 90 tools in the full profile, 36 in the continuity profile. The full profile exposes all 90 tools; see the 90-tool MCP reference.
+- **Native MCP** — 90 tools in the full profile, 10 in the default continuity profile and 13 in the graph profile. The full profile exposes all 90 tools; see the 90-tool MCP reference.
 - **Governance** — goals, leases, gates, audits, and task contracts.
 - **Safe restart** — `sila restart` restarts only the local daemon through its Unix socket and pid file.
 - **Local custody** — SQLite on your disk; network commands are opt-in.
@@ -68,7 +68,7 @@ opens every external source read-only and never modifies another tool's data.
 | :--- | :--- |
 | Linux & macOS | `curl -fsSL https://raw.githubusercontent.com/jadmadi/sila/main/install.sh \| sh` |
 | Windows (PowerShell) | `irm https://raw.githubusercontent.com/jadmadi/sila/main/install.ps1 \| iex` |
-| Go toolchain | `go install github.com/jadmadi/sila/cmd/sila@v0.18.2` |
+| Go toolchain | `go install github.com/jadmadi/sila/cmd/sila@v1.2.2` |
 | From source | `git clone https://github.com/jadmadi/sila.git && cd sila && ./build.sh` |
 | Release assets | [GitHub Releases](https://github.com/jadmadi/sila/releases) |
 

@@ -281,6 +281,25 @@ func validateGoalPackage(rootDir string, g *Goal, auditMap map[string]*Goal, seq
 		})
 	}
 
+	// Cleanup contract: a pending goal must state what it will remove again.
+	// Legacy goals predate the section and stay warnings unless strict.
+	if g.Status == "pending" {
+		if data, err := os.ReadFile(filepath.Join(goalDir, "goal.md")); err == nil {
+			if !strings.Contains(string(data), "## Cleanup After Implementation") {
+				sev := "warning"
+				if strictMemory {
+					sev = "error"
+				}
+				diags = append(diags, Diagnostic{
+					Code: "CLEANUP_PLAN_MISSING", Severity: sev, GoalSlug: g.Slug,
+					Path:        filepath.Join("goals", g.Slug, "goal.md"),
+					Message:     "pending goal has no ## Cleanup After Implementation section",
+					Remediation: "Restate it verbatim from the template: workspace artifacts, temp state, and the `sila clean --repo --dry-run` check",
+				})
+			}
+		}
+	}
+
 	// 1. Required files
 	for _, rf := range []struct{ name, rem string }{
 		{"goal.md", "Create goal.md with metadata frontmatter or title"},

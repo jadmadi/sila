@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+- Goal cleanup contract: `sila goals create` emits a `## Cleanup After Implementation` section naming the workspace artifacts, temp state, and `sila clean --repo --dry-run` check a goal must leave behind, and `sila goals validate` reports `CLEANUP_PLAN_MISSING` for pending goals without it (`internal/goals/goals.go`, `internal/goals/validate.go`).
+- Release preflight version guard: `release check` now fails when either README or either manifest disagrees with the release being prepared. It covers the changelog badge, the public release badge, "Sila vX.Y.Z" prose, `go install ...@vX.Y.Z` pins, and both `project.jsonc` versions (`internal/release/preflight.go`).
+
+### Fixed
+- README truth: the changelog badge, the executive-summary version, the SCQA answer line, and the harness list now match the shipped release. The badge and summary claimed v0.17.0, the answer named a `44-tool` continuity profile, and the harness list named eight tools that have no loader (README.md).
+
 ## [1.2.2] - 2026-11-29
 
 ### Changed

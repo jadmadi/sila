@@ -2073,6 +2073,11 @@ func CreateGoal(params CreateGoalParams) (*Goal, error) {
 			b.WriteString("- **Evidence**: embed a `sila/memory-writes/v1` block under `## Memory Writes`, per `memory-protocol-goal-contract`.\n\n")
 		}
 
+		b.WriteString("## Cleanup After Implementation\n")
+		b.WriteString("- **Workspace artifacts**: delete build and cache output created by this goal (`dist/`, `bin/`, `sila`, `.cache/`, coverage and profile dumps, `*.test`) before certification; these are gitignored and must not outlive the work.\n")
+		b.WriteString("- **Temp state**: remove goal-specific temp stores, fixtures, worktrees, and home/XDG sandboxes; no wildcard deletes, remove only what this goal created.\n")
+		b.WriteString("- **Verify**: `sila clean --repo --dry-run` reports nothing attributable to this goal, and `git status` stays clean.\n\n")
+
 		b.WriteString("## Done Condition\n")
 		b.WriteString("1. All tasks in `plan.md` are checked (`- [x]`); unchecked tasks block the `implemented` transition.\n")
 		b.WriteString(fmt.Sprintf("2. Implementation is committed with `(goals/%s/goal.md)` or `[goal: %s]` attribution under a `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` prefix.\n", slug, slug))
