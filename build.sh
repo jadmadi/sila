@@ -250,7 +250,7 @@ if [[ "$RELEASE_ARTIFACT" == "true" || "$CHECK" == "true" ]]; then
         GO_TEST_SKIP=(-skip 'TestAuditReceiptTamperAllFields_OnRecertifiedGoals|TestGoalStateGatingWithTamperedReceipt_OnRecertifiedGoals|TestBuildGlobalBrief')
         echo -e "${YELLOW}Public preflight: skipping private goal-receipt tests.${RESET}"
     fi
-    if ! go test -coverprofile="$COVER_TMP" "${GO_TEST_SKIP[@]}" ./cmd/... ./internal/... >"$TEST_LOG" 2>&1; then
+    if ! go test -p=1 -coverprofile="$COVER_TMP" "${GO_TEST_SKIP[@]}" ./cmd/... ./internal/... >"$TEST_LOG" 2>&1; then
         echo -e "${RED}Error: Test suite failed during release quality preflight.${RESET}" >&2
         cat "$TEST_LOG" >&2
         exit 1

@@ -125,7 +125,8 @@ func TestIngestExportDirectory(t *testing.T) {
 	}
 	defer st.Close()
 
-	if _, err := st.EnsureProject("test-export-proj"); err != nil {
+	proj, err := st.EnsureProject("test-export-proj")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,7 +148,7 @@ func TestIngestExportDirectory(t *testing.T) {
 
 	res, err := IngestExport(st, notionDir, IngestExportOptions{
 		Format:    FormatAuto,
-		ProjectID: "test-export-proj",
+		ProjectID: proj.ID,
 	})
 	if err != nil {
 		t.Fatalf("IngestExport failed on Notion dir: %v", err)
@@ -161,7 +162,7 @@ func TestIngestExportDirectory(t *testing.T) {
 	}
 
 	// Verify documents in store have cleaned titles and links
-	docs, err := st.DocsByProject("test-export-proj", 10)
+	docs, err := st.DocsByProject(proj.ID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,12 +205,70 @@ Here is the welcome body.`
 
 	resGB, err := IngestExport(st, gitbookDir, IngestExportOptions{
 		Format:    FormatAuto,
-		ProjectID: "test-export-proj",
+		ProjectID: proj.ID,
 	})
 	if err != nil {
 		t.Fatalf("IngestExport failed on GitBook dir: %v", err)
 	}
 	if resGB.DetectedFormat != FormatGitBook {
 		t.Errorf("expected detected format 'gitbook', got %q", resGB.DetectedFormat)
+	}
+}
+
+// TestIngestExportLinkedWorktreeProjectIDRoundTrip guards the ingest -> docs
+// round trip from inside a linked worktree, where a bare relative project name
+// resolves to the main repository's project ID. Documents must be stored and
+// queried through the ID returned by EnsureProject rather than the raw selector.
+func TestIngestExportLinkedWorktreeProjectIDRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	wtGitDir := filepath.Join(root, "main-repo", ".git", "worktrees", "wt")
+	if err := os.MkdirAll(wtGitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(root, "linked-wt")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(wt)
+
+	st, err := store.Open(filepath.Join(root, "k.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	proj, err := st.EnsureProject("linked-worktree-proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	exportDir := filepath.Join(root, "export")
+	if err := os.Mkdir(exportDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(exportDir, "notes.md"), []byte("# Notes\nBody."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := IngestExport(st, exportDir, IngestExportOptions{Format: FormatAuto, ProjectID: proj.ID})
+	if err != nil {
+		t.Fatalf("IngestExport in linked worktree: %v", err)
+	}
+	if res.TotalFiles != 1 {
+		t.Errorf("expected 1 file ingested, got %d", res.TotalFiles)
+	}
+
+	docs, err := st.DocsByProject(proj.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) != 1 {
+		t.Fatalf("expected 1 doc for registered project %q in linked worktree, got %d", proj.ID, len(docs))
 	}
 }

@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-11-29
+
+### Fixed
+- Release preflight serialization: run `./build.sh --check` and the public Release workflow with `go test -p=1` so `internal/goals` flock stress tests do not starve on 2-core CI runners (`build.sh`, `.github/workflows/release.yml`).
+- Linked-worktree test hermeticity: `TestIngestExportDirectory` stores and queries export documents through the ID returned by `EnsureProject`, and `TestBuildGlobalBrief` anchors its fixture at the main worktree, fixing pre-push `go test` failures inside disposable `.git/sila-worktrees` (`internal/ingest/doc_formats_test.go`, `internal/salam/salam_test.go`).
+
 ## [1.2.0] - 2026-11-28
 
 ### Upgrade Notes

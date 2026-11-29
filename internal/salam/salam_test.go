@@ -10,6 +10,7 @@ import (
 	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/heal"
 	"github.com/jadmadi/sila/internal/store"
+	"github.com/jadmadi/sila/internal/workspace"
 )
 
 func TestWiringFromPlan(t *testing.T) {
@@ -300,7 +301,15 @@ func TestBuildGlobalBrief(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".agents")); err != nil {
 		t.Skip("host global agent workspace not mounted")
 	}
-	base, err := os.MkdirTemp(".", "salam-global-test-")
+	// Anchor the fixture at the main worktree so a gate run inside
+	// .git/sila-worktrees does not canonicalize these repos to the outer project.
+	baseParent := "."
+	if cwd, err := os.Getwd(); err == nil {
+		if mainRoot, ok := workspace.MainWorktreeRoot(cwd); ok {
+			baseParent = mainRoot
+		}
+	}
+	base, err := os.MkdirTemp(baseParent, "salam-global-test-")
 	if err != nil {
 		t.Fatal(err)
 	}

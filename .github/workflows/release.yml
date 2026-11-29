@@ -30,6 +30,8 @@ jobs:
           git fetch --tags --force
           git describe --tags --always
       - name: Preflight
+        env:
+          GOFLAGS: -p=1
         run: ./build.sh --check --public --no-install
       - name: Build all release assets
         env:
