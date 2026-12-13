@@ -54,6 +54,17 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 		Errors:        []string{},
 	}
 
+	if unknown := validateInstallTools(toolsFlag); len(unknown) > 0 {
+		msg := fmt.Sprintf("unknown --tools value %q; known: %s", unknown[0], knownInstallToolList)
+		res.Errors = append(res.Errors, msg)
+		if jsonOut {
+			emitJSON(res)
+		} else {
+			fmt.Fprintln(os.Stderr, "sila install: "+msg)
+		}
+		os.Exit(2)
+	}
+
 	tools := []string{"all"}
 	if toolsFlag != "" && toolsFlag != "all" {
 		tools = strings.Split(toolsFlag, ",")
@@ -68,6 +79,7 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 	ccExplicit := false
 	cursorExplicit := false
 	museExplicit := false
+	t3Explicit := false
 	var requestedHarnesses []string
 	deployTools := make([]string, 0, len(tools)+2)
 	for _, t := range tools {
@@ -79,6 +91,9 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 			cursorExplicit = true
 			requestedHarnesses = append(requestedHarnesses, "cursor")
 			deployTools = append(deployTools, "cursor")
+		case "t3", "t3-code", "t3code":
+			t3Explicit = true
+			deployTools = append(deployTools, "agents")
 		case "all", "":
 			deployTools = append(deployTools, t)
 		default:
@@ -111,6 +126,20 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 		}
 		os.Exit(1)
 	}
+	t3Detected := onboard.T3Detected()
+	if t3Explicit && !t3Detected {
+		msg := fmt.Sprintf("t3 target requires T3 Code's data directory at %s; install T3 Code first", onboard.T3Home())
+		res.Errors = append(res.Errors, msg)
+		if jsonOut {
+			emitJSON(res)
+		} else {
+			fmt.Fprintln(os.Stderr, "sila install: "+msg)
+		}
+		os.Exit(1)
+	}
+	t3Requested := t3Explicit || (t3Detected && (toolsFlag == "" || strings.EqualFold(strings.TrimSpace(toolsFlag), "all")))
+	detectedHostMCP := toolsFlag == "" || strings.EqualFold(strings.TrimSpace(toolsFlag), "all") ||
+		toolTokenSelected(toolsFlag, "antigravity") || museExplicit || trustHooks
 	ccRequested := ccExplicit || (ccDetected && (toolsFlag == "" || toolsFlag == "all"))
 	ccProjectHooks := shouldProvisionProjectCommandCodeHooks(cwd, ccDetected, ccExplicit, toolsFlag)
 	cursorMCP := !noMCP && shouldProvisionCursorMCP(cwd, cursorExplicit, toolsFlag)
@@ -159,7 +188,12 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 			if cursorMCP {
 				res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "write", Path: ".cursor/mcp.json", Detail: "register sila stdio MCP server (merge-preserving)"})
 			}
-			if home, err := os.UserHomeDir(); err == nil {
+			if t3Requested {
+				if p := onboard.T3SettingsPath(); p != "" {
+					res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "merge", Path: displayInstallPath(p), Detail: "register sila stdio MCP server (continuity profile; merge-preserving; T3 Code detected)"})
+				}
+			}
+			if home, err := os.UserHomeDir(); err == nil && detectedHostMCP {
 				if _, err := os.Stat(filepath.Join(home, ".gemini", "config")); err == nil {
 					res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "write", Path: "~/.gemini/config/mcp_config.json", Detail: "register sila stdio MCP server (merge-preserving; this config dir exists)"})
 				}
@@ -237,10 +271,9 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 			}
 		}
 		res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "write", Path: ".agents/skills/sila/SKILL.md", Detail: "provision the canonical Sila skill; also writes ~/.agents/skills/sila/SKILL.md and harness discovery symlinks"})
-		if !noMCP {
-			home, _ := os.UserHomeDir()
-			for _, mcp := range onboard.MCPProvisionPlanWithOptions(cwd, home, onboard.MCPProvisionOptions{IncludeMuse: museExplicit || trustHooks}) {
-				res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "merge", Path: mcp.Path, Detail: "MCP server sila with env SILA_AGENT=" + mcp.Agent})
+		if !noMCP && (museExplicit || trustHooks) {
+			if _, err := os.Stat(filepath.Join(home, ".config", "muse")); err == nil {
+				res.PreviewPlan = append(res.PreviewPlan, agents.PlannedWrite{Action: "merge", Path: "~/.config/muse/settings.json", Detail: "MCP server sila with env SILA_AGENT=muse"})
 			}
 		}
 		if jsonOut {
@@ -320,7 +353,7 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 		}
 
 		// Antigravity (AGY)
-		if home, err := os.UserHomeDir(); err == nil {
+		if home, err := os.UserHomeDir(); err == nil && detectedHostMCP {
 			geminiDir := filepath.Join(home, ".gemini")
 			agyConfigDir := filepath.Join(geminiDir, "config")
 			if _, err := os.Stat(agyConfigDir); err == nil {
@@ -366,6 +399,15 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 					} else {
 						res.MCPConfigs = append(res.MCPConfigs, "~/.config/muse/settings.json")
 					}
+				}
+			}
+		}
+		if t3Requested {
+			if path := onboard.T3SettingsPath(); path != "" {
+				if err := onboard.RegisterT3MCPServer(path, onboard.SilaCommandPath()); err != nil {
+					res.Errors = append(res.Errors, fmt.Sprintf("t3 mcp: %v", err))
+				} else {
+					res.MCPConfigs = append(res.MCPConfigs, displayInstallPath(path))
 				}
 			}
 		}
@@ -601,12 +643,75 @@ func registerMCPServer(path string) error {
 	return onboard.RegisterMCPServer(path)
 }
 
+const knownInstallToolList = "all, claude, cursor, codex, devin, command-code, codewhale, antigravity, zcode, muse, opencode, mimocode, t3"
+
+// validateInstallTools returns the tokens a caller passed that no install
+// target owns. Unknown values used to be forwarded to the rule compiler and
+// silently ignored, which made a typo look like a successful install.
+func validateInstallTools(toolsFlag string) []string {
+	flag := strings.TrimSpace(toolsFlag)
+	if flag == "" || strings.EqualFold(flag, "all") {
+		return nil
+	}
+	var unknown []string
+	for _, raw := range strings.Split(flag, ",") {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if name == "" {
+			continue
+		}
+		switch name {
+		case "all", "t3", "t3-code", "t3code", "command-code", "commandcode", "command_code":
+			continue
+		}
+		if _, ok := registry.Lookup(name); ok {
+			continue
+		}
+		unknown = append(unknown, raw)
+	}
+	return unknown
+}
+
+// toolTokenSelected reports whether an explicit --tools list names a target.
+func toolTokenSelected(toolsFlag, name string) bool {
+	for _, raw := range strings.Split(toolsFlag, ",") {
+		if strings.EqualFold(strings.TrimSpace(raw), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// displayInstallPath shortens a path under $HOME to ~/... for human output.
+func displayInstallPath(path string) string {
+	if path == "" {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	home = filepath.Clean(home)
+	clean := filepath.Clean(path)
+	if clean == home {
+		return "~"
+	}
+	if strings.HasPrefix(clean, home+string(os.PathSeparator)) {
+		return "~/" + strings.TrimPrefix(clean, home+string(os.PathSeparator))
+	}
+	return path
+}
+
 func shouldProvisionCursorMCP(cwd string, cursorExplicit bool, toolsFlag string) bool {
 	if cursorExplicit {
 		return true
 	}
-	if toolsFlag == "" || toolsFlag == "all" {
+	if toolsFlag == "" || strings.EqualFold(strings.TrimSpace(toolsFlag), "all") {
 		return true
+	}
+	// A T3-only install must not touch a Cursor workspace. Other explicit
+	// lists keep the historical detected-Cursor behaviour.
+	if toolTokenSelected(toolsFlag, "t3") && !toolTokenSelected(toolsFlag, "cursor") {
+		return false
 	}
 	return agents.HasCursorIntegration(cwd)
 }

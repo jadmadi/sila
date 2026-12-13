@@ -18,7 +18,7 @@ type OODVerdict struct {
 }
 
 // EvaluateOOD checks whether a query has any lexical foothold in the project.
-// It fails open on errors or when it exceeds its time budget.
+// It fails open on errors or when it exceeds its time budget (oodTimeBudget).
 func EvaluateOOD(st *store.Store, projectSel, query string, theta float64) OODVerdict {
 	start := time.Now()
 	if st == nil {
@@ -34,7 +34,7 @@ func EvaluateOOD(st *store.Store, projectSel, query string, theta float64) OODVe
 	}
 	missed := 0
 	for _, term := range terms {
-		if time.Since(start) > 10*time.Millisecond {
+		if time.Since(start) > oodTimeBudget {
 			return OODVerdict{}
 		}
 		df, dfErr := st.DocumentFrequency(projectID, term)

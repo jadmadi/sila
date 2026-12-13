@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -390,6 +391,129 @@ func RegisterMCPServer(path string) error {
 		return err
 	}
 	return os.WriteFile(path, append(b, '\n'), 0644)
+}
+
+// T3Home resolves T3 Code's data directory. T3's launcher sets T3CODE_HOME;
+// the documented default is ~/.t3.
+func T3Home() string {
+	if v := strings.TrimSpace(os.Getenv("T3CODE_HOME")); v != "" {
+		return v
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".t3")
+}
+
+// T3SettingsPath returns the environment settings file T3 Code reads on save.
+// It returns "" when the home directory cannot be resolved.
+func T3SettingsPath() string {
+	home := T3Home()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, "userdata", "settings.json")
+}
+
+// T3Detected reports whether T3 Code has a data directory on this machine.
+func T3Detected() bool {
+	home := T3Home()
+	if home == "" {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(home, "userdata"))
+	return err == nil && fi.IsDir()
+}
+
+// SilaCommandPath resolves the binary T3 should launch for the MCP server.
+// Prefer the installed PATH entry so T3 does not pin a temporary `go run`
+// binary that disappears after the install command exits.
+func SilaCommandPath() string {
+	if p, err := exec.LookPath("sila"); err == nil {
+		return p
+	}
+	if p, err := os.Executable(); err == nil {
+		return p
+	}
+	return "sila"
+}
+
+// RegisterT3MCPServer merges the sila stdio MCP server into T3 Code's
+// environment settings. It preserves every foreign key and server entry,
+// fills only a missing command or args, and writes atomically so a running
+// T3 server never reads a half-written file.
+func RegisterT3MCPServer(path, command string) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("T3 settings path is empty; set T3CODE_HOME or install T3 Code")
+	}
+	if strings.TrimSpace(command) == "" {
+		command = "sila"
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+
+	data, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return fmt.Errorf("existing T3 settings at %s is unreadable (%v); fix its permissions, then re-run install", path, readErr)
+	}
+	existing := map[string]any{}
+	if readErr == nil {
+		if err := json.Unmarshal(data, &existing); err != nil {
+			return fmt.Errorf("existing T3 settings at %s is not valid JSON (%v); fix or remove the file, then re-run install", path, err)
+		}
+	}
+
+	servers, ok := existing["mcpServers"].(map[string]any)
+	if !ok {
+		if existing["mcpServers"] != nil {
+			return fmt.Errorf("existing T3 settings at %s has a non-object mcpServers member; fix the file, then re-run install", path)
+		}
+		servers = map[string]any{}
+	}
+	entry, _ := servers["sila"].(map[string]any)
+	if entry == nil {
+		entry = map[string]any{}
+	}
+	if existingCommand, _ := entry["command"].(string); strings.TrimSpace(existingCommand) == "" {
+		entry["command"] = command
+	}
+	if _, ok := entry["args"].([]any); !ok {
+		entry["args"] = []any{"mcp", "--profile=continuity"}
+	}
+	servers["sila"] = entry
+	existing["mcpServers"] = servers
+
+	b, err := json.MarshalIndent(existing, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+
+	mode := os.FileMode(0644)
+	if fi, statErr := os.Stat(path); statErr == nil {
+		mode = fi.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(dir, ".settings.json.sila-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 // RegisterZedMCPServer merges the sila stdio MCP server registration into Zed's settings JSON config under context_servers.

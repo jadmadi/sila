@@ -491,6 +491,18 @@ func checkDocsAndChangelog(repoDir string) CheckResult {
 		}
 	}
 
+	// A source build reports "dev". The README describes the last tagged
+	// release, so comparing it against "dev" is not a documentation defect and
+	// must not fail the dirty-tree preflight.
+	if targetVer == "" || targetVer == "dev" || strings.HasPrefix(targetVer, "dev+") {
+		return CheckResult{
+			Name:     "Documentation & Changelog Parity",
+			Category: "Documentation & Contracts",
+			Status:   StatusPass,
+			Detail:   "Development build; README version claims are enforced only for tagged releases",
+		}
+	}
+
 	refPath := filepath.Join(repoDir, "docs", "reference.md")
 	hasRef := false
 	if _, err := os.Stat(refPath); err == nil {

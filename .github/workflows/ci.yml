@@ -16,16 +16,16 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -36,19 +36,21 @@ jobs:
       - name: Race tests
         run: |
           # internal/store migration tests are IO-heavy and serialize on SQLite;
-          # the non-race build-preflight job runs them. Keep race coverage for
-          # the rest of the module.
-          go test -race -short -timeout=20m $(go list ./... | grep -v '/internal/store$')
+          # the non-race build-preflight job runs them. Run internal/goals with
+          # -p=1 so 2-core CI runners do not starve flock stress tests under -race,
+          # and run remaining packages with -p=2 so the job finishes well within budget.
+          go test -race -short -p=1 -timeout=20m ./internal/goals
+          go test -race -short -p=2 -timeout=20m $(go list ./... | grep -vE '/internal/(store|goals)$')
 
   build:
     name: build preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -60,8 +62,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -73,10 +75,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true

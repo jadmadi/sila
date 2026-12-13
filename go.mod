@@ -1,12 +1,12 @@
 module github.com/jadmadi/sila
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/klauspost/compress v1.20.5
 	github.com/mattn/go-isatty v0.0.24
 	golang.org/x/term v0.48.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
