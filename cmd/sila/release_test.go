@@ -73,6 +73,83 @@ func TestReleaseCommands(t *testing.T) {
 	}
 }
 
+func TestReleaseCheck_SoakIsAdvisoryWatch(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	repo := t.TempDir()
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	runGit := func(commitDate string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		env := append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.test",
+		)
+		if commitDate != "" {
+			env = append(env, "GIT_AUTHOR_DATE="+commitDate, "GIT_COMMITTER_DATE="+commitDate)
+		}
+		cmd.Env = env
+		if out, gitErr := cmd.CombinedOutput(); gitErr != nil {
+			t.Fatalf("git %v: %v\n%s", args, gitErr, out)
+		}
+	}
+
+	const baseISO = "2026-12-01T12:00:00Z"
+	runGit(baseISO, "init", "-q")
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module github.com/jadmadi/sila\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(baseISO, "add", ".")
+	runGit(baseISO, "commit", "-q", "-m", "chore: initial baseline")
+	runGit(baseISO, "tag", "-a", "v1.0.0", "-m", "Release v1.0.0")
+
+	// Add an unsoaked runtime feature commit and prepare release v1.1.0.
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package main\n\nfunc WatchMode() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "CHANGELOG.md"), []byte("# Changelog\n\n## [1.1.0] - 2026-12-13\n\n### Added\n- Watch mode\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ui := render.New(os.Stdout, true)
+	snapPath := filepath.Join(repo, "contracts", "mcp-v1.json")
+	_ = captureStdout(t, func() {
+		runRelease(ui, false, false, snapPath, false, false, false, []string{"snapshot"})
+	})
+	runGit("", "add", ".")
+	runGit("", "commit", "-q", "-m", "feat: add watch mode")
+	runGit("", "tag", "-a", "v1.1.0", "-m", "Release v1.1.0")
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SILA_SKIP_SOAK", "")
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+
+	prevVer := getReleaseVersionForTest()
+	setReleaseVersionForTest("v1.1.0")
+	t.Cleanup(func() { setReleaseVersionForTest(prevVer) })
+
+	res, checkErr := releaseCheck()
+	if checkErr != nil {
+		t.Fatalf("expected releaseCheck to pass with soak as advisory watch, got error: %v", checkErr)
+	}
+	if !res.Ready {
+		t.Fatalf("expected Ready=true, got %+v", res)
+	}
+	if res.SoakState != "SOAKING" || res.SoakWarning == "" {
+		t.Fatalf("expected advisory SOAKING state and warning, got state=%q warning=%q", res.SoakState, res.SoakWarning)
+	}
+}
+
 func TestBuildReleasePreflightFailurePropagation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping build.sh integration test in short mode")

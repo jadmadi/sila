@@ -714,27 +714,12 @@ func checkLocalSoak(repoDir string, opts PreflightOptions) CheckResult {
 			Status:   StatusPass,
 			Detail:   soak.Summary,
 		}
-	case SoakInProgress:
-		status := StatusWarn
-		if opts.Strict {
-			status = StatusFail
-		}
+	case SoakInProgress, SoakNeedsDebug:
 		return CheckResult{
 			Name:     "3-Day Local Soak & Telemetry",
 			Category: "Lifecycle & Dogfood Soak",
-			Status:   status,
-			Detail:   soak.Summary,
-		}
-	case SoakNeedsDebug:
-		status := StatusFail
-		if opts.AllowDirty && !opts.Strict {
-			status = StatusWarn
-		}
-		return CheckResult{
-			Name:     "3-Day Local Soak & Telemetry",
-			Category: "Lifecycle & Dogfood Soak",
-			Status:   status,
-			Detail:   soak.Summary,
+			Status:   StatusWarn,
+			Detail:   "Soak watch (advisory): " + soak.Summary,
 		}
 	default:
 		return CheckResult{
