@@ -64,6 +64,7 @@ type SoakToolFailure struct {
 type SoakOptions struct {
 	RepoDir       string
 	BaseTag       string
+	ExcludeTag    string
 	BaseTime      time.Time
 	DBPath        string
 	Now           time.Time
@@ -133,8 +134,9 @@ func EvaluateSoak(opts SoakOptions) SoakReport {
 
 	baseTag := opts.BaseTag
 	if baseTag == "" {
-		baseTag = latestPublishedTag(repoDir)
+		baseTag = latestPublishedTagExcluding(repoDir, opts.ExcludeTag)
 	}
+	missingTagBaseline := baseTag == "" && hasReleasedChangelogSection(repoDir)
 	tagTime := tagCommitTime(repoDir, baseTag)
 	if tagTime.IsZero() && !opts.BaseTime.IsZero() {
 		tagTime = opts.BaseTime
@@ -165,6 +167,10 @@ func EvaluateSoak(opts SoakOptions) SoakReport {
 
 	if len(report.FeatureLedger) == 0 {
 		report.Summary = fmt.Sprintf("No unreleased feature commits or goal certifications since %s.", nonEmptyTag(baseTag))
+		if missingTagBaseline {
+			report.Summary += " (No local release tags found; run 'git fetch --tags origin' to restore release tag baseline.)"
+			report.DailyChecklist = append(report.DailyChecklist, "Restore local release tags: git fetch --tags origin")
+		}
 		return report
 	}
 
@@ -288,6 +294,10 @@ func EvaluateSoak(opts SoakOptions) SoakReport {
 		}
 	}
 
+	if missingTagBaseline {
+		report.DailyChecklist = append([]string{"Restore local release tags: git fetch --tags origin (no local v* tags found)"}, report.DailyChecklist...)
+	}
+
 	return report
 }
 
@@ -318,10 +328,18 @@ func harnessIdentity(agent, source string) string {
 }
 
 func latestPublishedTag(repoDir string) string {
-	return latestTagIn(repoDir)
+	return latestTagInExcluding(repoDir, "")
+}
+
+func latestPublishedTagExcluding(repoDir, excludeTag string) string {
+	return latestTagInExcluding(repoDir, strings.TrimSpace(excludeTag))
 }
 
 func latestTagIn(repoDir string) string {
+	return latestTagInExcluding(repoDir, "")
+}
+
+func latestTagInExcluding(repoDir, excludeTag string) string {
 	cmd := exec.Command("git", "tag", "-l", "v*", "--sort=-v:refname")
 	if repoDir != "" {
 		cmd.Dir = repoDir
@@ -331,11 +349,28 @@ func latestTagIn(repoDir string) string {
 		return ""
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		if line = strings.TrimSpace(line); line != "" && line != excludeTag {
 			return line
 		}
 	}
 	return ""
+}
+
+func hasReleasedChangelogSection(repoDir string) bool {
+	if repoDir == "" {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(repoDir, "CHANGELOG.md"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "## [") && !strings.HasPrefix(strings.ToLower(line), "## [unreleased]") {
+			return true
+		}
+	}
+	return false
 }
 
 func nonEmptyTag(tag string) string {

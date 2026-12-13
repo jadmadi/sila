@@ -226,7 +226,7 @@ func releaseCheck() (releaseCheckResult, error) {
 		return result, fmt.Errorf("breaking MCP contract changes: %s", strings.Join(result.ContractChanges, "; "))
 	}
 	if os.Getenv("SILA_SKIP_SOAK") != "1" {
-		soak := release.EvaluateSoak(release.SoakOptions{})
+		soak := release.EvaluateSoak(release.SoakOptions{ExcludeTag: version.Version})
 		if soak.State == release.SoakNeedsDebug || soak.State == release.SoakInProgress {
 			return result, fmt.Errorf("3-day local soak incomplete (%s): %s", soak.State, soak.Summary)
 		}

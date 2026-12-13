@@ -208,10 +208,14 @@ func TestRenderStatusTerminal(t *testing.T) {
 
 func TestApplySoakVerdict_NoPublicExportStep(t *testing.T) {
 	base := ReleaseVerdictInfo{
-		Code:        "READY_TO_RELEASE",
-		Verdict:     "READY TO RELEASE",
-		Summary:     "Ready",
-		ActionSteps: []string{"Push release tag to origin remote"},
+		Code:    "READY_TO_RELEASE",
+		Verdict: "READY TO RELEASE",
+		Summary: "Ready",
+		ActionSteps: []string{
+			"Run preflight quality scorecard: 'sila release preflight'",
+			"Cut annotated release tag: git tag -a v1.3.0 -m \"release: v1.3.0\"",
+			"Push release tag to origin remote",
+		},
 	}
 	soak := SoakReport{
 		State:              SoakReady,
@@ -224,7 +228,11 @@ func TestApplySoakVerdict_NoPublicExportStep(t *testing.T) {
 	if strings.Contains(joined, "public-export") || strings.Contains(joined, "sila release export") {
 		t.Fatalf("unexpected legacy public-export action step:\n%s", joined)
 	}
-	if !strings.Contains(joined, "abc1234") {
-		t.Fatalf("expected ready train commit abc1234 in action steps:\n%s", joined)
+	wantTag := "Cut annotated release tag: git tag -a v1.3.0 abc1234 -m \"release: v1.3.0\""
+	if !strings.Contains(joined, wantTag) {
+		t.Fatalf("expected pinned tag command %q in action steps:\n%s", wantTag, joined)
+	}
+	if strings.Count(joined, "git tag -a") != 1 {
+		t.Fatalf("expected exactly one git tag instruction, got:\n%s", joined)
 	}
 }
