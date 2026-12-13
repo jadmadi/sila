@@ -69,8 +69,10 @@ The environment MCP registry is in T3 Code's `main` branch and is not in the
 released `v0.1.13` settings schema:
 
 - `v0.1.13`: T3 ignores `mcpServers` in `settings.json` and drops it when it
-  rewrites the file. OpenCode and Codex still get Sila from their own configs.
-  The T3 thread loader works for every provider, including Grok.
+  rewrites the file, so `sila install --tools=t3` alone does not configure
+  Codex or OpenCode on a fresh install. Run `sila connect add codex` and
+  `sila connect add opencode` so those providers load Sila from their own
+  configs. The T3 thread loader works for every provider, including Grok.
 - Newer builds with the environment registry: `sila install --tools=t3` reaches
   Claude, Codex, Grok Build, OpenCode, and ACP agents from one entry.
 

@@ -1,11 +1,16 @@
 package loaders
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
 	"time"
 )
+
+type t3Querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
 
 // t3ThreadMeta is the per-thread attribution every message row inherits.
 // T3 stores the worktree on the thread and the working directory on the
@@ -49,8 +54,8 @@ func ensureT3Schema(db *sql.DB) error {
 
 // t3Threads loads thread attribution once. Subagent threads are marked so the
 // message scan can skip them, matching T3's own message-search index.
-func t3Threads(db *sql.DB) (map[string]t3ThreadMeta, error) {
-	rows, err := db.Query(`
+func t3Threads(q t3Querier) (map[string]t3ThreadMeta, error) {
+	rows, err := q.Query(`
 		SELECT t.thread_id,
 		       p.workspace_root,
 		       COALESCE(CASE WHEN json_valid(t.payload_json)
@@ -109,12 +114,21 @@ func loadT3(path string, _ *string, watermark string) ([]Message, string, error)
 	if err := ensureT3Schema(db); err != nil {
 		return nil, watermark, err
 	}
-	threads, err := t3Threads(db)
+	tx, err := db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, watermark, err
 	}
+	defer tx.Rollback()
 
-	rows, err := db.Query(`
+	threads, err := t3Threads(tx)
+	if err != nil {
+		return nil, watermark, err
+	}
+	return loadT3Messages(tx, path, watermark, threads)
+}
+
+func loadT3Messages(q t3Querier, path, watermark string, threads map[string]t3ThreadMeta) ([]Message, string, error) {
+	rows, err := q.Query(`
 		SELECT m.thread_id, m.message_id, m.role, m.created_at, m.updated_at,
 		       COALESCE(CASE WHEN json_valid(m.payload_json)
 		                     THEN json_extract(m.payload_json, '$.text') END, '')

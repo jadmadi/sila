@@ -226,3 +226,140 @@ func TestT3BuildLoaderMissingSource(t *testing.T) {
 		t.Fatalf("BuildLoader missing path = %v, want errMissingDB", err)
 	}
 }
+
+func TestT3LoaderSnapshotTransaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "statev2.sqlite")
+	rw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rw.Close()
+
+	_, err = rw.Exec(`
+		PRAGMA journal_mode=WAL;
+		CREATE TABLE projection_projects(
+			project_id TEXT PRIMARY KEY,
+			workspace_root TEXT NOT NULL,
+			deleted_at TEXT
+		);
+		CREATE TABLE orchestration_v2_projection_threads(
+			thread_id TEXT PRIMARY KEY,
+			project_id TEXT NOT NULL,
+			title TEXT,
+			payload_json TEXT,
+			created_at TEXT,
+			updated_at TEXT,
+			archived_at TEXT,
+			deleted_at TEXT
+		);
+		CREATE TABLE orchestration_v2_projection_messages(
+			message_id TEXT PRIMARY KEY,
+			thread_id TEXT NOT NULL,
+			role TEXT NOT NULL,
+			streaming INTEGER NOT NULL,
+			created_at TEXT,
+			updated_at TEXT,
+			payload_json TEXT
+		);
+		CREATE TABLE orchestration_v2_projection_provider_sessions(
+			provider_session_id TEXT PRIMARY KEY,
+			thread_id TEXT,
+			updated_at TEXT,
+			payload_json TEXT
+		);
+		INSERT INTO projection_projects VALUES ('p-main', '/repo/main', NULL);
+		INSERT INTO orchestration_v2_projection_threads VALUES
+			('t-a', 'p-main', 'Thread A', '{}', '2026-12-02T10:00:00.000Z', '2026-12-02T10:00:01.000Z', NULL, NULL);
+		INSERT INTO orchestration_v2_projection_messages VALUES
+			('m-a1', 't-a', 'user', 0, '2026-12-02T10:00:01.000Z', '2026-12-02T10:00:01.000Z', '{"text":"msg A/01"}');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := openReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	tx, err := ro.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	threads, err := t3Threads(tx)
+	if err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+
+	// Simulate a concurrent T3 write committing a new thread B (msg B/02) and
+	// a later message on thread A (msg A/03) between t3Threads and message scan.
+	_, err = rw.Exec(`
+		INSERT INTO orchestration_v2_projection_threads VALUES
+			('t-b', 'p-main', 'Thread B', '{}', '2026-12-02T10:00:02.000Z', '2026-12-02T10:00:02.000Z', NULL, NULL);
+		INSERT INTO orchestration_v2_projection_messages VALUES
+			('m-b2', 't-b', 'user', 0, '2026-12-02T10:00:02.000Z', '2026-12-02T10:00:02.000Z', '{"text":"msg B/02"}'),
+			('m-a3', 't-a', 'assistant', 0, '2026-12-02T10:00:03.000Z', '2026-12-02T10:00:03.000Z', '{"text":"msg A/03"}');
+	`)
+	if err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+
+	msgs, wm, err := loadT3Messages(tx, path, "", threads)
+	tx.Rollback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Content != "msg A/01" {
+		t.Fatalf("snapshot read = %+v, want only msg A/01 from pre-commit snapshot", msgs)
+	}
+	if wm != "2026-12-02T10:00:01.000Z" {
+		t.Fatalf("watermark = %q, want 2026-12-02T10:00:01.000Z (must not advance past B/02)", wm)
+	}
+
+	// Next incremental scan sees both B/02 and A/03 and advances watermark to 03.
+	nextMsgs, nextWM, err := NewT3Loader(path).Load(wm, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, m := range nextMsgs {
+		seen[m.Content] = true
+	}
+	if !seen["msg B/02"] || !seen["msg A/03"] {
+		t.Fatalf("incremental scan missed concurrent messages: %+v", nextMsgs)
+	}
+	if nextWM != "2026-12-02T10:00:03.000Z" {
+		t.Fatalf("next watermark = %q, want 2026-12-02T10:00:03.000Z", nextWM)
+	}
+}
+
+func TestT3LoaderMissingMessagesTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "statev2.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+		CREATE TABLE projection_projects(project_id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL, deleted_at TEXT);
+		CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, deleted_at TEXT);
+		CREATE TABLE orchestration_v2_projection_provider_sessions(provider_session_id TEXT PRIMARY KEY, thread_id TEXT);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const priorWM = "2026-12-02T10:00:01.000Z"
+	msgs, wm, err := loadT3(path, nil, priorWM)
+	if err == nil || !strings.Contains(err.Error(), "schema not recognized") {
+		t.Fatalf("expected schema error for missing messages table, got %v", err)
+	}
+	if len(msgs) != 0 {
+		t.Fatalf("expected no messages on schema error, got %+v", msgs)
+	}
+	if wm != priorWM {
+		t.Fatalf("watermark changed on error: got %q, want %q", wm, priorWM)
+	}
+}

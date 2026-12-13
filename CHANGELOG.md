@@ -8,6 +8,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
+- T3 Code integration: add `sila install --tools=t3` MCP provisioning, `sila ingest t3` thread-store ingestion, `sila doctor` T3 diagnostics, and setup documentation (`docs/t3-code.md`, `internal/loaders/t3.go`, `cmd/sila/doctor_t3.go`).
 - Goal cleanup contract: `sila goals create` emits a `## Cleanup After Implementation` section naming the workspace artifacts, temp state, and `sila clean --repo --dry-run` check a goal must leave behind, and `sila goals validate` reports `CLEANUP_PLAN_MISSING` for pending goals without it (`internal/goals/goals.go`, `internal/goals/validate.go`).
 - Release preflight version guard: `release check` now fails when either README or either manifest disagrees with the release being prepared. It covers the changelog badge, the public release badge, "Sila vX.Y.Z" prose, `go install ...@vX.Y.Z` pins, and both `project.jsonc` versions (`internal/release/preflight.go`).
 
