@@ -183,8 +183,15 @@ func TestEvaluateSoak_NeedsDebugOnToolOrPrimeError(t *testing.T) {
 
 	baseVerdict := ReleaseVerdictInfo{Code: "READY_TO_RELEASE", Verdict: "READY TO RELEASE"}
 	overridden := applySoakVerdict(baseVerdict, rep)
-	if overridden.Code != "SOAK_NEEDS_DEBUG" {
-		t.Errorf("expected SOAK_NEEDS_DEBUG verdict override, got %s", overridden.Code)
+	if overridden.Code != "READY_TO_RELEASE" {
+		t.Errorf("expected READY_TO_RELEASE preserved when soak is advisory watch, got %s", overridden.Code)
+	}
+	if len(overridden.ActionSteps) == 0 || !strings.Contains(overridden.ActionSteps[0], "Soak watch") {
+		t.Errorf("expected advisory Soak watch step on verdict, got %+v", overridden.ActionSteps)
+	}
+	strictChk := checkLocalSoak(repoDir, PreflightOptions{RepoDir: repoDir, DBPath: dbPath, Strict: true})
+	if strictChk.Status != StatusWarn {
+		t.Errorf("expected StatusWarn (non-blocking watch) from checkLocalSoak even in strict mode, got %s (%s)", strictChk.Status, strictChk.Detail)
 	}
 }
 

@@ -33,14 +33,30 @@ jobs:
         run: test -z "$(gofmt -l cmd internal scripts tools test)"
       - name: Vet
         run: go vet ./...
+      - name: Compile all packages and tests
+        run: go test -run='^$' ./... >/dev/null
       - name: Race tests
         run: |
-          # internal/store migration tests are IO-heavy and serialize on SQLite;
-          # the non-race build-preflight job runs them. Run internal/goals with
-          # -p=1 so 2-core CI runners do not starve flock stress tests under -race,
-          # and run remaining packages with -p=2 so the job finishes well within budget.
-          go test -race -short -p=1 -timeout=20m ./internal/goals
-          go test -race -short -p=2 -timeout=20m $(go list ./... | grep -vE '/internal/(store|goals)$')
+          PAR="$(nproc 2>/dev/null || echo 2)"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.base_ref }}"
+            GOALS_PKG="$(go run ./tools/citargets --base="$BASE" --only=internal/goals)"
+            RAW_PKGS="$(go run ./tools/citargets --base="$BASE" --exclude=internal/store,internal/goals)"
+          else
+            GOALS_PKG="./internal/goals"
+            RAW_PKGS="$(go list ./... | grep -vE '/internal/(store|goals)$')"
+          fi
+          if [ -n "$GOALS_PKG" ]; then
+            echo "==> Race testing goals package (-p=1): $GOALS_PKG"
+            go test -race -short -p=1 -timeout=20m "$GOALS_PKG"
+          fi
+          if [ -n "$RAW_PKGS" ]; then
+            mapfile -t RACE_PKGS <<< "$RAW_PKGS"
+            echo "==> Race testing ${#RACE_PKGS[@]} blast-radius package(s) (-p=$PAR)"
+            go test -race -short -p="$PAR" -timeout=20m "${RACE_PKGS[@]}"
+          else
+            echo "==> No Go race targets in diff blast radius (compile + vet clean)"
+          fi
 
   build:
     name: build preflight

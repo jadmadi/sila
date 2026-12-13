@@ -17,7 +17,7 @@ import (
 
 // Default timeouts and thresholds for claim locking and staleness heuristics.
 const (
-	DefaultLockAcquisitionTimeout = 2 * time.Second
+	DefaultLockAcquisitionTimeout = 5 * time.Second
 	LockStaleThreshold            = 10 * time.Second
 	DefaultClaimInactivityTimeout = 2 * time.Hour
 )

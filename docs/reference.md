@@ -2161,9 +2161,12 @@ by another session. A session can bind one goal; moving it requires `--force`.
   an explicit message before any file is written, so every new goal can bind a
   content verification. `sila goals claim` warns when an existing goal has no
   `Files To Touch` and reports `files_to_touch_missing` in its JSON payload.
-- **Soak Gate Integrity (`sila release status` / `preflight`)**:
-  The 72-hour soak also requires 3 distinct active days, at least 20 live
-  events, and at least 2 harnesses. A missing release tag falls back to the
+- **Soak Watch Telemetry (`sila release status` / `preflight` / `check`)**:
+  The 72-hour soak tracks 3 distinct active days, at least 20 live
+  events, and at least 2 harnesses as an advisory quality watch rather than a
+  hard release blocker (`sila release status` keeps `READY_TO_RELEASE` with a
+  soak watch note, `sila release preflight` emits `WARN`, and `sila release check`
+  records `soak_state` / `soak_warning` without failing). A missing release tag falls back to the
   published release time, so a re-rooted history still counts commits, and
   feature commits without goal attribution still enter the soak ledger.
   Each runtime feature tracks its own independent 72h / 3-active-day timer from

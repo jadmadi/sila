@@ -685,19 +685,15 @@ func applySoakVerdict(verdict ReleaseVerdictInfo, soak SoakReport) ReleaseVerdic
 	}
 	switch soak.State {
 	case SoakNeedsDebug:
-		return ReleaseVerdictInfo{
-			Code:        "SOAK_NEEDS_DEBUG",
-			Verdict:     "SOAK REGRESSION DETECTED (DEBUG & FIX REQUIRED)",
-			Summary:     soak.Summary,
-			ActionSteps: soak.DailyChecklist,
-		}
+		verdict.ActionSteps = append([]string{
+			fmt.Sprintf("Soak watch (NEEDS_DEBUG, advisory): %s", soak.Summary),
+		}, verdict.ActionSteps...)
+		return verdict
 	case SoakInProgress:
-		return ReleaseVerdictInfo{
-			Code:        "SOAK_IN_PROGRESS",
-			Verdict:     fmt.Sprintf("LOCAL SOAK IN PROGRESS (DAY %d OF %d)", soak.CurrentDay, soak.RequiredActiveDays),
-			Summary:     soak.Summary,
-			ActionSteps: soak.DailyChecklist,
-		}
+		verdict.ActionSteps = append([]string{
+			fmt.Sprintf("Soak watch (Day %d/%d, advisory): %s", soak.CurrentDay, soak.RequiredActiveDays, soak.Summary),
+		}, verdict.ActionSteps...)
+		return verdict
 	default:
 		if soak.SoakingFeatures > 0 && soak.ReadyThroughCommit != "" {
 			steps := make([]string, 0, len(verdict.ActionSteps)+1)

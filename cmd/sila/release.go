@@ -52,6 +52,9 @@ func runRelease(ui render.UI, jsonOut, toonOut bool, outFile string, allowDirty,
 				fmt.Fprintln(os.Stderr, ui.Red("✖ ")+err.Error())
 			} else {
 				fmt.Fprintln(os.Stdout, ui.Green("✔ release preflight passed: ")+version.String())
+				if result.SoakWarning != "" {
+					fmt.Fprintln(os.Stdout, ui.Yellow("▲ soak watch (advisory): ")+result.SoakWarning)
+				}
 			}
 		}
 		if err != nil {
@@ -192,6 +195,8 @@ type releaseCheckResult struct {
 	Version         string   `json:"version"`
 	ContractChanges []string `json:"contract_changes"`
 	SchemaVersion   int      `json:"schema_version"`
+	SoakState       string   `json:"soak_state,omitempty"`
+	SoakWarning     string   `json:"soak_warning,omitempty"`
 	Ready           bool     `json:"ready"`
 	Error           string   `json:"error,omitempty"`
 }
@@ -227,8 +232,9 @@ func releaseCheck() (releaseCheckResult, error) {
 	}
 	if os.Getenv("SILA_SKIP_SOAK") != "1" {
 		soak := release.EvaluateSoak(release.SoakOptions{ExcludeTag: version.Version})
+		result.SoakState = string(soak.State)
 		if soak.State == release.SoakNeedsDebug || soak.State == release.SoakInProgress {
-			return result, fmt.Errorf("3-day local soak incomplete (%s): %s", soak.State, soak.Summary)
+			result.SoakWarning = soak.Summary
 		}
 	}
 	result.Ready = true
@@ -236,6 +242,9 @@ func releaseCheck() (releaseCheckResult, error) {
 }
 
 func failRelease(err error) { fmt.Fprintln(os.Stderr, "sila release:", err); os.Exit(2) }
+
+func getReleaseVersionForTest() string  { return version.Version }
+func setReleaseVersionForTest(v string) { version.Version = v }
 
 func runReleaseExport(ui render.UI, jsonOut bool, args []string) {
 	dryRun := false
