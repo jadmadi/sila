@@ -521,6 +521,30 @@ func TestEvaluateSoak_CandidateTagExcludedDuringValidation(t *testing.T) {
 	if postPub.State != SoakUpToDate {
 		t.Fatalf("expected UP_TO_DATE after v1.1.0 is the published baseline, got %s", postPub.State)
 	}
+
+	// Even if a higher descendant tag v2.0.0 exists on a later commit, checking
+	// out v1.1.0 and validating v1.1.0 must still select ancestor v1.0.0.
+	laterTime := now.Add(time.Hour)
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n\nfunc NewFeature() {}\nfunc V2() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(laterTime, "add", ".")
+	runGit(laterTime, "commit", "-q", "-m", "feat!: major v2 change")
+	runGit(laterTime, "tag", "-a", "v2.0.0", "-m", "Release v2.0.0")
+	runGit(time.Time{}, "checkout", "-q", "v1.1.0")
+
+	descReport := EvaluateSoak(SoakOptions{
+		RepoDir:    repo,
+		DBPath:     filepath.Join(t.TempDir(), "sila-desc.db"),
+		ExcludeTag: "v1.1.0",
+		Now:        now,
+	})
+	if descReport.BaseTag != "v1.0.0" {
+		t.Fatalf("descendant-present BaseTag = %q, want ancestor v1.0.0", descReport.BaseTag)
+	}
+	if descReport.State != SoakInProgress {
+		t.Fatalf("expected SOAKING against ancestor v1.0.0 even when descendant v2.0.0 exists, got %s", descReport.State)
+	}
 }
 
 func TestEvaluateSoak_PerFeatureIndependentTimers(t *testing.T) {

@@ -340,7 +340,19 @@ func latestTagIn(repoDir string) string {
 }
 
 func latestTagInExcluding(repoDir, excludeTag string) string {
-	cmd := exec.Command("git", "tag", "-l", "v*", "--sort=-v:refname")
+	args := []string{"tag", "-l", "v*", "--sort=-v:refname"}
+	candCommit := ""
+	if excludeTag != "" {
+		candRef := "HEAD"
+		if refExists(repoDir, excludeTag) {
+			candRef = excludeTag
+		}
+		candCommit = resolveCommitSHA(repoDir, candRef)
+		if candCommit != "" {
+			args = append(args, "--merged", candRef)
+		}
+	}
+	cmd := exec.Command("git", args...)
 	if repoDir != "" {
 		cmd.Dir = repoDir
 	}
@@ -349,11 +361,31 @@ func latestTagInExcluding(repoDir, excludeTag string) string {
 		return ""
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line = strings.TrimSpace(line); line != "" && line != excludeTag {
-			return line
+		line = strings.TrimSpace(line)
+		if line == "" || line == excludeTag {
+			continue
 		}
+		if candCommit != "" && resolveCommitSHA(repoDir, line) == candCommit {
+			continue
+		}
+		return line
 	}
 	return ""
+}
+
+func resolveCommitSHA(repoDir, ref string) string {
+	if ref == "" {
+		return ""
+	}
+	cmd := exec.Command("git", "rev-parse", "--verify", ref+"^{commit}")
+	if repoDir != "" {
+		cmd.Dir = repoDir
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func hasReleasedChangelogSection(repoDir string) bool {
