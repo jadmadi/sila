@@ -195,6 +195,7 @@ func runDoctorWithStale(ui render.UI, dbPath, project string, repair, dryRun, js
 	appendFileRefDriftDoctorCheck(rep, st, project, cwd)
 	recallGateDoctorCheck(rep, targetDir)
 	appendImportManifestDoctorCheck(rep, cwd)
+	appendT3DoctorCheck(rep)
 
 	if jsonOut {
 		emitJSON(rep)

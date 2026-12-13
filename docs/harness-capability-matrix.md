@@ -13,6 +13,28 @@ invented.
 | Native shell hooks | Claude Code, Cursor, Codex, Devin, Command Code, Codewhale, Antigravity, ZCode, Muse | Core receives normalized hook events and replies in the harness's output schema |
 | In-process plugin API | OpenCode, MiMoCode | One shared bridge plugin emits normalized events to `sila hook`; policy stays in core |
 | Commit only | Git | `sila gate` pre-commit/pre-push is the universal chokepoint |
+| Control-plane MCP | T3 Code | The control plane injects the Sila MCP server into its provider sessions, and a read-only loader ingests T3's thread store; T3 has no agent lifecycle hooks |
+
+## Control-plane adapters
+
+| Control plane | MCP registration | Thread store | Lifecycle hooks | Provider notes |
+|---|---|---|---|---|
+| **T3 Code** | `~/.t3/userdata/settings.json` under `mcpServers`; `T3CODE_HOME` overrides `~/.t3` | `~/.t3/userdata/statev2.sqlite` | **none** | Claude, Codex, Grok Build, OpenCode, and ACP agents receive MCP servers; Muse Code and Pi do not support MCP injection yet |
+
+T3 Code is a control plane, not a harness. It has no agent hook API, so Sila
+does not install shell hooks for it. The supported integration is:
+
+- `sila install --tools=t3` merges the Sila stdio server into the environment
+  registry with the continuity profile (10 tools), preserving every foreign
+  setting.
+- `sila ingest t3` reads the thread store read-only, excludes subagent threads,
+  and uses the T3 thread id as the Sila session id.
+- `t3.json` project actions run Sila commands on demand. `runOnSettle` runs
+  after a thread settles and cannot block or inject context into the turn; it
+  is not a hook.
+
+T3's thread store is an internal schema. The loader fails open and reports an
+unrecognized schema instead of blocking prime or sync.
 
 ## Native shell-hook adapters
 

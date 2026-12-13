@@ -717,6 +717,9 @@ func mcpConfigured(repoRoot string) bool {
 				filepath.Join(xdg, "opencode", "opencode.jsonc"),
 			)
 		}
+		if t3 := T3SettingsPath(); t3 != "" {
+			candidates = append(candidates, t3)
+		}
 	}
 	for _, path := range candidates {
 		data, err := os.ReadFile(path)

@@ -245,6 +245,7 @@ var storageDisplayNames = map[string]string{
 	"muse":         "Muse",
 	"zed":          "Zed",
 	"harness2":     "Harness2",
+	"t3":           "T3 Code",
 }
 
 func storageDisplayName(name string) string {

@@ -37,6 +37,10 @@ func AllSources() map[string]*Source {
 			Name: "opencode", DBPath: defaultOpenCodeDBPath(home),
 			New: NewOpenCodeLoader,
 		},
+		"t3": {
+			Name: "t3", DBPath: defaultT3DBPath(home),
+			New: NewT3Loader,
+		},
 		"devin": {
 			Name: "devin", DBPath: filepath.Join(home, ".local", "share", "devin", "cli", "sessions.db"),
 			New: NewDevinLoader,
@@ -95,6 +99,7 @@ func defaultAgyDataDir(home string) string {
 var aliases = map[string]string{
 	"mimo": "mimocode", "mimocode": "mimocode",
 	"oc": "opencode", "opencode": "opencode",
+	"t3": "t3", "t3-code": "t3", "t3code": "t3",
 	"devin": "devin",
 	"codex": "codex",
 	"cmd":   "command-code", "commandcode": "command-code", "command-code": "command-code",
@@ -209,4 +214,13 @@ func defaultOpenCodeDBPath(home string) string {
 		return paths[0]
 	}
 	return filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+}
+
+// defaultT3DBPath returns the T3 Code environment thread store. T3's launcher
+// sets T3CODE_HOME; the documented default is ~/.t3.
+func defaultT3DBPath(home string) string {
+	if v := strings.TrimSpace(os.Getenv("T3CODE_HOME")); v != "" {
+		return filepath.Join(v, "userdata", "statev2.sqlite")
+	}
+	return filepath.Join(home, ".t3", "userdata", "statev2.sqlite")
 }
