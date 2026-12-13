@@ -36,9 +36,9 @@ jobs:
       - name: Race tests
         run: |
           # internal/store migration tests are IO-heavy and serialize on SQLite;
-          # the non-race build-preflight job runs them. Keep race coverage for
-          # the rest of the module.
-          go test -race -short -timeout=20m $(go list ./... | grep -v '/internal/store$')
+          # the non-race build-preflight job runs them. Serialize packages with
+          # -p=1 so 2-core CI runners do not starve flock stress tests under -race.
+          go test -race -short -p=1 -timeout=20m $(go list ./... | grep -v '/internal/store$')
 
   build:
     name: build preflight

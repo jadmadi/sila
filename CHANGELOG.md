@@ -12,9 +12,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Release preflight version guard: `release check` now fails when either README or either manifest disagrees with the release being prepared. It covers the changelog badge, the public release badge, "Sila vX.Y.Z" prose, `go install ...@vX.Y.Z` pins, and both `project.jsonc` versions (`internal/release/preflight.go`).
 
 ### Changed
-- Dependency and CI workflow refresh: upgrade `modernc.org/sqlite` v1.63.0 -> v1.64.0 and bump GitHub Actions workflows (`actions/checkout@v7`, `actions/setup-go@v7`, `gitleaks/gitleaks-action@v3`, `github/codeql-action@v4`, `actions/attest-build-provenance@v4`) (`go.mod`, `go.sum`, `.github/workflows/`).
+- Dependency and CI workflow refresh: upgrade Go toolchain to `1.27.5` (fixing stdlib advisories GO-2026-7051, GO-2026-7049, and GO-2026-7038), upgrade `modernc.org/sqlite` v1.63.0 -> v1.64.0, and bump GitHub Actions workflows (`actions/checkout@v7`, `actions/setup-go@v7`, `gitleaks/gitleaks-action@v3`, `github/codeql-action@v4`, `actions/attest-build-provenance@v4`) with `-p=1` race serialization (`go.mod`, `go.sum`, `.github/workflows/`).
 
 ### Fixed
+- CI race flakes: raise the `EvaluateOOD` budget under `-race` build tags so cold-cache SQLite queries on 2-core CI runners do not trip the 10ms production fail-open budget, and serialize CI race packages with `-p=1` (`internal/dream/ood.go`, `internal/dream/ood_budget_default.go`, `internal/dream/ood_budget_race.go`, `.github/workflows/ci.yml`).
 - README truth: the changelog badge, the executive-summary version, the SCQA answer line, and the harness list now match the shipped release. The badge and summary claimed v0.17.0, the answer named a `44-tool` continuity profile, and the harness list named eight tools that have no loader (README.md).
 
 ## [1.2.2] - 2026-11-29
