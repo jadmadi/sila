@@ -1,8 +1,10 @@
-# AGENTS.md — Public Sila Repository
+# AGENTS.md — Sila Canonical Repository
 
-This repository is the public Go core of Sila. It is a local-first continuity
-engine for AI coding agents. Keep contributions self-contained, offline-first,
-and buildable with `go build ./...`.
+`github.com/jadmadi/sila` is the single canonical repository for Sila, a
+local-first continuity engine for AI coding agents. All development happens
+directly on feature branches via pull requests to `main` (there is no separate
+private mirror or `public-export` step). Keep contributions self-contained,
+offline-first, and buildable with `go build ./...`.
 
 ## Repository layout
 
@@ -56,6 +58,10 @@ CI runs the same commands. Do not use CI as a trial-and-error debugger.
 
 ## Commits and pull requests
 
+- Work on feature branches and open pull requests directly against `jadmadi/sila`
+  `main`; never push directly to `main`.
+- Cut releases directly from annotated `vMAJOR.MINOR.PATCH` tags on `main` (no
+  `public-export` mirror step).
 - Use effect-first Conventional Commits (`feat:`, `fix:`, `refactor:`, `perf:`,
   `docs:`, `test:`, `chore:`).
 - Reference the issue a change closes when one exists (`fixes #123`).

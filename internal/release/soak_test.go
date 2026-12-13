@@ -417,9 +417,9 @@ func TestLatestPublishedTag(t *testing.T) {
 		t.Skip("git unavailable")
 	}
 	root := t.TempDir()
-	priv := filepath.Join(root, "sila", "cli")
-	pub := filepath.Join(root, "sila", "public-export")
-	for _, dir := range []string{priv, pub} {
+	repo := filepath.Join(root, "sila")
+	staleExport := filepath.Join(root, "public-export")
+	for _, dir := range []string{repo, staleExport} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -433,15 +433,22 @@ func TestLatestPublishedTag(t *testing.T) {
 		runGit("init", "-q")
 		runGit("commit", "--allow-empty", "-q", "-m", "init")
 	}
-	cmd := exec.Command("git", "-C", pub, "tag", "v9.9.9")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("tag: %v (%s)", err, out)
+	if out, err := exec.Command("git", "-C", staleExport, "tag", "v99.0.0").CombinedOutput(); err != nil {
+		t.Fatalf("tag stale export: %v (%s)", err, out)
 	}
-	if got := latestPublishedTag(priv); got != "v9.9.9" {
-		t.Fatalf("tag = %q", got)
+	for _, tag := range []string{"v1.2.1", "v1.2.2"} {
+		if out, err := exec.Command("git", "-C", repo, "tag", tag).CombinedOutput(); err != nil {
+			t.Fatalf("tag %s: %v (%s)", tag, err, out)
+		}
 	}
-	if ts := tagCommitTime(priv, "v9.9.9"); ts.IsZero() {
-		t.Fatalf("expected tagCommitTime to resolve v9.9.9 from sibling public-export")
+	if got := latestPublishedTag(repo); got != "v1.2.2" {
+		t.Fatalf("latestPublishedTag = %q, want v1.2.2 from canonical repo", got)
+	}
+	if ts := tagCommitTime(repo, "v1.2.2"); ts.IsZero() {
+		t.Fatalf("expected tagCommitTime to resolve v1.2.2 directly from canonical repo")
+	}
+	if ts := tagCommitTime(repo, "v99.0.0"); !ts.IsZero() {
+		t.Fatalf("expected tagCommitTime to ignore sibling public-export tags, got %v", ts)
 	}
 }
 

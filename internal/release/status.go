@@ -209,16 +209,7 @@ func fetchPublicRelease(repoDir string, offline bool) PublicReleaseInfo {
 	}
 
 	// Local Git Tag fallback
-	cmd := exec.Command("git", "tag", "-l", "v*", "--sort=-v:refname")
-	cmd.Dir = repoDir
-	out, err := cmd.Output()
-	topTag := ""
-	if err == nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		if len(lines) > 0 && lines[0] != "" {
-			topTag = lines[0]
-		}
-	}
+	topTag := latestPublishedTag(repoDir)
 	if topTag == "" {
 		topTag = "v0.0.0"
 		return PublicReleaseInfo{
@@ -397,6 +388,9 @@ func resolveBaseRange(repoDir, tag, publishedAt string) (string, time.Time) {
 		}
 	}
 	if local := latestLocalTag(repoDir); local != "" && refExists(repoDir, local) {
+		if t, ok := refCommitTime(repoDir, local); ok {
+			return local, t
+		}
 		return local, time.Time{}
 	}
 	return "", time.Time{}
@@ -708,7 +702,7 @@ func applySoakVerdict(verdict ReleaseVerdictInfo, soak SoakReport) ReleaseVerdic
 		if soak.SoakingFeatures > 0 && soak.ReadyThroughCommit != "" {
 			verdict.ActionSteps = append([]string{
 				fmt.Sprintf("Ready train commit: %s (%d ready, %d newer feature(s) soaking on own 72h timer)", soak.ReadyThroughCommit, soak.ReadyFeatures, soak.SoakingFeatures),
-				fmt.Sprintf("Export ready train to public repo: 'sila release export' (exports --ref %s to ../public-export)", soak.ReadyThroughCommit),
+				fmt.Sprintf("Cut annotated release tag directly on ready train commit %s", soak.ReadyThroughCommit),
 			}, verdict.ActionSteps...)
 		}
 		return verdict

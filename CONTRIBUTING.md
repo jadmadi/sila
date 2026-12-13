@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to Sila! Sila is the cross-harness continuity engine and local knowledge store for AI coding agents. It unifies transcripts across ten AI CLI tools into one durable, disk-grounded store without telemetry, remote daemons, or CGO dependencies.
 
-This guide provides the shortest path from cloning the repository to landing a high-quality contribution. It establishes our local-first engineering discipline, architectural invariants, code conventions, and verification gates.
+This guide provides the shortest path from cloning the repository to landing a high-quality contribution. `github.com/jadmadi/sila` is the single canonical development and release repository: all changes land via feature-branch pull requests directly against `main` (with no private mirror or `public-export` step). It establishes our local-first engineering discipline, architectural invariants, code conventions, and verification gates.
 
 ---
 
@@ -49,8 +49,8 @@ Before pushing changes or submitting a Pull Request, verify each item:
 ### Build and Test
 
 ```bash
-# Clone the repository
-git clone https://github.com/jadmadi/sila.git && cd sila/cli
+# Clone the canonical repository
+git clone https://github.com/jadmadi/sila.git && cd sila
 
 # Run full test suite with race detector (acceptance gate)
 go test -race ./...
@@ -97,10 +97,8 @@ Every contribution must honor Sila's foundational architectural invariants:
 4. **Offline by Default:**
    All core operations (`sync`, `search`, `prime`, `doc`, `gate`, `goals`, `mcp`) operate entirely offline against local SQLite and filesystem state.
 5. **Radical Decoupling & Multi-Repo Isolation:**
-   When working within the broader Sila workspace:
-   - `cli/` is the public Go core repository.
-   - `research/` is strictly private competitive research; never leak, copy, or stage files from `research/` into `cli/`.
-   - `worker/` is the edge Cloudflare Worker bridge; keep Node/TypeScript dependencies strictly isolated there.
+   - `github.com/jadmadi/sila` is the single canonical Go core repository; develop and release directly here without any `public-export` mirror step.
+   - Keep sibling repositories (such as Cloudflare Worker bridges or private research) strictly isolated; never copy private notes or Node/TypeScript dependencies into `jadmadi/sila`.
 
 ---
 
@@ -226,16 +224,17 @@ When working on a roadmap goal defined under `goals/<slug>/`:
 
 ## Pull Request & Review Workflow
 
-1. **Create a Topic Branch:**
+1. **Create a Topic Branch from `main`:**
    ```bash
    git checkout -b feat/your-feature-name
    ```
+   Never push commits directly to `main`.
 2. **Implement & Test:**
    Write clean code and comprehensive tests. Ensure test coverage remains above project thresholds.
 3. **Verify Locally:**
-   Run `./build.sh` and `sila gate`. Ensure all checks pass with zero warnings.
-4. **Push & Open a Pull Request:**
-   Provide a concise PR description highlighting:
+   Run `./build.sh --check --no-install` and `sila gate`. Ensure all checks pass with zero warnings.
+4. **Push & Open a Pull Request on `github.com/jadmadi/sila`:**
+   Open pull requests directly against `jadmadi/sila` `main` (there is no `public-export` step). Provide a concise PR description highlighting:
    - The problem being solved.
    - The proposed solution and design rationale.
    - Evidence of passing local verification (`sila gate`).
@@ -249,7 +248,7 @@ When working on a roadmap goal defined under `goals/<slug>/`:
 - CLI flags, stdout formats, and Model Context Protocol (MCP) tool schemas constitute Sila's public API contract.
 - Adding an optional flag or MCP tool is a **minor** release change.
 - Deprecating or altering an existing flag or MCP schema requires a deprecation warning and at least one transition release.
-- Releases are strictly identified by annotated Git tags (`vMAJOR.MINOR.PATCH`). Go pseudo-versions are not accepted for release identification.
+- Releases are strictly identified by annotated Git tags (`vMAJOR.MINOR.PATCH`) cut directly on `github.com/jadmadi/sila` `main`. Go pseudo-versions are not accepted for release identification.
 
 ---
 

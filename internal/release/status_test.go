@@ -205,3 +205,26 @@ func TestRenderStatusTerminal(t *testing.T) {
 		t.Errorf("expected watershed milestone, got %s", rendered)
 	}
 }
+
+func TestApplySoakVerdict_NoPublicExportStep(t *testing.T) {
+	base := ReleaseVerdictInfo{
+		Code:        "READY_TO_RELEASE",
+		Verdict:     "READY TO RELEASE",
+		Summary:     "Ready",
+		ActionSteps: []string{"Push release tag to origin remote"},
+	}
+	soak := SoakReport{
+		State:              SoakReady,
+		ReadyFeatures:      2,
+		SoakingFeatures:    1,
+		ReadyThroughCommit: "abc1234",
+	}
+	got := applySoakVerdict(base, soak)
+	joined := strings.Join(got.ActionSteps, "\n")
+	if strings.Contains(joined, "public-export") || strings.Contains(joined, "sila release export") {
+		t.Fatalf("unexpected legacy public-export action step:\n%s", joined)
+	}
+	if !strings.Contains(joined, "abc1234") {
+		t.Fatalf("expected ready train commit abc1234 in action steps:\n%s", joined)
+	}
+}

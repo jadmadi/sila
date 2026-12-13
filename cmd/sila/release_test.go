@@ -54,6 +54,23 @@ func TestReleaseCommands(t *testing.T) {
 	if !strings.Contains(toonOut, "release_scorecard:") {
 		t.Errorf("expected valid TOON scorecard output, got: %s", toonOut)
 	}
+
+	// 6. Export command (deprecated no-op in canonical public repository)
+	exportTerm := captureStdout(t, func() {
+		runRelease(ui, false, false, "", true, true, false, []string{"export", "--dry-run", "--ref=HEAD"})
+	})
+	if !strings.Contains(exportTerm, "deprecated") || !strings.Contains(exportTerm, "canonical repository") {
+		t.Errorf("expected deprecation/no-op notice from release export, got: %s", exportTerm)
+	}
+
+	exportJSON := captureStdout(t, func() {
+		runRelease(ui, true, false, "", true, true, false, []string{"export", "--dry-run", "--ref=abc1234", "--dest=" + tempDir})
+	})
+	for _, key := range []string{`"status": "noop"`, `"deprecated": true`, `"dry_run": true`, `"ready_through_commit": "abc1234"`, `"dest":`} {
+		if !strings.Contains(exportJSON, key) {
+			t.Errorf("expected %s in release export JSON output, got: %s", key, exportJSON)
+		}
+	}
 }
 
 func TestBuildReleasePreflightFailurePropagation(t *testing.T) {

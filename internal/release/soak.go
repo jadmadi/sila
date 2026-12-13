@@ -318,20 +318,14 @@ func harnessIdentity(agent, source string) string {
 }
 
 func latestPublishedTag(repoDir string) string {
-	candidates := []string{
-		filepath.Join(filepath.Dir(repoDir), "public-export"),
-		filepath.Join(repoDir, "public-export"),
-	}
-	for _, dir := range candidates {
-		if tag := latestTagIn(dir); tag != "" {
-			return tag
-		}
-	}
-	return latestLocalTag(repoDir)
+	return latestTagIn(repoDir)
 }
 
 func latestTagIn(repoDir string) string {
-	cmd := exec.Command("git", "-C", repoDir, "tag", "-l", "v*", "--sort=-v:refname")
+	cmd := exec.Command("git", "tag", "-l", "v*", "--sort=-v:refname")
+	if repoDir != "" {
+		cmd.Dir = repoDir
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -352,37 +346,23 @@ func nonEmptyTag(tag string) string {
 }
 
 func latestLocalTag(repoDir string) string {
-	cmd := exec.Command("git", "tag", "-l", "v*", "--sort=-v:refname")
-	cmd.Dir = repoDir
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) > 0 && lines[0] != "" {
-		return strings.TrimSpace(lines[0])
-	}
-	return ""
+	return latestTagIn(repoDir)
 }
 
 func tagCommitTime(repoDir, tag string) time.Time {
 	if tag == "" || tag == "v0.0.0" {
 		return time.Time{}
 	}
-	dirs := []string{
-		repoDir,
-		filepath.Join(filepath.Dir(repoDir), "public-export"),
-		filepath.Join(repoDir, "public-export"),
+	cmd := exec.Command("git", "log", "-1", "--format=%cI", tag)
+	if repoDir != "" {
+		cmd.Dir = repoDir
 	}
-	for _, dir := range dirs {
-		cmd := exec.Command("git", "-C", dir, "log", "-1", "--format=%cI", tag)
-		out, err := cmd.Output()
-		if err != nil {
-			continue
-		}
-		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err == nil {
-			return t.UTC()
-		}
+	out, err := cmd.Output()
+	if err != nil {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err == nil {
+		return t.UTC()
 	}
 	return time.Time{}
 }

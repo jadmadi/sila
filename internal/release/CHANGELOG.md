@@ -13,6 +13,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Release preflight version guard: `release check` now fails when either README or either manifest disagrees with the release being prepared. It covers the changelog badge, the public release badge, "Sila vX.Y.Z" prose, `go install ...@vX.Y.Z` pins, and both `project.jsonc` versions (`internal/release/preflight.go`).
 
 ### Changed
+- Canonical public-first workflow: declare `github.com/jadmadi/sila` the single canonical repository (`AGENTS.md`, `CONTRIBUTING.md`), resolve `sila release status` and soak baselines directly from the repository's own release tags without a sibling `../public-export` checkout, and make `sila release export` a backwards-compatible deprecation no-op (`internal/release/soak.go`, `internal/release/status.go`, `cmd/sila/release.go`).
 - Dependency and CI workflow refresh: upgrade Go toolchain to `1.27.5` (fixing stdlib advisories GO-2026-7051, GO-2026-7049, and GO-2026-7038), upgrade `modernc.org/sqlite` v1.63.0 -> v1.64.0, and bump GitHub Actions workflows (`actions/checkout@v7`, `actions/setup-go@v7`, `gitleaks/gitleaks-action@v3`, `github/codeql-action@v4`, `actions/attest-build-provenance@v4`) with `-p=1` race serialization (`go.mod`, `go.sum`, `.github/workflows/`).
 
 ### Fixed
