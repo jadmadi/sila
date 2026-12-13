@@ -696,9 +696,14 @@ func checkPackageEcosystem(opts PreflightOptions, offlineDetected bool) CheckRes
 }
 
 func checkLocalSoak(repoDir string, opts PreflightOptions) CheckResult {
+	excludeTag := ""
+	if version.IsRelease(version.Version) {
+		excludeTag = version.Version
+	}
 	soak := EvaluateSoak(SoakOptions{
-		RepoDir: repoDir,
-		DBPath:  opts.DBPath,
+		RepoDir:    repoDir,
+		DBPath:     opts.DBPath,
+		ExcludeTag: excludeTag,
 	})
 
 	switch soak.State {

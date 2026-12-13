@@ -64,6 +64,7 @@ type SoakToolFailure struct {
 type SoakOptions struct {
 	RepoDir       string
 	BaseTag       string
+	ExcludeTag    string
 	BaseTime      time.Time
 	DBPath        string
 	Now           time.Time
@@ -133,8 +134,9 @@ func EvaluateSoak(opts SoakOptions) SoakReport {
 
 	baseTag := opts.BaseTag
 	if baseTag == "" {
-		baseTag = latestPublishedTag(repoDir)
+		baseTag = latestPublishedTagExcluding(repoDir, opts.ExcludeTag)
 	}
+	missingTagBaseline := baseTag == "" && hasReleasedChangelogSection(repoDir)
 	tagTime := tagCommitTime(repoDir, baseTag)
 	if tagTime.IsZero() && !opts.BaseTime.IsZero() {
 		tagTime = opts.BaseTime
@@ -165,6 +167,10 @@ func EvaluateSoak(opts SoakOptions) SoakReport {
 
 	if len(report.FeatureLedger) == 0 {
 		report.Summary = fmt.Sprintf("No unreleased feature commits or goal certifications since %s.", nonEmptyTag(baseTag))
+		if missingTagBaseline {
+			report.Summary += " (No local release tags found; run 'git fetch --tags origin' to restore release tag baseline.)"
+			report.DailyChecklist = append(report.DailyChecklist, "Restore local release tags: git fetch --tags origin")
+		}
 		return report
 	}
 
@@ -288,6 +294,10 @@ func EvaluateSoak(opts SoakOptions) SoakReport {
 		}
 	}
 
+	if missingTagBaseline {
+		report.DailyChecklist = append([]string{"Restore local release tags: git fetch --tags origin (no local v* tags found)"}, report.DailyChecklist...)
+	}
+
 	return report
 }
 
@@ -318,30 +328,81 @@ func harnessIdentity(agent, source string) string {
 }
 
 func latestPublishedTag(repoDir string) string {
-	candidates := []string{
-		filepath.Join(filepath.Dir(repoDir), "public-export"),
-		filepath.Join(repoDir, "public-export"),
-	}
-	for _, dir := range candidates {
-		if tag := latestTagIn(dir); tag != "" {
-			return tag
-		}
-	}
-	return latestLocalTag(repoDir)
+	return latestTagInExcluding(repoDir, "")
+}
+
+func latestPublishedTagExcluding(repoDir, excludeTag string) string {
+	return latestTagInExcluding(repoDir, strings.TrimSpace(excludeTag))
 }
 
 func latestTagIn(repoDir string) string {
-	cmd := exec.Command("git", "-C", repoDir, "tag", "-l", "v*", "--sort=-v:refname")
+	return latestTagInExcluding(repoDir, "")
+}
+
+func latestTagInExcluding(repoDir, excludeTag string) string {
+	args := []string{"tag", "-l", "v*", "--sort=-v:refname"}
+	candCommit := ""
+	if excludeTag != "" {
+		candRef := "HEAD"
+		if refExists(repoDir, excludeTag) {
+			candRef = excludeTag
+		}
+		candCommit = resolveCommitSHA(repoDir, candRef)
+		if candCommit != "" {
+			args = append(args, "--merged", candRef)
+		}
+	}
+	cmd := exec.Command("git", args...)
+	if repoDir != "" {
+		cmd.Dir = repoDir
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return line
+		line = strings.TrimSpace(line)
+		if line == "" || line == excludeTag {
+			continue
 		}
+		if candCommit != "" && resolveCommitSHA(repoDir, line) == candCommit {
+			continue
+		}
+		return line
 	}
 	return ""
+}
+
+func resolveCommitSHA(repoDir, ref string) string {
+	if ref == "" {
+		return ""
+	}
+	cmd := exec.Command("git", "rev-parse", "--verify", ref+"^{commit}")
+	if repoDir != "" {
+		cmd.Dir = repoDir
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func hasReleasedChangelogSection(repoDir string) bool {
+	if repoDir == "" {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(repoDir, "CHANGELOG.md"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "## [") && !strings.HasPrefix(strings.ToLower(line), "## [unreleased]") {
+			return true
+		}
+	}
+	return false
 }
 
 func nonEmptyTag(tag string) string {
@@ -352,37 +413,23 @@ func nonEmptyTag(tag string) string {
 }
 
 func latestLocalTag(repoDir string) string {
-	cmd := exec.Command("git", "tag", "-l", "v*", "--sort=-v:refname")
-	cmd.Dir = repoDir
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) > 0 && lines[0] != "" {
-		return strings.TrimSpace(lines[0])
-	}
-	return ""
+	return latestTagIn(repoDir)
 }
 
 func tagCommitTime(repoDir, tag string) time.Time {
 	if tag == "" || tag == "v0.0.0" {
 		return time.Time{}
 	}
-	dirs := []string{
-		repoDir,
-		filepath.Join(filepath.Dir(repoDir), "public-export"),
-		filepath.Join(repoDir, "public-export"),
+	cmd := exec.Command("git", "log", "-1", "--format=%cI", tag)
+	if repoDir != "" {
+		cmd.Dir = repoDir
 	}
-	for _, dir := range dirs {
-		cmd := exec.Command("git", "-C", dir, "log", "-1", "--format=%cI", tag)
-		out, err := cmd.Output()
-		if err != nil {
-			continue
-		}
-		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err == nil {
-			return t.UTC()
-		}
+	out, err := cmd.Output()
+	if err != nil {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err == nil {
+		return t.UTC()
 	}
 	return time.Time{}
 }

@@ -417,9 +417,9 @@ func TestLatestPublishedTag(t *testing.T) {
 		t.Skip("git unavailable")
 	}
 	root := t.TempDir()
-	priv := filepath.Join(root, "sila", "cli")
-	pub := filepath.Join(root, "sila", "public-export")
-	for _, dir := range []string{priv, pub} {
+	repo := filepath.Join(root, "sila")
+	staleExport := filepath.Join(root, "public-export")
+	for _, dir := range []string{repo, staleExport} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -433,15 +433,117 @@ func TestLatestPublishedTag(t *testing.T) {
 		runGit("init", "-q")
 		runGit("commit", "--allow-empty", "-q", "-m", "init")
 	}
-	cmd := exec.Command("git", "-C", pub, "tag", "v9.9.9")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("tag: %v (%s)", err, out)
+	if out, err := exec.Command("git", "-C", staleExport, "tag", "v99.0.0").CombinedOutput(); err != nil {
+		t.Fatalf("tag stale export: %v (%s)", err, out)
 	}
-	if got := latestPublishedTag(priv); got != "v9.9.9" {
-		t.Fatalf("tag = %q", got)
+	for _, tag := range []string{"v1.2.1", "v1.2.2"} {
+		if out, err := exec.Command("git", "-C", repo, "tag", tag).CombinedOutput(); err != nil {
+			t.Fatalf("tag %s: %v (%s)", tag, err, out)
+		}
 	}
-	if ts := tagCommitTime(priv, "v9.9.9"); ts.IsZero() {
-		t.Fatalf("expected tagCommitTime to resolve v9.9.9 from sibling public-export")
+	if got := latestPublishedTag(repo); got != "v1.2.2" {
+		t.Fatalf("latestPublishedTag = %q, want v1.2.2 from canonical repo", got)
+	}
+	if ts := tagCommitTime(repo, "v1.2.2"); ts.IsZero() {
+		t.Fatalf("expected tagCommitTime to resolve v1.2.2 directly from canonical repo")
+	}
+	if ts := tagCommitTime(repo, "v99.0.0"); !ts.IsZero() {
+		t.Fatalf("expected tagCommitTime to ignore sibling public-export tags, got %v", ts)
+	}
+}
+
+func TestEvaluateSoak_CandidateTagExcludedDuringValidation(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	repo := t.TempDir()
+	dbPath := filepath.Join(t.TempDir(), "sila.db")
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+
+	runGit := func(commitTime time.Time, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		env := append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.test",
+		)
+		if !commitTime.IsZero() {
+			iso := commitTime.UTC().Format(time.RFC3339)
+			env = append(env, "GIT_AUTHOR_DATE="+iso, "GIT_COMMITTER_DATE="+iso)
+		}
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	baseTime := now.Add(-10 * 24 * time.Hour)
+	runGit(baseTime, "init", "-q")
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(baseTime, "add", ".")
+	runGit(baseTime, "commit", "-q", "-m", "chore: baseline")
+	runGit(baseTime, "tag", "-a", "v1.0.0", "-m", "Release v1.0.0")
+
+	// Recent runtime feature committed 2 hours ago (incomplete soak) followed
+	// by candidate tag v1.1.0 created at HEAD before pre-publish validation.
+	featTime := now.Add(-2 * time.Hour)
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n\nfunc NewFeature() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(featTime, "add", ".")
+	runGit(featTime, "commit", "-q", "-m", "feat: add new runtime feature")
+	runGit(now, "tag", "-a", "v1.1.0", "-m", "Release v1.1.0")
+
+	valReport := EvaluateSoak(SoakOptions{
+		RepoDir:    repo,
+		DBPath:     dbPath,
+		ExcludeTag: "v1.1.0",
+		Now:        now,
+	})
+	if valReport.BaseTag != "v1.0.0" {
+		t.Fatalf("validation BaseTag = %q, want v1.0.0", valReport.BaseTag)
+	}
+	if valReport.State != SoakInProgress {
+		t.Fatalf("expected incomplete soak (SOAKING) when candidate tag v1.1.0 is excluded, got %s (%s)", valReport.State, valReport.Summary)
+	}
+
+	// Normal post-publication baseline lookup advances to v1.1.0.
+	postPub := EvaluateSoak(SoakOptions{
+		RepoDir: repo,
+		DBPath:  dbPath,
+		Now:     now,
+	})
+	if postPub.BaseTag != "v1.1.0" {
+		t.Fatalf("post-publication BaseTag = %q, want v1.1.0", postPub.BaseTag)
+	}
+	if postPub.State != SoakUpToDate {
+		t.Fatalf("expected UP_TO_DATE after v1.1.0 is the published baseline, got %s", postPub.State)
+	}
+
+	// Even if a higher descendant tag v2.0.0 exists on a later commit, checking
+	// out v1.1.0 and validating v1.1.0 must still select ancestor v1.0.0.
+	laterTime := now.Add(time.Hour)
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n\nfunc NewFeature() {}\nfunc V2() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(laterTime, "add", ".")
+	runGit(laterTime, "commit", "-q", "-m", "feat!: major v2 change")
+	runGit(laterTime, "tag", "-a", "v2.0.0", "-m", "Release v2.0.0")
+	runGit(time.Time{}, "checkout", "-q", "v1.1.0")
+
+	descReport := EvaluateSoak(SoakOptions{
+		RepoDir:    repo,
+		DBPath:     filepath.Join(t.TempDir(), "sila-desc.db"),
+		ExcludeTag: "v1.1.0",
+		Now:        now,
+	})
+	if descReport.BaseTag != "v1.0.0" {
+		t.Fatalf("descendant-present BaseTag = %q, want ancestor v1.0.0", descReport.BaseTag)
+	}
+	if descReport.State != SoakInProgress {
+		t.Fatalf("expected SOAKING against ancestor v1.0.0 even when descendant v2.0.0 exists, got %s", descReport.State)
 	}
 }
 

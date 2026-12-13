@@ -226,7 +226,7 @@ func releaseCheck() (releaseCheckResult, error) {
 		return result, fmt.Errorf("breaking MCP contract changes: %s", strings.Join(result.ContractChanges, "; "))
 	}
 	if os.Getenv("SILA_SKIP_SOAK") != "1" {
-		soak := release.EvaluateSoak(release.SoakOptions{})
+		soak := release.EvaluateSoak(release.SoakOptions{ExcludeTag: version.Version})
 		if soak.State == release.SoakNeedsDebug || soak.State == release.SoakInProgress {
 			return result, fmt.Errorf("3-day local soak incomplete (%s): %s", soak.State, soak.Summary)
 		}
@@ -260,14 +260,52 @@ func runReleaseExport(ui render.UI, jsonOut bool, args []string) {
 	}
 
 	repoDir := release.ResolveGitRepoDir("")
-	if destDir == "" {
-		destDir = filepath.Join(filepath.Dir(repoDir), "public-export")
-	}
-
 	soak := release.EvaluateSoak(release.SoakOptions{
 		RepoDir: repoDir,
 		DBPath:  store.DefaultDBPath(),
 	})
+
+	if _, err := os.Stat(filepath.Join(repoDir, "tools", "exportpublic")); err != nil {
+		if destDir == "" {
+			destDir = repoDir
+		}
+		targetRef := refOverride
+		if targetRef == "" {
+			targetRef = soak.ReadyThroughCommit
+		}
+		if targetRef == "" {
+			headCmd := exec.Command("git", "rev-parse", "--short", "HEAD")
+			if repoDir != "" {
+				headCmd.Dir = repoDir
+			}
+			if out, headErr := headCmd.Output(); headErr == nil {
+				targetRef = strings.TrimSpace(string(out))
+			}
+		}
+		if targetRef == "" {
+			targetRef = "HEAD"
+		}
+		const notice = "sila release export is deprecated and a no-op: github.com/jadmadi/sila is the canonical repository; open pull requests and tag releases directly on main."
+		if jsonOut {
+			emitJSON(map[string]any{
+				"status":               "noop",
+				"deprecated":           true,
+				"dry_run":              dryRun,
+				"ready_through_commit": targetRef,
+				"ready_features":       soak.ReadyFeatures,
+				"soaking_features":     soak.SoakingFeatures,
+				"dest":                 destDir,
+				"output":               notice,
+			})
+			return
+		}
+		fmt.Fprintln(os.Stdout, ui.Yellow("▲")+" "+notice)
+		return
+	}
+
+	if destDir == "" {
+		destDir = filepath.Join(filepath.Dir(repoDir), "public-export")
+	}
 	targetRef := refOverride
 	if targetRef == "" {
 		if soak.State != release.SoakReady || soak.ReadyThroughCommit == "" {

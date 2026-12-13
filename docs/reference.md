@@ -2176,7 +2176,7 @@ by another session. A session can bind one goal; moving it requires `--force`.
   counts, the latest ready train commit (`ready_through_commit`), independent
   soaking timers, the newest flagged features, and the next actions. Telemetry
   is scoped to the project being released, the anchor tag and tag timestamp come
-  from the sibling `public-export` checkout when present, and the command
+  from the repository's own release tags, and the command
   resolves the nested Sila module even when run from a workspace root. Harness
   counts use the agent identity only; transport labels such as `cli` and `mcp`
   do not count as harnesses. `--json` and `--toon` emit the full report,
