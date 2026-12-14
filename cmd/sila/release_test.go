@@ -391,7 +391,7 @@ func main() {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			artifactPath := filepath.Join(tempDir, "artifact-"+tc.mode)
-			cmd := exec.Command("bash", buildSh, "--check", "--no-install", "--output", artifactPath)
+			cmd := exec.Command("bash", buildSh, "--check", "--full", "--no-install", "--output", artifactPath)
 			cmd.Dir = repoRoot
 
 			newPath := "PATH=" + binDir + string(filepath.ListSeparator) + os.Getenv("PATH")

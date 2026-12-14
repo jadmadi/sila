@@ -1,7 +1,7 @@
 {
   "$schema": "https://jadmadi.net/schemas/project.schema.json",
   // Timestamp of the last metadata revision (Format: YY-MM-DD-HH-MM)
-  "lastEdit": "26-12-14-05-18",
+  "lastEdit": "26-12-14-09-39",
   "id": "sila",
   "title": "Sila (صِلَة)",
   "tagline": "Local-first continuity, memory, and governance for AI coding agents",

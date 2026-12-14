@@ -4,8 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jadmadi/sila/internal/goals"
 )
 
 func initPrePushTestRepo(t *testing.T) string {
@@ -150,5 +153,44 @@ func TestSanitizedChildTestEnvStripsGitVars(t *testing.T) {
 	}
 	if got["GOTMPDIR"] != "/workspace/tmp/gotmp" {
 		t.Fatalf("expected GOTMPDIR preserved, got %q", got["GOTMPDIR"])
+	}
+}
+
+func TestGateTestsPrePush_HonorsActiveGoalContract(t *testing.T) {
+	dir := initPrePushTestRepo(t)
+	slug := "scoped-goal"
+	t.Setenv("SILA_ACTIVE_GOAL", slug)
+	t.Setenv("SILA_NO_GATE_CACHE", "1")
+
+	goalDir := filepath.Join(dir, "goals", slug)
+	if err := os.MkdirAll(goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, ".prepush_contract_ran")
+	c, err := goals.CreateVerificationContract(dir, "echo ran > .prepush_contract_ran && go test ./pkg", 60, 3, 0, nil)
+	if err != nil {
+		t.Fatalf("CreateVerificationContract: %v", err)
+	}
+	if err := goals.SaveContract(dir, slug, c); err != nil {
+		t.Fatalf("SaveContract: %v", err)
+	}
+
+	chk := gateTestsPrePushInDir(dir)
+	if chk.Status != "pass" {
+		t.Fatalf("gateTestsPrePushInDir with active contract = %+v, want pass", chk)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("expected active goal contract to execute: %v", err)
+	}
+}
+
+func TestGateScopedTestArgs(t *testing.T) {
+	fast := gateScopedTestArgs([]string{"./pkg"}, false)
+	if !reflect.DeepEqual(fast, []string{"test", "./pkg"}) {
+		t.Fatalf("gateScopedTestArgs(false) = %v, want [test ./pkg]", fast)
+	}
+	raced := gateScopedTestArgs([]string{"./pkg"}, true)
+	if !reflect.DeepEqual(raced, []string{"test", "-race", "./pkg"}) {
+		t.Fatalf("gateScopedTestArgs(true) = %v, want [test -race ./pkg]", raced)
 	}
 }

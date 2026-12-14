@@ -87,17 +87,23 @@ func prePushChangedPaths(cwd string) ([]string, bool) {
 	return paths, diffOK
 }
 
-// gateTestsPrePushInDir runs diff-scoped Go tests for pre-push validation.
-// Docs-only pushes skip go test; dependency-only pushes run go build ./... plus
-// affected non-e2e packages; code pushes run changed Go packages with -race -p=1.
+// gateTestsPrePushInDir runs diff-scoped Go tests for default/pre-push validation.
+// When an active goal declares a verified verification contract, it runs that
+// authoritative command first; docs-only changes skip go test; dependency-only
+// changes run go build ./... plus affected non-e2e packages; code changes verify
+// cross-package compilation (`go build ./...`) plus `-race` on directly changed
+// packages (falling back to non-race if CGO_ENABLED=0 is set in the environment).
 func gateTestsPrePushInDir(cwd string) gateCheck {
+	if chk, handled := gateActiveGoalContractTest(cwd); handled {
+		return chk
+	}
 	if _, err := exec.LookPath("go"); err != nil {
 		return gateCheck{Name: "tests", Status: "skip", Detail: "go toolchain not found on PATH"}
 	}
 
 	paths, gitOK := prePushChangedPaths(cwd)
 	if !gitOK {
-		return runGatePreCommitGoTests(cwd, []string{"./..."}, false)
+		return runGateScopedGoTests(cwd, []string{"./..."}, false, os.Getenv("CGO_ENABLED") != "0")
 	}
 	if len(paths) == 0 {
 		return gateCheck{Name: "tests", Status: "pass", Detail: "skipped go test (no branch diff vs base)"}
@@ -119,12 +125,13 @@ func gateTestsPrePushInDir(cwd string) gateCheck {
 		}
 	}
 
+	useRace := os.Getenv("CGO_ENABLED") != "0"
 	depOnly, rawChangedPkgs := classifyDependencyOnlyDiff(porcelain)
 	if depOnly {
 		return gateDependencyScopedTests(cwd)
 	}
 	if hasBuildScriptChange(porcelain) {
-		return runGatePreCommitGoTests(cwd, []string{"./..."}, false)
+		return runGateScopedGoTests(cwd, []string{"./..."}, false, useRace)
 	}
 
 	pkgs := filterExistingGoPackages(cwd, rawChangedPkgs)
@@ -139,7 +146,7 @@ func gateTestsPrePushInDir(cwd string) gateCheck {
 			Detail: fmt.Sprintf("skipped go test (no Go source files modified across %d changed file(s))", len(paths)),
 		}
 	}
-	return runGatePreCommitGoTests(cwd, pkgs, hasDepManifest)
+	return runGateScopedGoTests(cwd, pkgs, true, useRace)
 }
 
 func isDocOrGoalLedgerPath(path string) bool {
@@ -235,6 +242,7 @@ func evaluateGatePrePush(cwd string, skipArch, requireTests, strict bool) (gateR
 		checks = append(checks, gateSentry(provider))
 	}
 	verdict := computeGateVerdict(checks, requireTests, strict)
+	persistGateBaselineIfClean(cwd, verdict.Clean)
 	emitGateHeartbeats(cwd, checks)
 	receiptPath := writeGateRunReceipt(cwd, checks, verdict)
 	return gateReport{

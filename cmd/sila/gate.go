@@ -225,25 +225,28 @@ func runGate(ui render.UI, jsonOut, toonOut, hookFlag, remoteFlag, scarTissueFla
 	}
 
 	if len(args) == 0 {
-		if os.Getenv("SILA_GATE_TIER") == "pre-commit" {
+		switch strings.ToLower(strings.TrimSpace(os.Getenv("SILA_GATE_TIER"))) {
+		case "pre-commit", "quick", "fast":
 			runGatePreCommit(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
-			return
-		}
-		if os.Getenv("SILA_GATE_TIER") == "pre-push" {
+		case "full":
+			runGateDiscipline(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag)
+		default:
 			runGatePrePush(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
-			return
 		}
-		runGateDiscipline(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag)
 		return
 	}
 
 	sub := args[0]
 	switch sub {
 	case "check":
-		runGateDiscipline(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag)
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("SILA_GATE_TIER")), "full") {
+			runGateDiscipline(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag)
+		} else {
+			runGatePrePush(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
+		}
 	case "pre-commit", "quick", "fast":
 		runGatePreCommit(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
-	case "pre-push":
+	case "pre-push", "scoped":
 		runGatePrePush(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag, compactFlag, verboseFlag)
 	case "full":
 		runGateDiscipline(ui, jsonOut, toonOut, skipArchFlag, requireTestsFlag, strictFlag)
@@ -654,7 +657,15 @@ func gateActiveGoalContractTest(cwd string) (gateCheck, bool) {
 }
 
 func runGatePreCommitGoTests(cwd string, pkgs []string, requireBuild bool) gateCheck {
-	cmdKey := "go test " + strings.Join(pkgs, " ")
+	return runGateScopedGoTests(cwd, pkgs, requireBuild, false)
+}
+
+func runGateScopedGoTests(cwd string, pkgs []string, requireBuild, race bool) gateCheck {
+	testPrefix := "go test"
+	if race {
+		testPrefix = "go test -race"
+	}
+	cmdKey := testPrefix + " " + strings.Join(pkgs, " ")
 	if requireBuild {
 		cmdKey = "go build ./... && " + cmdKey
 	}
@@ -679,7 +690,7 @@ func runGatePreCommitGoTests(cwd string, pkgs []string, requireBuild bool) gateC
 		}
 	}
 
-	args := gatePreCommitTestArgs(pkgs)
+	args := gateScopedTestArgs(pkgs, race)
 	testCmd := exec.Command("go", args...)
 	testCmd.Env = sanitizedChildTestEnv()
 	if cwd != "" {
@@ -688,9 +699,9 @@ func runGatePreCommitGoTests(cwd string, pkgs []string, requireBuild bool) gateC
 	out, err := testCmd.CombinedOutput()
 	dur := time.Since(start).Round(time.Millisecond)
 	if err == nil {
-		prefix := "go test"
+		prefix := testPrefix
 		if requireBuild {
-			prefix = "go build ./... && go test"
+			prefix = "go build ./... && " + testPrefix
 		}
 		detail := fmt.Sprintf("%s %s passed in %s", prefix, strings.Join(pkgs, " "), dur)
 		saveGateGreenReceipt(cwd, cmdKey, detail)
@@ -700,9 +711,9 @@ func runGatePreCommitGoTests(cwd string, pkgs []string, requireBuild bool) gateC
 			Detail: detail,
 		}
 	}
-	detail := fmt.Sprintf("go test %s failed in %s:\n%s", strings.Join(pkgs, " "), dur, tailStr(string(out), 600))
+	detail := fmt.Sprintf("%s %s failed in %s:\n%s", testPrefix, strings.Join(pkgs, " "), dur, tailStr(string(out), 600))
 	if path := saveGateTestLog(out); path != "" {
-		detail = fmt.Sprintf("go test failed; full output saved to %s\n%s", path, tailStr(string(out), 600))
+		detail = fmt.Sprintf("%s failed; full output saved to %s\n%s", testPrefix, path, tailStr(string(out), 600))
 	}
 	return gateCheck{Name: "tests", Status: "fail", Detail: detail}
 }
@@ -1540,7 +1551,14 @@ func gateTestArgs(covPath string) []string {
 // When running across ./... or multiple packages, it includes -p=<parallel> to avoid
 // parallel package lock contention.
 func gatePreCommitTestArgs(pkgs []string) []string {
+	return gateScopedTestArgs(pkgs, false)
+}
+
+func gateScopedTestArgs(pkgs []string, race bool) []string {
 	args := []string{"test"}
+	if race {
+		args = append(args, "-race")
+	}
 	multiPkg := len(pkgs) > 1
 	if !multiPkg {
 		for _, pkg := range pkgs {

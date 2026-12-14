@@ -91,6 +91,12 @@ func persistGateBaselineIfClean(cwd string, clean bool) {
 	for _, charter := range activeCharters {
 		patchRes, err := silagit.ComputeTreePatchID(ctx, cwd, "", true)
 		if err == nil && patchRes != nil && patchRes.HasDiff {
+			if existing, lErr := assess.LoadBaselinePatch(cwd, charter.GoalSlug); lErr == nil && existing != nil &&
+				existing.PatchID == patchRes.PatchID &&
+				existing.BaseRef == patchRes.BaseRef &&
+				existing.MergeBase == patchRes.MergeBase {
+				continue
+			}
 			_, _ = assess.StoreBaselinePatchWithMergeBase(cwd, charter.GoalSlug, patchRes.PatchID, patchRes.BaseRef, patchRes.MergeBase, "gate-clean")
 		}
 	}
