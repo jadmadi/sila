@@ -24,15 +24,19 @@ type pkgNode struct {
 
 func main() {
 	var (
-		repoDir string
-		baseRef string
-		allFlag bool
-		exclude string
-		only    string
+		repoDir      string
+		baseRef      string
+		allFlag      bool
+		directFlag   bool
+		includeDirty bool
+		exclude      string
+		only         string
 	)
 	flag.StringVar(&repoDir, "repo", ".", "repository root directory")
 	flag.StringVar(&baseRef, "base", "", "git base ref to diff against (e.g. origin/main)")
 	flag.BoolVar(&allFlag, "all", false, "select all packages in the module")
+	flag.BoolVar(&directFlag, "direct", false, "select only directly touched packages without transitive reverse-dependency expansion")
+	flag.BoolVar(&includeDirty, "include-dirty", false, "include uncommitted tracked and untracked working-tree files")
 	flag.StringVar(&exclude, "exclude", "", "comma-separated package path suffixes to omit")
 	flag.StringVar(&only, "only", "", "comma-separated package path suffixes to retain")
 	flag.Parse()
@@ -50,17 +54,37 @@ func main() {
 	}
 
 	var changed []string
-	fullRun := allFlag || strings.TrimSpace(baseRef) == ""
+	trimmedBase := strings.TrimSpace(baseRef)
+	fullRun := allFlag || (trimmedBase == "" && !includeDirty)
 	if !fullRun {
-		files, diffErr := gitChangedFiles(absRepo, strings.TrimSpace(baseRef))
-		if diffErr != nil {
-			fullRun = true
-		} else {
-			changed = files
+		seen := make(map[string]bool)
+		addFiles := func(files []string) {
+			for _, f := range files {
+				if f != "" && !seen[f] {
+					seen[f] = true
+					changed = append(changed, f)
+				}
+			}
+		}
+		if trimmedBase != "" {
+			files, diffErr := gitChangedFiles(absRepo, trimmedBase)
+			if diffErr != nil {
+				fullRun = true
+			} else {
+				addFiles(files)
+			}
+		}
+		if !fullRun && includeDirty {
+			dirty, dirtyErr := gitDirtyFiles(absRepo)
+			if dirtyErr != nil {
+				fullRun = true
+			} else {
+				addFiles(dirty)
+			}
 		}
 	}
 
-	selected := selectTargets(pkgs, modPath, changed, fullRun)
+	selected := selectTargetsWithMode(pkgs, modPath, changed, fullRun, directFlag)
 	filtered := filterTargets(selected, splitCSV(only), splitCSV(exclude))
 	for _, p := range filtered {
 		fmt.Println(p)
@@ -144,7 +168,41 @@ func gitChangedFiles(repoDir, baseRef string) ([]string, error) {
 	return files, nil
 }
 
+func gitDirtyFiles(repoDir string) ([]string, error) {
+	seen := make(map[string]bool)
+	var files []string
+	addLines := func(raw []byte) {
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if f := filepath.ToSlash(strings.TrimSpace(line)); f != "" && !seen[f] {
+				seen[f] = true
+				files = append(files, f)
+			}
+		}
+	}
+
+	diffCmd := exec.Command("git", "diff", "--name-only", "HEAD")
+	diffCmd.Dir = repoDir
+	diffOut, err := diffCmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	addLines(diffOut)
+
+	untrackedCmd := exec.Command("git", "ls-files", "--others", "--exclude-standard")
+	untrackedCmd.Dir = repoDir
+	untrackedOut, err := untrackedCmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	addLines(untrackedOut)
+	return files, nil
+}
+
 func selectTargets(pkgs []pkgNode, modPath string, changedFiles []string, forceAll bool) []string {
+	return selectTargetsWithMode(pkgs, modPath, changedFiles, forceAll, false)
+}
+
+func selectTargetsWithMode(pkgs []pkgNode, modPath string, changedFiles []string, forceAll, directOnly bool) []string {
 	allPaths := make([]string, 0, len(pkgs))
 	byPath := make(map[string]pkgNode, len(pkgs))
 	byDir := make(map[string]string, len(pkgs))
@@ -217,6 +275,15 @@ func selectTargets(pkgs []pkgNode, modPath string, changedFiles []string, forceA
 		if !matchedPkg && (strings.HasPrefix(f, "testdata/") || strings.HasSuffix(f, ".go")) {
 			return allPaths
 		}
+	}
+
+	if directOnly {
+		out := make([]string, 0, len(seeds))
+		for imp := range seeds {
+			out = append(out, imp)
+		}
+		sort.Strings(out)
+		return out
 	}
 
 	// BFS over reverse dependencies so every downstream importer is race-tested.

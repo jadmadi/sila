@@ -3,12 +3,12 @@
 # mode: help
 # exit: 0
 --- stdout ---
-sila gate  -  verify engineering discipline (tests, coverage, report card, format, changelog, binary, README) or run pre-push pipeline
+sila gate  -  verify engineering discipline (scoped changed-package race tests by default; --full for whole-repo coverage/report card)
 
 Usage
-  sila gate [--json] [--toon]                     Run engineering discipline checks in working tree
-  sila gate --pre-commit [--json] [--toon]        Fast pre-commit gate (<<duration> changed-package tests, format, secrets)
-  sila gate --full [--json] [--toon]              Full engineering discipline verification (race detector, coverage, SLSA)
+  sila gate [--json] [--toon]                     Run scoped verification gate (goal contract or changed packages + go build ./...)
+  sila gate --pre-commit [--json] [--toon]        Fast pre-commit gate (<<duration> changed-package tests without -race, format, secrets)
+  sila gate --full [--json] [--toon]              Full engineering discipline verification (all packages -race, global coverage, SLSA)
   sila gate --scar-tissue [--json] [--toon]       Audit git diff against historical architectural scar tissue and outlawed patterns
   sila gate --doc-coverage [--json] [--toon]      Audit exported Go declarations for complete Go doc comments
   sila gate --report-card [--json] [--toon]       Run local Go Report Card code quality analyzer
@@ -18,8 +18,8 @@ Usage
   sila gate run-remote [--branch=] [--forward=]   Run gate in worktree and forward push to target
 
 Options
-  --pre-commit, --quick    Fast pre-commit gate (<<duration> changed-package tests, format, secrets) (gate)
-  --full                   Full quality gate verification with race detector, SLSA, and coverage (gate)
+  --pre-commit, --quick    Fast pre-commit gate (<<duration> changed-package tests without -race, format, secrets) (gate)
+  --full                   Full quality gate verification with whole-repo race detector, SLSA, and coverage (gate)
   --scar-tissue            Audit git diff against historical architectural scar tissue and outlawed patterns (gate)
   --doc-coverage           Audit exported Go declarations for complete Go doc comments (gate)
   --report-card            Run local Go Report Card code quality analyzer (gate, reportcard)

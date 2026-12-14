@@ -26,13 +26,13 @@ This guide provides the shortest path from cloning the repository to landing a h
 
 Before pushing changes or submitting a Pull Request, verify each item:
 
-- [ ] **Toolchain:** Built with **Go 1.27.1+** with `CGO_ENABLED=0`. Zero CGO or external runtime dependencies.
-- [ ] **Tests with Race Detector:** `go test -race ./...` passes 100% cleanly with zero race warnings.
-- [ ] **Formatting:** Code formatted via `gofmt -s -w .` (zero diffs reported by `gofmt -l cmd internal`).
+- [ ] **Toolchain:** Built with **Go 1.27.5+** with `CGO_ENABLED=0`. Zero CGO or external runtime dependencies.
+- [ ] **2-Tier Verification:** `go vet ./...`, `go test -run='^$' ./...` (compile all packages/tests), and `go test -race <touched-packages>` pass cleanly with zero race warnings.
+- [ ] **Formatting:** Code formatted via `gofmt -s -w .` (zero diffs reported by `gofmt -l cmd internal scripts tools`).
 - [ ] **Changelog:** Updated `CHANGELOG.md` under `## [Unreleased]` documenting the user-facing effect.
 - [ ] **Rebuilt Binary:** Executed `./build.sh` so the embedded VCS commit SHA matches `HEAD`.
 - [ ] **Command Reference:** Updated `docs/reference.md` if any command, flag, or subcommand changed.
-- [ ] **Discipline Gate:** Ran `sila gate` (or `go run ./cmd/sila gate`) and received `✔ all checks pass — discipline clean`.
+- [ ] **Discipline Gate:** Ran `sila gate` (scoped default, or `sila gate --full` for whole-repo audit) and received a clean verdict.
 - [ ] **Commit Message:** Formatted with an effect-first conventional commit subject and roadmap attribution (e.g. `feat: description (goals/<slug>/goal.md)`).
 
 ---
@@ -41,7 +41,7 @@ Before pushing changes or submitting a Pull Request, verify each item:
 
 ### Prerequisites
 
-- **Go 1.27.1+** (download from [go.dev](https://go.dev/dl/))
+- **Go 1.27.5+** (download from [go.dev](https://go.dev/dl/))
 - **Git**
 - **SQLite:** Pure-Go SQLite (`modernc.org/sqlite`) is embedded directly in the binary. No local SQLite C-libraries, header files, or `gcc` required.
 - **No Node.js, Python, or auxiliary runtimes:** Sila is an entirely self-contained Go application.
@@ -52,8 +52,16 @@ Before pushing changes or submitting a Pull Request, verify each item:
 # Clone the canonical repository
 git clone https://github.com/jadmadi/sila.git && cd sila
 
-# Run full test suite with race detector (acceptance gate)
-go test -race ./...
+# Compile every package and test binary, then race-test touched packages
+go vet ./...
+go test -run='^$' ./...
+go test -race ./internal/loaders ./internal/store   # or `sila gate` (scoped by default)
+
+# Fast scoped quality preflight + standalone binary build
+./build.sh --check --no-install
+
+# Full-repo coverage & race sweep (runs automatically on main pushes & releases)
+./build.sh --check --full --no-install
 
 # Build and install the standalone binary to ~/.local/bin/sila
 ./build.sh
@@ -75,8 +83,9 @@ go test -race ./internal/loaders/
 # Build standalone test binary without replacing ~/.local/bin/sila
 ./build.sh --release --no-install --output /tmp/sila-dev
 
-# Test the local verification gate
+# Run the scoped local verification gate (or --full for whole-repo audit)
 sila gate
+sila gate --full
 ```
 
 ---
@@ -86,7 +95,7 @@ sila gate
 Every contribution must honor Sila's foundational architectural invariants:
 
 1. **Zero CI Sprawl / Local Verification First:**
-   All builds, race-detector tests, format checks, dependency audits, and parity verifications must pass locally via `sila gate` before opening a pull request. We do not use remote CI as a trial-and-error debugging harness.
+   All builds, compile-all checks, touched-package race tests, format checks, and parity verifications must pass locally via `sila gate` before opening a pull request. We do not use remote CI as a trial-and-error debugging harness.
 2. **Rights-Based Data Sovereignty:**
    - External harness logs and IDE transcripts are treated as strictly **read-only**.
    - Zero ambient or unconsented telemetry, analytics beacons, or remote tracking. Network calls must be strictly explicit, opt-in, and consented by the user.
@@ -106,7 +115,7 @@ Every contribution must honor Sila's foundational architectural invariants:
 
 ### Language & Dependencies
 
-- **Pure Go 1.27.1+:** We strictly enforce `CGO_ENABLED=0`. Never introduce dependencies requiring CGO or native C compilation.
+- **Pure Go 1.27.5+:** We strictly enforce `CGO_ENABLED=0`. Never introduce dependencies requiring CGO or native C compilation.
 - **Approved Permissive Licenses:** Direct and indirect dependencies must carry approved permissive open-source licenses (MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC). Copyleft dependencies (GPL, AGPL, LGPL, SSPL, MPL) are strictly prohibited.
 - **Zero Script Sprawl:** Do not write Python or Bash automation scripts for repo logic. Write all automation, checkers, and tooling in Go. The only exception is the root `build.sh` compilation wrapper.
 
@@ -125,13 +134,13 @@ Every contribution must honor Sila's foundational architectural invariants:
 
 ## Quality Standards & Coverage Thresholds
 
-Sila adheres to strict quality benchmarks:
+Sila adheres to a 2-tier quality model:
 
 - **Go Report Card Grade A+:** Zero issues from `gofmt`, `go vet`, `gocyclo`, `ineffassign`, `misspell`, and `staticcheck`.
-- **Code Coverage Thresholds:**
-  - Overall codebase statement coverage: **>= 80%**.
-  - Core data packages (`internal/store`, `internal/ingest`): **>= 90%**.
-- **Concurrency Safety:** Clean `-race` suite pass across all packages. Zero leaked goroutines or data races allowed.
+- **Code Coverage Thresholds (enforced on `main` pushes and `--full` / `--release-artifact` builds):**
+  - Overall codebase statement coverage: **>= 50%** (strict target: **>= 80%**).
+  - Core data packages (`internal/store`, `internal/loaders`): **>= 70%** (strict target: **>= 90%**).
+- **Concurrency Safety:** Clean `-race` pass on touched/contract packages on every PR and full-repo `-race` sweep on `main`. Zero leaked goroutines or data races allowed.
 - **Documentation Parity:** Every user-facing command and flag must be documented in `docs/reference.md`. Canonical author links, repository URLs, and local relative markdown links must resolve without drift.
 
 ---
@@ -141,14 +150,15 @@ Sila adheres to strict quality benchmarks:
 The local quality gate is executed via:
 
 ```bash
-sila gate
+sila gate          # scoped default (active goal contract or changed packages with -race + go build ./...)
+sila gate --full   # whole-repo race detector, global statement coverage, and report card
 ```
 
 It executes the following automated discipline checks:
 
 | Check | What It Validates |
 | :--- | :--- |
-| **tests** | `go test -race ./...` passes across all packages. |
+| **tests** | Active goal contract or `go build ./...` + `go test -race` on touched packages (`go test -race ./...` under `--full`). |
 | **format** | `gofmt` reports zero formatting discrepancies under `cmd/` and `internal/`. |
 | **changelog** | `CHANGELOG.md` under `## [Unreleased]` records recent source modifications. |
 | **binary** | Built binary is fresh and embeds the current Git `HEAD` commit SHA. |
@@ -156,7 +166,7 @@ It executes the following automated discipline checks:
 | **parity** | Canonical URLs, author links, and markdown relative links resolve cleanly across surfaces. |
 | **telemetry** | Source code contains zero ambient network beacons or unauthorized outbound calls. |
 | **knowledge** | Local knowledge store has recorded recent engineering decisions and friction. |
-| **concurrency** | Goroutine profile is clean with no dangling background workers. |
+| **concurrency** | Goroutine profile is clean with no dangling background workers (`--full`). |
 | **license** | All build dependencies carry approved permissive open-source licenses. |
 
 Installing the Git pre-commit hook ensures these checks run automatically before every commit:

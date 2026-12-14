@@ -153,7 +153,7 @@ func StackRules(stack string) []string {
 			"2. Goroutine & Context Safety: require context.Context on all background routines; declare defer cancel() immediately after timeout context creation; ensure goroutine leak prevention.",
 			"3. Goal Scaffolding: break findings into discrete single-outcome packages under goals/<slug>/ with goal.md, facts.md, plan.md, and explicit dependencies.",
 			"4. Test-Driven Implementation: claim goal locks before editing; write table-driven tests verifying both acceptance assertions and negative rejection paths.",
-			"5. Quality Gates & Race Detector Discipline: verify changes locally with linter scripts and full race detection ('go test -race ./...') with zero tolerance for data races.",
+			"5. Quality Gates & Race Detector Discipline: verify changes locally with go vet, full compile checks ('go test -run=^$ ./...'), and race detection ('go test -race' on touched or contract packages, reserving full-repo '-race ./...' for main/release) with zero tolerance for data races.",
 			"6. Attributed Commits: use semantic prefixes containing the goal slug: feat(scope): desc [goal: <slug>]; run sila goals audit to certify receipts.",
 			"7. Git Branch Discipline: develop on dedicated feature branches; never push unprompted to remotes; re-verify race tests on merged main.",
 			"8. Security & Trust Boundaries: validate all CLI flags and stdin readers; enforce UID ownership; use mode 0600 on sensitive temporary storage.",

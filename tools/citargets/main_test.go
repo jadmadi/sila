@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -73,5 +76,65 @@ func TestFilterTargets_OnlyAndExclude(t *testing.T) {
 	want := []string{mod + "/cmd/sila", mod + "/internal/release"}
 	if !reflect.DeepEqual(withoutStoreAndGoals, want) {
 		t.Fatalf("exclude store,goals = %v, want %v", withoutStoreAndGoals, want)
+	}
+}
+
+func TestSelectTargets_DirectSkipsReverseDeps(t *testing.T) {
+	pkgs, mod := sampleGraph()
+
+	got := selectTargetsWithMode(pkgs, mod, []string{"internal/loaders/t3.go"}, false, true)
+	want := []string{mod + "/internal/loaders"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("selectTargetsWithMode(loaders, direct=true) = %v, want %v", got, want)
+	}
+
+	// Global triggers still escalate to the full package set even in --direct mode.
+	for _, trigger := range []string{"go.mod", "build.sh", ".github/workflows/ci.yml"} {
+		all := selectTargetsWithMode(pkgs, mod, []string{trigger}, false, true)
+		if len(all) != len(pkgs) {
+			t.Fatalf("direct trigger %q selected %d pkgs, want all %d", trigger, len(all), len(pkgs))
+		}
+	}
+}
+
+func TestGitDirtyFilesIncludesTrackedAndUntracked(t *testing.T) {
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-b", "main")
+	runGit("config", "user.name", "Test")
+	runGit("config", "user.email", "test@example.com")
+
+	tracked := filepath.Join(dir, "tracked.go")
+	if err := os.WriteFile(tracked, []byte("package p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "tracked.go")
+	runGit("commit", "-m", "chore: init")
+
+	if err := os.WriteFile(tracked, []byte("package p\n// changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new_file.go"), []byte("package p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := gitDirtyFiles(dir)
+	if err != nil {
+		t.Fatalf("gitDirtyFiles: %v", err)
+	}
+	want := map[string]bool{"tracked.go": true, "new_file.go": true}
+	if len(got) != len(want) {
+		t.Fatalf("gitDirtyFiles = %v, want keys %v", got, want)
+	}
+	for _, f := range got {
+		if !want[f] {
+			t.Fatalf("unexpected dirty file %q in %v", f, got)
+		}
 	}
 }

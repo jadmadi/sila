@@ -52,8 +52,10 @@ ${BOLD}OPTIONS & TARGETS:${RESET}
   ${BOLD}--target <os/arch>${RESET}    Cross-compile for target (e.g., --target linux/amd64 or --target darwin/arm64)
   ${BOLD}--all${RESET}                 Cross-compile for all major platforms (linux, darwin, windows x amd64, arm64)
                         Outputs release assets and dist/checksums.txt.
-  ${BOLD}--release-artifact${RESET}    Require HEAD to be an annotated vMAJOR.MINOR.PATCH tag; used by scripts/release.sh.
-  ${BOLD}--check${RESET}               Run Go Report Card and test coverage preflight verification
+  ${BOLD}--release-artifact${RESET}    Require HEAD to be an annotated vMAJOR.MINOR.PATCH tag; runs full-repo coverage sweep.
+  ${BOLD}--check${RESET}               Run Go Report Card, compile all packages/tests, and test touched packages (scoped fast preflight)
+  ${BOLD}--full${RESET}                With --check, run the full-repo coverage sweep across all packages instead of scoped packages
+  ${BOLD}--base=<ref>${RESET}          Git base ref for --check scoped package selection (default: origin/main or working tree)
   ${BOLD}--install[=<dir>]${RESET}     Copy the native single build into a bin dir (default: ~/.local/bin).
                                 Pass --install=/usr/local/bin for system-wide sandbox visibility
                                 (Antigravity, Cursor, DevContainers); may require sudo.
@@ -77,6 +79,8 @@ TARGET_OS_ARCH=""
 BUILD_ALL=false
 RELEASE_ARTIFACT=false
 CHECK=false
+FULL_CHECK=false
+CHECK_BASE=""
 PUBLIC_CHECK=false
 if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
     INSTALL_DIR="/usr/local/bin"
@@ -105,6 +109,22 @@ while [[ $# -gt 0 ]]; do
         --check)
             CHECK=true
             shift
+            ;;
+        --full)
+            FULL_CHECK=true
+            shift
+            ;;
+        --base=*)
+            CHECK_BASE="${1#*=}"
+            shift
+            ;;
+        --base)
+            if [[ $# -lt 2 ]]; then
+                echo -e "${RED}Error: --base requires a git ref argument.${RESET}" >&2
+                exit 2
+            fi
+            CHECK_BASE="$2"
+            shift 2
             ;;
         --public)
             PUBLIC_CHECK=true
@@ -232,7 +252,11 @@ build_single() {
 }
 
 if [[ "$RELEASE_ARTIFACT" == "true" || "$CHECK" == "true" ]]; then
-    echo -e "${BOLD}Running quality preflight (Go Report Card & Test Coverage)...${RESET}"
+    if [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
+        echo -e "${BOLD}Running full quality preflight (Go Report Card & full-repo Test Coverage)...${RESET}"
+    else
+        echo -e "${BOLD}Running scoped quality preflight (Go Report Card, compile-all, touched packages)...${RESET}"
+    fi
     if ! go run ./cmd/sila gate report-card; then
         echo -e "${RED}Error: Go Report Card preflight failed.${RESET}" >&2
         exit 1
@@ -251,21 +275,61 @@ if [[ "$RELEASE_ARTIFACT" == "true" || "$CHECK" == "true" ]]; then
         echo -e "${YELLOW}Public preflight: skipping private goal-receipt tests.${RESET}"
     fi
     TEST_PARALLEL="${SILA_TEST_PARALLEL:-2}"
-    if ! go test -p="$TEST_PARALLEL" -coverprofile="$COVER_TMP" "${GO_TEST_SKIP[@]}" ./cmd/... ./internal/... >"$TEST_LOG" 2>&1; then
-        echo -e "${RED}Error: Test suite failed during release quality preflight.${RESET}" >&2
-        cat "$TEST_LOG" >&2
-        exit 1
-    fi
-    rm -f "$TEST_LOG"
 
-    if [[ ! -s "$COVER_TMP" ]]; then
-        echo -e "${RED}Error: Coverage profile is missing or empty.${RESET}" >&2
-        exit 1
-    fi
+    if [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
+        if ! go test -p="$TEST_PARALLEL" -coverprofile="$COVER_TMP" "${GO_TEST_SKIP[@]+"${GO_TEST_SKIP[@]}"}" ./cmd/... ./internal/... >"$TEST_LOG" 2>&1; then
+            echo -e "${RED}Error: Test suite failed during release quality preflight.${RESET}" >&2
+            cat "$TEST_LOG" >&2
+            exit 1
+        fi
+        rm -f "$TEST_LOG"
 
-    if ! go run ./cmd/sila gate coverage --profile="$COVER_TMP"; then
-        echo -e "${RED}Error: Test coverage requirements rejected.${RESET}" >&2
-        exit 1
+        if [[ ! -s "$COVER_TMP" ]]; then
+            echo -e "${RED}Error: Coverage profile is missing or empty.${RESET}" >&2
+            exit 1
+        fi
+
+        if ! go run ./cmd/sila gate coverage --profile="$COVER_TMP"; then
+            echo -e "${RED}Error: Test coverage requirements rejected.${RESET}" >&2
+            exit 1
+        fi
+    else
+        if ! go test -run='^$' ./... >"$TEST_LOG" 2>&1; then
+            echo -e "${RED}Error: Cross-package compilation failed during quality preflight.${RESET}" >&2
+            cat "$TEST_LOG" >&2
+            exit 1
+        fi
+
+        CITARGETS_ARGS=(--direct --include-dirty)
+        if [[ -n "$CHECK_BASE" ]]; then
+            CITARGETS_ARGS+=(--base="$CHECK_BASE")
+        elif git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+            CITARGETS_ARGS+=(--base=origin/main)
+        elif git rev-parse --verify --quiet main >/dev/null 2>&1; then
+            CITARGETS_ARGS+=(--base=main)
+        fi
+
+        RAW_TARGETS="$(go run ./tools/citargets "${CITARGETS_ARGS[@]}")"
+        SCOPED_PKGS=()
+        if [[ -n "$RAW_TARGETS" ]]; then
+            while IFS= read -r pkg; do
+                if [[ -n "$pkg" ]]; then
+                    SCOPED_PKGS+=("$pkg")
+                fi
+            done <<< "$RAW_TARGETS"
+        fi
+
+        if [[ "${#SCOPED_PKGS[@]}" -gt 0 ]]; then
+            echo -e "${CYAN}Testing ${#SCOPED_PKGS[@]} scoped package(s) (-p=${TEST_PARALLEL})...${RESET}"
+            if ! go test -p="$TEST_PARALLEL" "${GO_TEST_SKIP[@]+"${GO_TEST_SKIP[@]}"}" "${SCOPED_PKGS[@]}" >"$TEST_LOG" 2>&1; then
+                echo -e "${RED}Error: Scoped test suite failed during quality preflight.${RESET}" >&2
+                cat "$TEST_LOG" >&2
+                exit 1
+            fi
+        else
+            echo -e "${CYAN}No changed Go packages vs base (compile-all + report-card clean); pass --full for whole-repo coverage sweep.${RESET}"
+        fi
+        rm -f "$TEST_LOG"
     fi
 
     trap - EXIT INT TERM

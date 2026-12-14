@@ -22,16 +22,21 @@ inspect goal status before starting a structured change.
 
 ## Required local checks
 
-Run these before opening a pull request:
+Run these before opening a pull request (2-tier verification: compile every
+package and test binary, race-test what you touched, and leave the full-repo
+sweep for `main` pushes and release tags):
 
 ```bash
-gofmt -l cmd internal scripts tools test
+gofmt -l cmd internal scripts tools
 go vet ./...
-go test -race ./...
-./build.sh --check --no-install
+go test -run='^$' ./...
+go test -race <touched-packages>   # or `sila gate` (scoped by default)
+./build.sh --check --no-install    # pass `--full` for whole-repo coverage sweep
 ```
 
-CI runs the same commands. Do not use CI as a trial-and-error debugger.
+PR CI runs the same scoped 2-tier checks; pushes to `main` and `--release-artifact`
+builds run the complete full-repo `-race` and coverage sweep. Do not use CI as a
+trial-and-error debugger.
 
 ## Code conventions
 
