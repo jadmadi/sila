@@ -150,6 +150,21 @@ func TestGitDirtyFiles(t *testing.T) {
 			},
 		},
 		{
+			name: "staged_rename_returns_both_source_and_destination",
+			setup: func(t *testing.T) string {
+				dir := initGitRepo(t)
+				cmd := exec.Command("git", "-C", dir, "mv", "tracked.go", "renamed.go")
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git mv: %v\n%s", err, string(out))
+				}
+				return dir
+			},
+			want: map[string]bool{
+				"tracked.go": true,
+				"renamed.go": true,
+			},
+		},
+		{
 			name: "outside_git_repository_returns_error",
 			setup: func(t *testing.T) string {
 				return t.TempDir()

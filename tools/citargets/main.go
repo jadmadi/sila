@@ -153,7 +153,7 @@ func loadPackages(repoDir string) ([]pkgNode, string, error) {
 }
 
 func gitChangedFiles(repoDir, baseRef string) ([]string, error) {
-	cmd := exec.Command("git", "diff", "-z", "--name-only", baseRef+"...HEAD")
+	cmd := exec.Command("git", "diff", "-z", "--no-renames", "--name-only", baseRef+"...HEAD")
 	cmd.Dir = repoDir
 	out, err := cmd.Output()
 	if err != nil {
@@ -174,7 +174,7 @@ func gitDirtyFiles(repoDir string) ([]string, error) {
 		}
 	}
 
-	diffCmd := exec.Command("git", "diff", "-z", "--name-only", "HEAD")
+	diffCmd := exec.Command("git", "diff", "-z", "--no-renames", "--name-only", "HEAD")
 	diffCmd.Dir = repoDir
 	diffOut, err := diffCmd.Output()
 	if err != nil {
