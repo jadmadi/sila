@@ -211,3 +211,57 @@ func TestT3ProviderProvenancePreservesUmbrellaTotalAndFilters(t *testing.T) {
 		t.Fatalf("activity --tool=t3 returned %d sessions, want 2", len(actAll.Sessions))
 	}
 }
+
+func TestT3ReplayUpgradesLegacyOccurrenceWithoutDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "k.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	legacyMsg := loaders.Message{
+		Tool:           "t3",
+		SessionID:      "thread-replay",
+		ProjectDir:     repo,
+		TS:             ts,
+		Role:           "user",
+		Content:        "boundary watermark replay message",
+		SourceLocation: "statev2.sqlite",
+		SourceOrder:    7,
+	}
+	upgradedMsg := legacyMsg
+	upgradedMsg.Tool = "t3/codex"
+
+	// 1. Initial pre-upgrade ingest wrote bare "t3" occurrence.
+	if _, err := runWithSources(st, map[string]*loaders.Source{
+		"t3": {Name: "t3", DBPath: dir, New: func(string) loaders.Loader { return staticLoader{name: "t3", msgs: []loaders.Message{legacyMsg}} }},
+	}, Options{Tools: []string{"t3"}, Out: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Watermark boundary replay or --full re-ingests with "t3/codex".
+	res, err := runWithSources(st, map[string]*loaders.Source{
+		"t3": {Name: "t3", DBPath: dir, New: func(string) loaders.Loader { return staticLoader{name: "t3", msgs: []loaders.Message{upgradedMsg}} }},
+	}, Options{Tools: []string{"t3"}, Full: true, Out: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || res[0].NewRecords != 0 || res[0].Merged != 0 {
+		t.Fatalf("expected in-place provider enrichment without new/merged bump, got %+v", res)
+	}
+
+	var occCount int
+	var occTool string
+	if err := st.DB.QueryRow(`SELECT COUNT(*), MIN(tool) FROM source_occurrences`).Scan(&occCount, &occTool); err != nil {
+		t.Fatal(err)
+	}
+	if occCount != 1 || occTool != "t3/codex" {
+		t.Fatalf("source_occurrences = (%d, %q), want (1, \"t3/codex\")", occCount, occTool)
+	}
+}

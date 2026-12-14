@@ -84,7 +84,7 @@ func CollectSnapshot(ctx context.Context, st *store.Store, project, workspaceDir
 
 	// 2. Scan Goals for Active Claims, Roadmap DAG, and Concurrency
 	if project != "" {
-		audit, err := goals.ScanGoals(goals.CanonicalGoalsRoot(targetDir))
+		audit, err := goals.ScanGoalsReadOnly(goals.CanonicalGoalsRoot(targetDir))
 		if err == nil && audit != nil {
 			collectMultiProjectGoalTelemetry(snap, []ProjectAuditEntry{{ProjectID: project, Audit: audit}})
 		}
@@ -107,18 +107,19 @@ func CollectSnapshot(ctx context.Context, st *store.Store, project, workspaceDir
 		}
 
 		// Also check if workspaceDir has a goals/ directory that isn't already included
+		canonWorkspaceDir := goals.CanonicalGoalsRootForTarget(workspaceDir, true)
 		hasWorkspaceDir := false
 		for _, e := range entries {
-			if e.Audit != nil && (e.Audit.ProjectDir == workspaceDir || (e.Audit.Project != "" && e.Audit.Project == filepath.Base(workspaceDir))) {
+			if e.Audit != nil && (e.Audit.ProjectDir == canonWorkspaceDir || e.Audit.ProjectDir == workspaceDir || (e.Audit.Project != "" && e.Audit.Project == filepath.Base(canonWorkspaceDir))) {
 				hasWorkspaceDir = true
 				break
 			}
 		}
 		if !hasWorkspaceDir {
-			if audit, err := goals.ScanGoals(workspaceDir); err == nil && audit != nil && audit.Total > 0 {
+			if audit, err := goals.ScanGoalsReadOnly(canonWorkspaceDir); err == nil && audit != nil && audit.Total > 0 {
 				projName := ""
 				if len(entries) > 0 {
-					projName = filepath.Base(workspaceDir)
+					projName = filepath.Base(canonWorkspaceDir)
 				}
 				entries = append(entries, ProjectAuditEntry{
 					ProjectID: projName,
@@ -130,7 +131,7 @@ func CollectSnapshot(ctx context.Context, st *store.Store, project, workspaceDir
 		if len(entries) > 0 {
 			collectMultiProjectGoalTelemetry(snap, entries)
 		} else {
-			if audit, err := goals.ScanGoals(workspaceDir); err == nil && audit != nil {
+			if audit, err := goals.ScanGoalsReadOnly(canonWorkspaceDir); err == nil && audit != nil {
 				collectMultiProjectGoalTelemetry(snap, []ProjectAuditEntry{{ProjectID: "", Audit: audit}})
 			}
 		}

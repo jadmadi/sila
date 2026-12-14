@@ -65,8 +65,19 @@ func SaveSharedClaim(rootDir, slug string, claim *GoalClaim) error {
 
 // LoadEffectiveClaim loads the active claim for slug from the worktree-local
 // goals/<slug>/claim.json first, falling back to the shared common-dir mirror.
-// Stale shared mirrors for goals with verified commit closure are pruned.
+// Stale shared mirrors for goals with verified commit closure are pruned unless
+// another linked worktree actively holds an unclosed local claim.
 func LoadEffectiveClaim(rootDir, slug string) (*GoalClaim, error) {
+	return loadEffectiveClaim(rootDir, slug, false)
+}
+
+// LoadEffectiveClaimReadOnly loads the active claim for slug without mutating or
+// deleting shared claim mirrors on disk.
+func LoadEffectiveClaimReadOnly(rootDir, slug string) (*GoalClaim, error) {
+	return loadEffectiveClaim(rootDir, slug, true)
+}
+
+func loadEffectiveClaim(rootDir, slug string, readOnly bool) (*GoalClaim, error) {
 	cleanSlug := filepath.Clean(strings.TrimSpace(slug))
 	if cleanSlug == "" || cleanSlug == "." {
 		return nil, nil
@@ -80,21 +91,44 @@ func LoadEffectiveClaim(rootDir, slug string) (*GoalClaim, error) {
 
 	sharedPath := SharedClaimPath(cleanRoot, cleanSlug)
 	if fileExists(sharedPath) {
-		if HasVerifiedCommitClosure(cleanRoot, cleanSlug) {
-			_ = os.Remove(sharedPath)
-			return nil, nil
-		}
 		claim, err := readClaim(sharedPath)
 		if err != nil {
+			if !readOnly && HasVerifiedCommitClosure(cleanRoot, cleanSlug) {
+				_ = os.Remove(sharedPath)
+				return nil, nil
+			}
 			return nil, err
 		}
 		if claim != nil && (claim.GoalSlug == "" || claim.GoalSlug == "claims") {
 			claim.GoalSlug = cleanSlug
 		}
+		if HasVerifiedCommitClosure(cleanRoot, cleanSlug) {
+			if isActiveForeignWorktreeClaim(cleanRoot, cleanSlug, claim) {
+				return claim, nil
+			}
+			if !readOnly {
+				_ = os.Remove(sharedPath)
+			}
+			return nil, nil
+		}
 		return claim, nil
 	}
 
 	return nil, nil
+}
+
+func isActiveForeignWorktreeClaim(cleanRoot, cleanSlug string, claim *GoalClaim) bool {
+	if claim == nil || strings.TrimSpace(claim.WorktreePath) == "" {
+		return false
+	}
+	wt := resolveGoalsRootDir(claim.WorktreePath)
+	if SameWorktreePath(wt, cleanRoot) {
+		return false
+	}
+	if !fileExists(filepath.Join(wt, "goals", cleanSlug, "claim.json")) {
+		return false
+	}
+	return !HasVerifiedCommitClosure(wt, cleanSlug)
 }
 
 // RemoveSharedClaim deletes the shared claim mirror for slug if present.

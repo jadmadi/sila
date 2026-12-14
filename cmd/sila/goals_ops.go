@@ -486,14 +486,7 @@ func (gc *goalsContext) handleTasks(targetDir string, args []string) {
 	}
 
 	// List tasks (read-only: resolve canonical primary-checkout goals root)
-	readDir := targetDir
-	if strings.TrimSpace(gc.project) == "" || strings.TrimSpace(gc.project) == "." {
-		if resolved, rErr := goals.ResolveReadProjectDir(st, gc.project); rErr == nil && resolved != "" {
-			readDir = resolved
-		}
-	} else if readDir != "" {
-		readDir = goals.CanonicalGoalsRoot(readDir)
-	}
+	readDir := gc.resolveCanonicalReadDir(targetDir)
 	tasks, err := goals.GetGoalTasks(readDir, slug)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila goals tasks error: %v\n", err)

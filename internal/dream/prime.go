@@ -62,6 +62,7 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 	}
 
 	projectSel := opts.ProjectSel
+	implicitProject := strings.TrimSpace(projectSel) == "" || strings.TrimSpace(projectSel) == "."
 	resolvedDir := projectDir
 	if projectSel != "" {
 		if st != nil {
@@ -180,8 +181,8 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 
 	// 5. Goals aggregation and bounding
 	var allCompleted []goals.Goal
-	if goalsRoot := goals.FindGoalsRoot(goals.CanonicalGoalsRoot(resolvedDir)); goalsRoot != "" {
-		if audit, err := goals.ScanGoals(goalsRoot); err == nil && audit != nil {
+	if goalsRoot := goals.FindGoalsRoot(goals.CanonicalGoalsRootForTarget(resolvedDir, implicitProject)); goalsRoot != "" {
+		if audit, err := goals.ScanGoalsReadOnly(goalsRoot); err == nil && audit != nil {
 			for i := range audit.Goals {
 				g := &audit.Goals[i]
 				if g.Claim != nil && summary.ActiveGoal == nil {

@@ -580,9 +580,10 @@ func subcommandUsageOps(sub string, ui render.UI) bool {
 		line("-p, --project=<id>", "Project scope (linked worktrees resolve to the primary checkout)")
 		line("--port=<N>", "HTTP server port (default: 7452 with auto-fallback)")
 		line("--host=<addr>", "HTTP host binding (default: 127.0.0.1)")
+		line("--expose", "Allow binding --host to a non-loopback interface")
 		line("--no-open", "Do not automatically launch system browser")
-		line("--json", "Emit machine-readable JSON snapshot")
-		line("--toon", "Emit Token-Oriented Object Notation snapshot")
+		line("--json", "Emit JSON startup metadata while serving (or one-shot JSON with 'snapshot')")
+		line("--toon", "Emit one-shot Token-Oriented Object Notation snapshot and exit")
 		line("--plain", "Print one-shot plain terminal snapshot and exit")
 	case "ui", "web":
 		fmt.Fprintln(o, ui.Cyan(ui.Bold("sila ui"))+"  -  interactive local web cockpit for decision-making & knowledge navigation")

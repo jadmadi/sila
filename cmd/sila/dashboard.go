@@ -18,7 +18,7 @@ import (
 
 // runDashboard implements `sila dashboard`: a read-only local continuity surface
 // over the canonical primary-checkout goals root and the local knowledge store.
-func runDashboard(ui render.UI, dbPath, project string, port int, host string, noOpen, jsonOut, toonOut, plain bool, args []string) {
+func runDashboard(ui render.UI, dbPath, project string, port int, host string, noOpen, expose, jsonOut, toonOut, plain bool, args []string) {
 	oneShot := toonOut || plain
 	if len(args) > 0 {
 		switch strings.ToLower(strings.TrimSpace(args[0])) {
@@ -67,7 +67,7 @@ func runDashboard(ui render.UI, dbPath, project string, port int, host string, n
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	if err := runDashboardServeContext(ctx, ui, dbPath, project, port, host, noOpen, jsonOut); err != nil {
+	if err := runDashboardServeContext(ctx, ui, dbPath, project, port, host, noOpen, expose, jsonOut); err != nil {
 		if jsonOut {
 			emitJSON(map[string]any{"error": err.Error()})
 		} else {
@@ -77,17 +77,20 @@ func runDashboard(ui render.UI, dbPath, project string, port int, host string, n
 	}
 }
 
-func runDashboardServeContext(ctx context.Context, ui render.UI, dbPath, project string, port int, host string, noOpen, jsonOut bool) error {
-	snap, err := dashboard.Collect(dbPath, project, time.Now().UTC())
-	if err != nil {
-		return err
-	}
-
+func runDashboardServeContext(ctx context.Context, ui render.UI, dbPath, project string, port int, host string, noOpen, expose, jsonOut bool) error {
 	if strings.TrimSpace(host) == "" {
 		host = "127.0.0.1"
 	}
+	if !dashboard.IsLoopbackHost(host) && !expose {
+		return fmt.Errorf("refusing to bind non-loopback host %q without explicit expose; keep the default 127.0.0.1 or pass --expose to accept the risk", host)
+	}
 	if port <= 0 {
 		port = 7452
+	}
+
+	snap, err := dashboard.Collect(dbPath, project, time.Now().UTC())
+	if err != nil {
+		return err
 	}
 
 	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
@@ -104,7 +107,7 @@ func runDashboardServeContext(ctx context.Context, ui render.UI, dbPath, project
 	url := fmt.Sprintf("http://%s", net.JoinHostPort(host, fmt.Sprintf("%d", actualPort)))
 
 	srv := &http.Server{
-		Handler:           dashboard.NewHandler(dbPath, project),
+		Handler:           dashboard.NewHandlerWithHost(dbPath, project, host),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

@@ -34,6 +34,7 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 		}
 	}
 
+	explicitTarget := strings.TrimSpace(project) != "" && strings.TrimSpace(project) != "."
 	targetDir, err := goals.ResolveProjectDir(st, project)
 	if err != nil && project != "" {
 		fmt.Fprintf(os.Stderr, "sila goals: %v\n", err)
@@ -225,6 +226,7 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 		dependent:        dependent,
 		args:             args,
 		targetDir:        targetDir,
+		explicitTarget:   explicitTarget,
 		filterMode:       filterMode,
 		sessionID:        sessionID,
 		staleRelease:     staleRelease,
@@ -344,9 +346,12 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 					args = args[1:]
 					continue
 				}
-				if targetDir == "" {
+				if !explicitTarget {
 					if resolved, err := goals.ResolveProjectDir(st, args[0]); err == nil {
 						targetDir = resolved
+						explicitTarget = true
+						gc.targetDir = resolved
+						gc.explicitTarget = true
 						args = args[1:]
 						continue
 					}
@@ -516,12 +521,9 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 		default:
 			// If args is a single positional, check if it's an integer or goal identifier before failing as project scope
 			if len(args) == 1 && sub != "" && !strings.HasPrefix(sub, "-") {
-				checkDir := targetDir
-				if checkDir == "" {
-					checkDir, _ = goals.ResolveProjectDir(st, "")
-				}
+				checkDir := gc.resolveCanonicalReadDir(targetDir)
 				if checkDir != "" {
-					if audit, err := goals.ScanGoals(checkDir); err == nil && len(audit.Goals) > 0 {
+					if audit, err := goals.ScanGoalsReadOnly(checkDir); err == nil && len(audit.Goals) > 0 {
 						if _, err := goals.ResolveGoalByIdentifier(audit, sub); err == nil {
 							gc.handleView(checkDir, []string{"view", sub})
 							return
@@ -548,6 +550,9 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 			}
 			if err == nil {
 				targetDir = resolved
+				explicitTarget = true
+				gc.targetDir = resolved
+				gc.explicitTarget = true
 				args = args[1:]
 				if len(args) > 0 {
 					switch args[0] {
@@ -603,6 +608,9 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 						return
 					case "view", "show", "inspect":
 						gc.handleView(targetDir, args)
+						return
+					case "tasks", "task":
+						gc.handleTasks(targetDir, args)
 						return
 					case "commit":
 						runGoalsCommit(ui, targetDir, args, commitMsg, goalsCommitOptions{
@@ -679,6 +687,7 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 	gc.checkMode = checkMode
 	gc.tierOpt = tierOpt
 	gc.targetDir = targetDir
+	gc.explicitTarget = explicitTarget
 	gc.args = args
 
 	if isGlobal {

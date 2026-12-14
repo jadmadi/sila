@@ -59,9 +59,10 @@ func resolveExistingGoalsRootCandidate(baseDir, candidate string) (string, bool)
 		p = filepath.Join(baseDir, p)
 	}
 	p = filepath.Clean(p)
-	// Allow pointing directly at ".../goals" or at the enclosing checkout root.
+	// Allow pointing directly at ".../goals" or at the enclosing checkout root,
+	// without misclassifying a repository checkout whose folder name is "goals".
 	if filepath.Base(p) == "goals" {
-		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() && !isCheckoutNamedGoals(p) {
 			parent := filepath.Dir(p)
 			if abs, aErr := filepath.Abs(parent); aErr == nil {
 				return abs, true
@@ -80,11 +81,34 @@ func resolveExistingGoalsRootCandidate(baseDir, candidate string) (string, bool)
 	return ResolveGoalsRootDir(abs), true
 }
 
+func isCheckoutNamedGoals(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".sila")); err == nil {
+		return true
+	}
+	childGoals := filepath.Join(dir, "goals")
+	if fi, err := os.Stat(childGoals); err == nil && fi.IsDir() {
+		if _, gErr := os.Stat(filepath.Join(childGoals, "goal.md")); os.IsNotExist(gErr) {
+			return true
+		}
+	}
+	return false
+}
+
 // CanonicalGoalsRoot resolves a directory (including a linked Git worktree or
 // nested subdirectory) to the repository's canonical primary-checkout root for
 // goal reads. Non-worktree and non-Git paths resolve via ResolveGoalsRootDir.
 func CanonicalGoalsRoot(dir string) string {
 	return canonicalGoalsRootWithEnv(dir, false)
+}
+
+// CanonicalGoalsRootForTarget resolves dir to the canonical primary-checkout
+// goals root, optionally honoring SILA_GOALS_ROOT when allowEnv is true (used
+// for implicit current-workspace reads while keeping explicit project targets isolated).
+func CanonicalGoalsRootForTarget(dir string, allowEnv bool) string {
+	return canonicalGoalsRootWithEnv(dir, allowEnv)
 }
 
 func canonicalGoalsRootWithEnv(dir string, allowEnv bool) string {
@@ -105,8 +129,13 @@ func canonicalGoalsRootWithEnv(dir string, allowEnv bool) string {
 
 	wtRoot := workspace.CanonicalRoot(abs)
 	mainRoot, ok := workspace.MainWorktreeRoot(abs)
+	if ok && !isValidPrimaryCheckout(mainRoot, wtRoot) {
+		mainRoot, ok = "", false
+	}
 	if !ok && isLinkedWorktreePointer(wtRoot) {
-		mainRoot, ok = primaryWorktreeFromGit(wtRoot)
+		if candidate, gitOK := primaryWorktreeFromGit(wtRoot); gitOK && isValidPrimaryCheckout(candidate, wtRoot) {
+			mainRoot, ok = candidate, true
+		}
 	}
 	if ok && mainRoot != "" && !SameWorktreePath(mainRoot, wtRoot) {
 		if cfg := ConfiguredGoalsRoot(mainRoot, false); cfg != "" {
@@ -124,12 +153,52 @@ func canonicalGoalsRootWithEnv(dir string, allowEnv bool) string {
 	return ResolveGoalsRootDir(abs)
 }
 
+func isValidPrimaryCheckout(candidate, wtRoot string) bool {
+	if strings.TrimSpace(candidate) == "" {
+		return false
+	}
+	fi, err := os.Stat(candidate)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(candidate, ".git")); err != nil {
+		return false
+	}
+	return SameWorktreePath(ResolveSharedSilaStateDir(candidate), ResolveSharedSilaStateDir(wtRoot))
+}
+
 func isLinkedWorktreePointer(repoRoot string) bool {
 	if repoRoot == "" {
 		return false
 	}
-	fi, err := os.Stat(filepath.Join(repoRoot, ".git"))
-	return err == nil && fi.Mode().IsRegular()
+	gitFile := filepath.Join(repoRoot, ".git")
+	fi, err := os.Stat(gitFile)
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(gitFile)
+	if err != nil {
+		return false
+	}
+	after, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	if !ok {
+		return false
+	}
+	gitdir := strings.TrimSpace(after)
+	if gitdir == "" {
+		return false
+	}
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(repoRoot, gitdir)
+	}
+	gitdir = filepath.Clean(gitdir)
+	if _, err := os.Stat(filepath.Join(gitdir, "commondir")); err == nil {
+		return true
+	}
+	slash := filepath.ToSlash(gitdir)
+	return strings.Contains(slash, "/worktrees/") ||
+		strings.Contains(slash, "/sila-worktrees/") ||
+		strings.Contains(slash, "/.git/worktree/")
 }
 
 func primaryWorktreeFromGit(dir string) (string, bool) {
@@ -139,33 +208,47 @@ func primaryWorktreeFromGit(dir string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	var curPath string
-	var curBare bool
-	flush := func() (string, bool) {
-		if curPath != "" && !curBare {
-			if fi, sErr := os.Stat(curPath); sErr == nil && fi.IsDir() {
-				return filepath.Clean(curPath), true
-			}
-		}
-		return "", false
-	}
+	var firstPath string
+	var firstBare bool
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
-			if p, ok := flush(); ok {
-				return p, true
+			if firstPath != "" {
+				break
 			}
-			curPath = ""
-			curBare = false
 			continue
 		}
 		if after, ok := strings.CutPrefix(line, "worktree "); ok {
-			curPath = strings.TrimSpace(after)
+			firstPath = strings.TrimSpace(after)
 		} else if line == "bare" {
-			curBare = true
+			firstBare = true
 		}
 	}
-	return flush()
+	if firstPath == "" || firstBare {
+		return "", false
+	}
+	cleaned := filepath.Clean(firstPath)
+	fi, sErr := os.Stat(cleaned)
+	if sErr != nil || !fi.IsDir() {
+		return "", false
+	}
+	if _, gErr := os.Stat(filepath.Join(cleaned, ".git")); gErr == nil {
+		return cleaned, true
+	}
+	// External --separate-git-dir repositories report the metadata directory as
+	// the first worktree entry; honor core.worktree when configured.
+	if wtOut, cErr := exec.CommandContext(ctx, "git", "--git-dir", cleaned, "config", "--get", "core.worktree").Output(); cErr == nil {
+		if wt := strings.TrimSpace(string(wtOut)); wt != "" {
+			if !filepath.IsAbs(wt) {
+				wt = filepath.Join(cleaned, wt)
+			}
+			wt = filepath.Clean(wt)
+			if _, gErr := os.Stat(filepath.Join(wt, ".git")); gErr == nil {
+				return wt, true
+			}
+		}
+	}
+	return "", false
 }
 
 // ResolveReadProjectDir resolves a project target for read-only goal surfaces

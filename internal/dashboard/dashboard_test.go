@@ -173,4 +173,13 @@ func TestDashboardCollectsCanonicalRootAcrossWorktreesAndRejectsMutations(t *tes
 	if recPost.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /api/snapshot code=%d, want 405 Method Not Allowed", recPost.Code)
 	}
+
+	// Verify DNS-rebinding defense: foreign Host headers are rejected with 403 Forbidden.
+	rebindReq := httptest.NewRequest(http.MethodGet, "/api/snapshot", nil)
+	rebindReq.Host = "evil.attacker.invalid:7452"
+	recRebind := httptest.NewRecorder()
+	handler.ServeHTTP(recRebind, rebindReq)
+	if recRebind.Code != http.StatusForbidden {
+		t.Fatalf("foreign Host /api/snapshot code=%d, want 403 Forbidden", recRebind.Code)
+	}
 }

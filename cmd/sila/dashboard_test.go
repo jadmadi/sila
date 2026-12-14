@@ -6,10 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jadmadi/sila/internal/dashboard"
+	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/render"
 )
 
@@ -27,6 +29,16 @@ func runGitDashboardCLITest(t *testing.T, dir string, args ...string) {
 	}
 }
 
+func sameResolvedDir(a, b string) bool {
+	if evalA, err := filepath.EvalSymlinks(a); err == nil {
+		a = evalA
+	}
+	if evalB, err := filepath.EvalSymlinks(b); err == nil {
+		b = evalB
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
 func TestDashboardSnapshotAndServeJSON(t *testing.T) {
 	base := t.TempDir()
 	repo := filepath.Join(base, "proj")
@@ -41,24 +53,29 @@ func TestDashboardSnapshotAndServeJSON(t *testing.T) {
 
 	// 1. One-shot snapshot JSON without touching or creating missing.db.
 	out := captureStdout(t, func() {
-		runDashboard(ui, dbPath, repo, 0, "127.0.0.1", true, true, false, false, []string{"snapshot"})
+		runDashboard(ui, dbPath, repo, 0, "127.0.0.1", true, false, true, false, false, []string{"snapshot"})
 	})
 	var snap dashboard.Snapshot
 	if err := json.Unmarshal([]byte(out), &snap); err != nil {
 		t.Fatalf("unmarshal snapshot json: %v\n%s", err, out)
 	}
-	if !snap.ReadOnly || snap.Counts.Total != 1 || snap.GoalsRoot != filepath.Join(repo, "goals") {
+	if !snap.ReadOnly || snap.Counts.Total != 1 || !sameResolvedDir(snap.GoalsRoot, filepath.Join(repo, "goals")) {
 		t.Fatalf("unexpected snapshot: %+v", snap)
 	}
 	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
 		t.Fatalf("read-only dashboard created missing db file at %s", dbPath)
 	}
 
-	// 2. HTTP serve mode starts cleanly on ephemeral port and shuts down on ctx cancel.
+	// 2. Non-loopback host binding without --expose is refused before opening a listener.
+	if err := runDashboardServeContext(context.Background(), ui, dbPath, repo, 0, "0.0.0.0", true, false, true); err == nil || !strings.Contains(err.Error(), "--expose") {
+		t.Fatalf("expected non-loopback refusal without --expose, got %v", err)
+	}
+
+	// 3. HTTP serve mode starts cleanly on ephemeral port and shuts down on ctx cancel.
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	serveOut := captureStdout(t, func() {
-		if err := runDashboardServeContext(ctx, ui, dbPath, repo, 0, "127.0.0.1", true, true); err != nil {
+		if err := runDashboardServeContext(ctx, ui, dbPath, repo, 0, "127.0.0.1", true, false, true); err != nil {
 			t.Fatalf("runDashboardServeContext: %v", err)
 		}
 	})
@@ -66,7 +83,8 @@ func TestDashboardSnapshotAndServeJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(serveOut), &servePayload); err != nil {
 		t.Fatalf("unmarshal serve json: %v\n%s", err, serveOut)
 	}
-	if servePayload["status"] != "serving" || servePayload["goals_root"] != filepath.Join(repo, "goals") {
+	gotServeRoot, _ := servePayload["goals_root"].(string)
+	if servePayload["status"] != "serving" || !sameResolvedDir(gotServeRoot, filepath.Join(repo, "goals")) {
 		t.Fatalf("unexpected serve payload: %+v", servePayload)
 	}
 }
@@ -109,7 +127,8 @@ func TestSilaGoalsJSONReportsCanonicalGoalsRootFromWorktree(t *testing.T) {
 		t.Fatalf("unmarshal sila goals --json: %v\n%s", err, out)
 	}
 	wantGoalsRoot := filepath.Join(mainRepo, "goals")
-	if got, _ := res["goals_root"].(string); got != wantGoalsRoot {
+	got, _ := res["goals_root"].(string)
+	if !sameResolvedDir(got, wantGoalsRoot) || !goals.SameWorktreePath(filepath.Dir(got), mainRepo) {
 		t.Fatalf("sila goals --json goals_root = %q, want %q", got, wantGoalsRoot)
 	}
 	if total, _ := res["total"].(float64); int(total) != 1 {

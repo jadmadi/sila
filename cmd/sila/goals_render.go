@@ -96,13 +96,7 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 	machineRead := jsonOut || toonOut || outModes.porcelain
 	readOnly := (machineRead && !outModes.sync) || noSync || checkMode || statsMode || filterMode != "" || sessionID != ""
 	if readOnly {
-		if strings.TrimSpace(gc.project) == "" || strings.TrimSpace(gc.project) == "." {
-			if resolved, rErr := goals.ResolveReadProjectDir(st, gc.project); rErr == nil && resolved != "" {
-				targetDir = resolved
-			}
-		} else if targetDir != "" {
-			targetDir = goals.CanonicalGoalsRoot(targetDir)
-		}
+		targetDir = gc.resolveCanonicalReadDir(targetDir)
 	} else if targetDir == "" {
 		targetDir, _ = goals.ResolveProjectDir(st, "")
 	}
@@ -115,7 +109,15 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 		}
 	}
 
-	res, err := goals.ScanGoals(targetDir)
+	var (
+		res *goals.AuditResult
+		err error
+	)
+	if readOnly {
+		res, err = goals.ScanGoalsReadOnly(targetDir)
+	} else {
+		res, err = goals.ScanGoals(targetDir)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila goals error: %v\n", err)
 		os.Exit(1)

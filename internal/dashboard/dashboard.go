@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
 	"os"
 	"sort"
@@ -116,11 +117,11 @@ func Collect(dbPath, projectSel string, now time.Time) (*Snapshot, error) {
 	var st *store.Store
 	storeExists := false
 	if strings.TrimSpace(dbPath) != "" {
-		if fi, err := os.Stat(dbPath); err == nil && !fi.IsDir() {
-			opened, oErr := store.OpenRO(dbPath)
-			if oErr != nil {
-				return nil, fmt.Errorf("open store read-only: %w", oErr)
-			}
+		opened, exists, oErr := store.OpenInspection(dbPath)
+		if oErr != nil {
+			return nil, fmt.Errorf("open store for inspection: %w", oErr)
+		}
+		if exists && opened != nil {
 			st = opened
 			storeExists = true
 			defer st.Close()
@@ -136,7 +137,7 @@ func Collect(dbPath, projectSel string, now time.Time) (*Snapshot, error) {
 		rootDir = goals.CanonicalGoalsRoot(cwd)
 	}
 
-	audit, err := goals.ScanGoals(rootDir)
+	audit, err := goals.ScanGoalsReadOnly(rootDir)
 	if err != nil {
 		return nil, fmt.Errorf("scan canonical goals root: %w", err)
 	}
@@ -168,7 +169,7 @@ func Collect(dbPath, projectSel string, now time.Time) (*Snapshot, error) {
 	}
 
 	for _, g := range audit.Goals {
-		if g.Status != "claimed" && g.Claim == nil {
+		if g.Status != "claimed" {
 			continue
 		}
 		cg := ClaimedGoal{
@@ -435,14 +436,64 @@ func RenderTOON(snap *Snapshot) string {
 	return b.String()
 }
 
+// IsLoopbackHost reports whether h (Host header or bind host, optional port
+// stripped) is a loopback name or address. Addresses are parsed via net.ParseIP
+// so DNS names such as 127.attacker.invalid never pass as loopback.
+func IsLoopbackHost(h string) bool {
+	cleaned := strings.Trim(hostOnly(strings.TrimSpace(h)), "[]")
+	switch strings.ToLower(cleaned) {
+	case "localhost", "::1":
+		return true
+	}
+	if ip := net.ParseIP(cleaned); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+// HostAllowed reports whether a request's Host header may be served by a
+// dashboard bound to boundHost, defending against DNS-rebinding attacks.
+func HostAllowed(hostHeader, boundHost string) bool {
+	h := strings.Trim(hostOnly(strings.TrimSpace(hostHeader)), "[]")
+	if h == "" {
+		return true
+	}
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	if IsLoopbackHost(h) {
+		return true
+	}
+	bound := strings.Trim(hostOnly(strings.TrimSpace(boundHost)), "[]")
+	return bound != "" && strings.EqualFold(h, bound)
+}
+
+func hostOnly(hostPort string) string {
+	if h, _, err := net.SplitHostPort(hostPort); err == nil {
+		return h
+	}
+	return hostPort
+}
+
 // NewHandler returns a strictly read-only HTTP handler serving the HTML
-// dashboard at `/` and the JSON continuity snapshot at `/api/snapshot`.
+// dashboard at `/` and the JSON continuity snapshot at `/api/snapshot`,
+// enforcing loopback/IP Host-header validation against DNS rebinding.
 func NewHandler(dbPath, projectSel string) http.Handler {
+	return NewHandlerWithHost(dbPath, projectSel, "127.0.0.1")
+}
+
+// NewHandlerWithHost returns a strictly read-only HTTP handler validating
+// incoming Host headers against loopback, IP literals, and boundHost.
+func NewHandlerWithHost(dbPath, projectSel, boundHost string) http.Handler {
 	mux := http.NewServeMux()
 	readOnlyGuard := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Cache-Control", "no-store")
+			if !HostAllowed(r.Host, boundHost) {
+				http.Error(w, "forbidden host header", http.StatusForbidden)
+				return
+			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				w.Header().Set("Allow", "GET, HEAD")
 				http.Error(w, "dashboard is read-only", http.StatusMethodNotAllowed)
@@ -554,7 +605,7 @@ var pageTemplate = template.Must(template.New("dashboard").Parse(`<!doctype html
     .meta { color: var(--muted); font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
       gap: 10px;
       margin-bottom: 20px;
     }
@@ -591,7 +642,7 @@ var pageTemplate = template.Must(template.New("dashboard").Parse(`<!doctype html
       <h1>sila · continuity dashboard <span class="badge">read-only</span></h1>
       <div class="meta">project: <strong id="project">{{.Project}}</strong> · canonical root: <span id="goals-root">{{.GoalsRoot}}</span></div>
     </div>
-    <div class="meta">last sync: <strong id="last-sync">{{.LastSync.Age}}</strong>{{if .LastSync.LastSource}} (<span id="last-source">{{.LastSync.LastSource}}</span>){{end}}</div>
+    <div class="meta">last sync: <strong id="last-sync">{{.LastSync.Age}}</strong><span id="last-source-wrap">{{if .LastSync.LastSource}} (<span id="last-source">{{.LastSync.LastSource}}</span>){{end}}</span></div>
   </header>
 
   <section class="grid" aria-label="Goals by status">
@@ -600,6 +651,7 @@ var pageTemplate = template.Must(template.New("dashboard").Parse(`<!doctype html
     <div class="stat"><div class="stat-label">Claimed</div><div class="stat-val warn" id="c-claimed">{{.Counts.Claimed}}</div></div>
     <div class="stat"><div class="stat-label">Pending</div><div class="stat-val" id="c-pending">{{.Counts.Pending}}</div></div>
     <div class="stat"><div class="stat-label">Blocked</div><div class="stat-val" id="c-blocked">{{.Counts.Blocked}}</div></div>
+    <div class="stat"><div class="stat-label">Draft</div><div class="stat-val" id="c-draft">{{.Counts.Draft}}</div></div>
     <div class="stat"><div class="stat-label">Implemented</div><div class="stat-val ok" id="c-implemented">{{.Counts.Implemented}}</div></div>
     <div class="stat"><div class="stat-label">Verified</div><div class="stat-val ok" id="c-verified">{{.Counts.Verified}}</div></div>
   </section>
@@ -607,6 +659,7 @@ var pageTemplate = template.Must(template.New("dashboard").Parse(`<!doctype html
   <div class="columns">
     <section class="panel">
       <h2>Claimed Goals</h2>
+      <div id="claimed-panel">
       {{if .ClaimedGoals}}
       <table>
         <thead><tr><th>Goal</th><th>Agent</th><th class="num">Tasks</th></tr></thead>
@@ -623,10 +676,12 @@ var pageTemplate = template.Must(template.New("dashboard").Parse(`<!doctype html
       {{else}}
       <p class="empty" id="claimed-empty">No active goal claims across worktrees.</p>
       {{end}}
+      </div>
     </section>
 
     <section class="panel">
       <h2>Messages by Harness</h2>
+      <div id="harness-panel">
       {{if .Harnesses}}
       <table>
         <thead><tr><th>Harness</th><th class="num">Project</th><th class="num">Store</th></tr></thead>
@@ -643,27 +698,31 @@ var pageTemplate = template.Must(template.New("dashboard").Parse(`<!doctype html
       {{else}}
       <p class="empty">No ingested messages yet. Run <code>sila sync</code> or <code>sila ingest t3</code>.</p>
       {{end}}
+      </div>
     </section>
   </div>
 
-  {{if .LatestHandoff}}
-  <section class="panel" style="margin-bottom:16px">
+  <section class="panel" id="handoff-section" style="margin-bottom:16px"{{if not .LatestHandoff}} hidden{{end}}>
     <h2>Latest Handoff</h2>
-    <div>{{.LatestHandoff.Summary}}</div>
-    {{if .LatestHandoff.OpenItems}}
-    <ul>
-      {{range .LatestHandoff.OpenItems}}<li>{{.}}</li>{{end}}
-    </ul>
-    {{end}}
+    <div id="handoff-panel">
+      {{if .LatestHandoff}}
+      <div>{{.LatestHandoff.Summary}}</div>
+      {{if .LatestHandoff.OpenItems}}
+      <ul>
+        {{range .LatestHandoff.OpenItems}}<li>{{.}}</li>{{end}}
+      </ul>
+      {{end}}
+      {{end}}
+    </div>
   </section>
-  {{end}}
 
   <section class="panel">
     <h2>Sync Sources</h2>
+    <div id="sources-panel">
     {{if .LastSync.Sources}}
     <table>
       <thead><tr><th>Source</th><th>Last Synced</th><th class="num">Age</th></tr></thead>
-      <tbody>
+      <tbody id="sources-body">
         {{range .LastSync.Sources}}
         <tr><td><code>{{.Tool}}</code></td><td><code>{{.SyncedAt}}</code></td><td class="num">{{.Age}}</td></tr>
         {{end}}
@@ -672,30 +731,130 @@ var pageTemplate = template.Must(template.New("dashboard").Parse(`<!doctype html
     {{else}}
     <p class="empty">No sync watermarks recorded in local store.</p>
     {{end}}
+    </div>
   </section>
 </main>
 <script>
-setInterval(async () => {
-  try {
-    const res = await fetch('/api/snapshot', { cache: 'no-store' });
-    if (!res.ok) return;
-    const s = await res.json();
-    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
-    set('project', s.project || '');
-    set('goals-root', s.goals_root || '');
-    set('last-sync', (s.last_sync && s.last_sync.age) || 'never');
-    if (s.last_sync && s.last_sync.last_source) set('last-source', s.last_sync.last_source);
-    if (s.counts) {
-      set('c-total', s.counts.total);
-      set('c-ready', s.counts.ready);
-      set('c-claimed', s.counts.claimed);
-      set('c-pending', s.counts.pending);
-      set('c-blocked', s.counts.blocked);
-      set('c-implemented', s.counts.implemented);
-      set('c-verified', s.counts.verified);
-    }
-  } catch (_) {}
-}, 5000);
+(() => {
+  const mk = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = String(text);
+    return el;
+  };
+  const buildTable = (headers, rows) => {
+    const tbl = mk('table');
+    const thead = mk('thead');
+    const htr = mk('tr');
+    for (const [label, cls] of headers) htr.appendChild(mk('th', cls, label));
+    thead.appendChild(htr);
+    tbl.appendChild(thead);
+    const tbody = mk('tbody');
+    for (const r of rows) tbody.appendChild(r);
+    tbl.appendChild(tbody);
+    return tbl;
+  };
+  setInterval(async () => {
+    try {
+      const res = await fetch('/api/snapshot', { cache: 'no-store' });
+      if (!res.ok) return;
+      const s = await res.json();
+      const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+      set('project', s.project || '');
+      set('goals-root', s.goals_root || '');
+      set('last-sync', (s.last_sync && s.last_sync.age) || 'never');
+      const srcWrap = document.getElementById('last-source-wrap');
+      if (srcWrap) {
+        srcWrap.textContent = (s.last_sync && s.last_sync.last_source) ? ' (' + s.last_sync.last_source + ')' : '';
+      }
+      if (s.counts) {
+        set('c-total', s.counts.total);
+        set('c-ready', s.counts.ready);
+        set('c-claimed', s.counts.claimed);
+        set('c-pending', s.counts.pending);
+        set('c-blocked', s.counts.blocked);
+        set('c-draft', s.counts.draft);
+        set('c-implemented', s.counts.implemented);
+        set('c-verified', s.counts.verified);
+      }
+
+      const claimedPanel = document.getElementById('claimed-panel');
+      if (claimedPanel) {
+        const list = Array.isArray(s.claimed_goals) ? s.claimed_goals : [];
+        if (list.length === 0) {
+          claimedPanel.replaceChildren(mk('p', 'empty', 'No active goal claims across worktrees.'));
+        } else {
+          const rows = list.map((cg) => {
+            const tr = mk('tr');
+            const tdGoal = mk('td');
+            tdGoal.appendChild(mk('code', '', cg.slug || ''));
+            tdGoal.appendChild(mk('div', '', cg.title || ''));
+            const tdAgent = mk('td');
+            tdAgent.appendChild(mk('code', '', cg.agent || 'agent'));
+            const tasks = cg.tasks_total > 0 ? (cg.tasks_met + '/' + cg.tasks_total) : '-';
+            tr.append(tdGoal, tdAgent, mk('td', 'num', tasks));
+            return tr;
+          });
+          claimedPanel.replaceChildren(buildTable([['Goal', ''], ['Agent', ''], ['Tasks', 'num']], rows));
+        }
+      }
+
+      const harnessPanel = document.getElementById('harness-panel');
+      if (harnessPanel) {
+        const list = Array.isArray(s.harnesses) ? s.harnesses : [];
+        if (list.length === 0) {
+          harnessPanel.replaceChildren(mk('p', 'empty', 'No ingested messages yet. Run sila sync or sila ingest t3.'));
+        } else {
+          const rows = list.map((h) => {
+            const tr = mk('tr', h.is_sub_provider ? 'sub' : '');
+            const tdTool = mk('td');
+            tdTool.appendChild(mk('code', '', h.tool || ''));
+            tr.append(tdTool, mk('td', 'num', h.project_messages || 0), mk('td', 'num', h.total_messages || 0));
+            return tr;
+          });
+          harnessPanel.replaceChildren(buildTable([['Harness', ''], ['Project', 'num'], ['Store', 'num']], rows));
+        }
+      }
+
+      const handoffSection = document.getElementById('handoff-section');
+      const handoffPanel = document.getElementById('handoff-panel');
+      if (handoffSection && handoffPanel) {
+        if (!s.latest_handoff) {
+          handoffSection.hidden = true;
+          handoffPanel.replaceChildren();
+        } else {
+          handoffSection.hidden = false;
+          const nodes = [mk('div', '', s.latest_handoff.summary || '')];
+          if (Array.isArray(s.latest_handoff.open_items) && s.latest_handoff.open_items.length > 0) {
+            const ul = mk('ul');
+            for (const item of s.latest_handoff.open_items) ul.appendChild(mk('li', '', item));
+            nodes.push(ul);
+          }
+          handoffPanel.replaceChildren(...nodes);
+        }
+      }
+
+      const sourcesPanel = document.getElementById('sources-panel');
+      if (sourcesPanel) {
+        const list = (s.last_sync && Array.isArray(s.last_sync.sources)) ? s.last_sync.sources : [];
+        if (list.length === 0) {
+          sourcesPanel.replaceChildren(mk('p', 'empty', 'No sync watermarks recorded in local store.'));
+        } else {
+          const rows = list.map((src) => {
+            const tr = mk('tr');
+            const tdTool = mk('td');
+            tdTool.appendChild(mk('code', '', src.tool || ''));
+            const tdAt = mk('td');
+            tdAt.appendChild(mk('code', '', src.synced_at || ''));
+            tr.append(tdTool, tdAt, mk('td', 'num', src.age || ''));
+            return tr;
+          });
+          sourcesPanel.replaceChildren(buildTable([['Source', ''], ['Last Synced', ''], ['Age', 'num']], rows));
+        }
+      }
+    } catch (_) {}
+  }, 5000);
+})();
 </script>
 </body>
 </html>
