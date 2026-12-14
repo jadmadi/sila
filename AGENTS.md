@@ -34,9 +34,10 @@ go test -race <touched-packages>   # or `sila gate` (scoped by default)
 ./build.sh --check --no-install    # pass `--full` for whole-repo coverage sweep
 ```
 
-PR CI runs the same scoped 2-tier checks; pushes to `main` and `--release-artifact`
-builds run the complete full-repo `-race` and coverage sweep. Do not use CI as a
-trial-and-error debugger.
+PR CI runs the same scoped 2-tier checks; pushes to `main` run the full-repo
+`-race` and coverage sweeps, `./build.sh --check --full` / `--release-artifact`
+enforce full-repo coverage, and `scripts/release.sh` runs a separate race sweep
+before building release artifacts. Do not use CI as a trial-and-error debugger.
 
 ## Code conventions
 

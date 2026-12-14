@@ -242,6 +242,7 @@ func evaluateGatePrePush(cwd string, skipArch, requireTests, strict bool) (gateR
 		checks = append(checks, gateSentry(provider))
 	}
 	verdict := computeGateVerdict(checks, requireTests, strict)
+	persistGateBaselineIfClean(cwd, verdict.Clean)
 	emitGateHeartbeats(cwd, checks)
 	receiptPath := writeGateRunReceipt(cwd, checks, verdict)
 	return gateReport{

@@ -97,44 +97,88 @@ func TestSelectTargets_DirectSkipsReverseDeps(t *testing.T) {
 	}
 }
 
-func TestGitDirtyFilesIncludesTrackedAndUntracked(t *testing.T) {
-	dir := t.TempDir()
-	runGit := func(args ...string) {
+func TestGitDirtyFiles(t *testing.T) {
+	initGitRepo := func(t *testing.T) string {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		dir := t.TempDir()
+		runGit := func(args ...string) {
+			t.Helper()
+			cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, string(out))
+			}
 		}
-	}
-	runGit("init", "-b", "main")
-	runGit("config", "user.name", "Test")
-	runGit("config", "user.email", "test@example.com")
+		runGit("init", "-b", "main")
+		runGit("config", "user.name", "Test")
+		runGit("config", "user.email", "test@example.com")
+		runGit("config", "commit.gpgsign", "false")
 
-	tracked := filepath.Join(dir, "tracked.go")
-	if err := os.WriteFile(tracked, []byte("package p\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit("add", "tracked.go")
-	runGit("commit", "-m", "chore: init")
-
-	if err := os.WriteFile(tracked, []byte("package p\n// changed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "new_file.go"), []byte("package p\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := gitDirtyFiles(dir)
-	if err != nil {
-		t.Fatalf("gitDirtyFiles: %v", err)
-	}
-	want := map[string]bool{"tracked.go": true, "new_file.go": true}
-	if len(got) != len(want) {
-		t.Fatalf("gitDirtyFiles = %v, want keys %v", got, want)
-	}
-	for _, f := range got {
-		if !want[f] {
-			t.Fatalf("unexpected dirty file %q in %v", f, got)
+		tracked := filepath.Join(dir, "tracked.go")
+		if err := os.WriteFile(tracked, []byte("package p\n"), 0o644); err != nil {
+			t.Fatal(err)
 		}
+		runGit("add", "tracked.go")
+		runGit("commit", "-m", "chore: init")
+		return dir
+	}
+
+	cases := []struct {
+		name    string
+		setup   func(t *testing.T) string
+		want    map[string]bool
+		wantErr bool
+	}{
+		{
+			name: "tracked_untracked_and_unicode_filenames",
+			setup: func(t *testing.T) string {
+				dir := initGitRepo(t)
+				if err := os.WriteFile(filepath.Join(dir, "tracked.go"), []byte("package p\n// changed\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "new_file.go"), []byte("package p\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "café.go"), []byte("package p\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return dir
+			},
+			want: map[string]bool{
+				"tracked.go":  true,
+				"new_file.go": true,
+				"café.go":     true,
+			},
+		},
+		{
+			name: "outside_git_repository_returns_error",
+			setup: func(t *testing.T) string {
+				return t.TempDir()
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tc.setup(t)
+			got, err := gitDirtyFiles(dir)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("gitDirtyFiles(%q) = %v, want non-nil error", dir, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("gitDirtyFiles(%q): %v", dir, err)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("gitDirtyFiles = %v, want keys %v", got, tc.want)
+			}
+			for _, f := range got {
+				if !tc.want[f] {
+					t.Fatalf("unexpected dirty file %q in %v", f, got)
+				}
+			}
+		})
 	}
 }

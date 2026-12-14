@@ -60,7 +60,8 @@ go test -race ./internal/loaders ./internal/store   # or `sila gate` (scoped by 
 # Fast scoped quality preflight + standalone binary build
 ./build.sh --check --no-install
 
-# Full-repo coverage & race sweep (runs automatically on main pushes & releases)
+# Full-repo coverage sweep (runs automatically on main pushes & releases;
+# scripts/release.sh and main CI run the full-repo -race sweep separately)
 ./build.sh --check --full --no-install
 
 # Build and install the standalone binary to ~/.local/bin/sila

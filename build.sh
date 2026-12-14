@@ -16,13 +16,22 @@ if [[ -f "$SCRIPT_DIR/CHANGELOG.md" ]]; then
     cmp -s "$SCRIPT_DIR/CHANGELOG.md" "$SCRIPT_DIR/internal/release/CHANGELOG.md" 2>/dev/null || cp "$SCRIPT_DIR/CHANGELOG.md" "$SCRIPT_DIR/internal/release/CHANGELOG.md"
 fi
 
-# ANSI color codes for terminal output
-BOLD=$'\033[1m'
-RED=$'\033[31m'
-GREEN=$'\033[32m'
-YELLOW=$'\033[33m'
-CYAN=$'\033[36m'
-RESET=$'\033[0m'
+# ANSI color codes for terminal output (disabled when redirected or NO_COLOR is set)
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    BOLD=$'\033[1m'
+    RED=$'\033[31m'
+    GREEN=$'\033[32m'
+    YELLOW=$'\033[33m'
+    CYAN=$'\033[36m'
+    RESET=$'\033[0m'
+else
+    BOLD=""
+    RED=""
+    GREEN=""
+    YELLOW=""
+    CYAN=""
+    RESET=""
+fi
 
 show_help() {
     cat <<EOF

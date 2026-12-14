@@ -38,9 +38,11 @@ jobs:
       - name: Race tests
         run: |
           PAR="$(nproc 2>/dev/null || echo 2)"
+          STORE_PKG=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE="origin/${{ github.base_ref }}"
             GOALS_PKG="$(go run ./tools/citargets --base="$BASE" --direct --only=internal/goals)"
+            STORE_PKG="$(go run ./tools/citargets --base="$BASE" --direct --only=internal/store)"
             RAW_PKGS="$(go run ./tools/citargets --base="$BASE" --direct --exclude=internal/store,internal/goals)"
           else
             GOALS_PKG="./internal/goals"
@@ -50,11 +52,15 @@ jobs:
             echo "==> Race testing goals package (-p=1): $GOALS_PKG"
             go test -race -short -p=1 -timeout=20m "$GOALS_PKG"
           fi
+          if [ -n "$STORE_PKG" ]; then
+            echo "==> Race testing store package (-p=1): $STORE_PKG"
+            go test -race -short -p=1 -timeout=20m "$STORE_PKG"
+          fi
           if [ -n "$RAW_PKGS" ]; then
             mapfile -t RACE_PKGS <<< "$RAW_PKGS"
             echo "==> Race testing ${#RACE_PKGS[@]} target package(s) (-p=$PAR)"
             go test -race -short -p="$PAR" -timeout=20m "${RACE_PKGS[@]}"
-          else
+          elif [ -z "$GOALS_PKG" ] && [ -z "$STORE_PKG" ]; then
             echo "==> No Go race targets in diff (compile + vet clean)"
           fi
 

@@ -153,49 +153,53 @@ func loadPackages(repoDir string) ([]pkgNode, string, error) {
 }
 
 func gitChangedFiles(repoDir, baseRef string) ([]string, error) {
-	cmd := exec.Command("git", "diff", "--name-only", baseRef+"...HEAD")
+	cmd := exec.Command("git", "diff", "-z", "--name-only", baseRef+"...HEAD")
 	cmd.Dir = repoDir
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
-	var files []string
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if f := filepath.ToSlash(strings.TrimSpace(line)); f != "" {
-			files = append(files, f)
-		}
-	}
-	return files, nil
+	return splitNULPaths(out), nil
 }
 
 func gitDirtyFiles(repoDir string) ([]string, error) {
 	seen := make(map[string]bool)
 	var files []string
-	addLines := func(raw []byte) {
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			if f := filepath.ToSlash(strings.TrimSpace(line)); f != "" && !seen[f] {
+	addPaths := func(raw []byte) {
+		for _, f := range splitNULPaths(raw) {
+			if !seen[f] {
 				seen[f] = true
 				files = append(files, f)
 			}
 		}
 	}
 
-	diffCmd := exec.Command("git", "diff", "--name-only", "HEAD")
+	diffCmd := exec.Command("git", "diff", "-z", "--name-only", "HEAD")
 	diffCmd.Dir = repoDir
 	diffOut, err := diffCmd.Output()
 	if err != nil {
 		return nil, err
 	}
-	addLines(diffOut)
+	addPaths(diffOut)
 
-	untrackedCmd := exec.Command("git", "ls-files", "--others", "--exclude-standard")
+	untrackedCmd := exec.Command("git", "ls-files", "-z", "--others", "--exclude-standard")
 	untrackedCmd.Dir = repoDir
 	untrackedOut, err := untrackedCmd.Output()
 	if err != nil {
 		return nil, err
 	}
-	addLines(untrackedOut)
+	addPaths(untrackedOut)
 	return files, nil
+}
+
+func splitNULPaths(raw []byte) []string {
+	var files []string
+	for _, entry := range strings.Split(string(raw), "\x00") {
+		if f := filepath.ToSlash(strings.TrimSpace(entry)); f != "" {
+			files = append(files, f)
+		}
+	}
+	return files
 }
 
 func selectTargets(pkgs []pkgNode, modPath string, changedFiles []string, forceAll bool) []string {
