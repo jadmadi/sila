@@ -9,6 +9,7 @@
   "data": {
     "project": "repo",
     "project_dir": "<sandbox>/repo",
+    "goals_root": "<sandbox>/repo/goals",
     "total": 1,
     "implemented_count": 0,
     "verified_count": 0,

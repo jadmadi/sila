@@ -93,7 +93,11 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 	stage := gc.stage
 	commitMsg := gc.commitMsg
 
-	if targetDir == "" {
+	machineRead := jsonOut || toonOut || outModes.porcelain
+	readOnly := (machineRead && !outModes.sync) || noSync || checkMode || statsMode || filterMode != "" || sessionID != ""
+	if readOnly {
+		targetDir = gc.resolveCanonicalReadDir(targetDir)
+	} else if targetDir == "" {
 		targetDir, _ = goals.ResolveProjectDir(st, "")
 	}
 
@@ -105,7 +109,15 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 		}
 	}
 
-	res, err := goals.ScanGoals(targetDir)
+	var (
+		res *goals.AuditResult
+		err error
+	)
+	if readOnly {
+		res, err = goals.ScanGoalsReadOnly(targetDir)
+	} else {
+		res, err = goals.ScanGoals(targetDir)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila goals error: %v\n", err)
 		os.Exit(1)
@@ -151,7 +163,15 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 			return []string{g.Slug, agentName, statusName, tasks, g.Title}
 		}
 		if jsonOut {
-			emitJSON(map[string]any{"project": res.Project, "filter": "claimed", "session": sessionID, "count": len(matched), "goals": matched})
+			emitJSON(map[string]any{
+				"project":     res.Project,
+				"project_dir": res.ProjectDir,
+				"goals_root":  res.GoalsRoot,
+				"filter":      "claimed",
+				"session":     sessionID,
+				"count":       len(matched),
+				"goals":       matched,
+			})
 			return
 		}
 		if toonOut {
@@ -178,7 +198,6 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 	// Machine-readable output is read-only by default. `--sync` explicitly
 	// opts machine modes into claim cleanup and README reconciliation; human
 	// output keeps the historical auto-sync behavior unless --no-sync.
-	machineRead := jsonOut || toonOut || outModes.porcelain
 	var clearedClaims []string
 	var mutations []string
 	syncPerformed := false
@@ -244,7 +263,14 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 					filtered = append(filtered, g)
 				}
 			}
-			payload := map[string]any{"project": res.Project, "filter": filterMode, "count": len(filtered), "goals": filtered}
+			payload := map[string]any{
+				"project":     res.Project,
+				"project_dir": res.ProjectDir,
+				"goals_root":  res.GoalsRoot,
+				"filter":      filterMode,
+				"count":       len(filtered),
+				"goals":       filtered,
+			}
 			if syncPerformed {
 				emitEnvelope(payload, nil, mutations)
 			} else {

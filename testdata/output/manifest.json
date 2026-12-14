@@ -73,6 +73,7 @@
       "clean",
       "vacuum",
       "backup",
+      "dashboard",
       "ui",
       "demo",
       "mcp",
@@ -110,6 +111,7 @@
       "credits",
       "crew",
       "daemon",
+      "dashboard",
       "decision",
       "demo",
       "digest",
@@ -177,14 +179,14 @@
     ],
     "missing_commands": null,
     "modes_covered": {
-      "help": 78,
+      "help": 79,
       "human": 16,
       "json": 3,
       "json-envelope": 2,
       "porcelain": 1,
       "toon": 1
     },
-    "total_surfaces": 101,
+    "total_surfaces": 102,
     "golden_surfaces": 32
   },
   "goldens": [

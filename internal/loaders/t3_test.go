@@ -363,3 +363,103 @@ func TestT3LoaderMissingMessagesTable(t *testing.T) {
 		t.Fatalf("watermark changed on error: got %q, want %q", wm, priorWM)
 	}
 }
+
+func TestT3LoaderRecordsProviderSessionAndRunProvenance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "statev2.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	_, err = db.Exec(`
+		CREATE TABLE projection_projects(
+			project_id TEXT PRIMARY KEY,
+			workspace_root TEXT NOT NULL,
+			deleted_at TEXT
+		);
+		CREATE TABLE orchestration_v2_projection_threads(
+			thread_id TEXT PRIMARY KEY,
+			project_id TEXT NOT NULL,
+			title TEXT,
+			default_provider TEXT,
+			payload_json TEXT,
+			created_at TEXT,
+			updated_at TEXT,
+			archived_at TEXT,
+			deleted_at TEXT
+		);
+		CREATE TABLE orchestration_v2_projection_runs(
+			run_id TEXT PRIMARY KEY,
+			thread_id TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			driver TEXT,
+			payload_json TEXT NOT NULL
+		);
+		CREATE TABLE orchestration_v2_projection_messages(
+			message_id TEXT PRIMARY KEY,
+			thread_id TEXT NOT NULL,
+			run_id TEXT,
+			role TEXT NOT NULL,
+			streaming INTEGER NOT NULL,
+			created_at TEXT,
+			updated_at TEXT,
+			payload_json TEXT
+		);
+		CREATE TABLE orchestration_v2_projection_provider_sessions(
+			provider_session_id TEXT PRIMARY KEY,
+			thread_id TEXT,
+			provider TEXT,
+			driver TEXT,
+			updated_at TEXT,
+			payload_json TEXT
+		);
+		CREATE TABLE orchestration_v2_projection_provider_session_bindings(
+			provider_session_id TEXT NOT NULL,
+			thread_id TEXT NOT NULL,
+			PRIMARY KEY (provider_session_id, thread_id)
+		);
+
+		INSERT INTO projection_projects VALUES ('p-main', '/repo/main', NULL);
+
+		INSERT INTO orchestration_v2_projection_threads VALUES
+			('t-opencode', 'p-main', 'OpenCode thread', 'opencode', '{}', '2026-12-03T10:00:00.000Z', '2026-12-03T10:00:05.000Z', NULL, NULL),
+			('t-switch', 'p-main', 'Claude to Codex switch', 'claudeAgent', '{}', '2026-12-03T10:01:00.000Z', '2026-12-03T10:02:05.000Z', NULL, NULL),
+			('t-shared-codex', 'p-main', 'Bound shared Codex session', '', '{}', '2026-12-03T10:03:00.000Z', '2026-12-03T10:03:05.000Z', NULL, NULL);
+
+		INSERT INTO orchestration_v2_projection_provider_sessions VALUES
+			('s-oc', 't-opencode', 'opencode', 'opencode', '2026-12-03T10:00:05.000Z', '{"cwd":"/repo/main","driver":"opencode"}'),
+			('s-cl', 't-switch', 'claude_proxy', 'claudeAgent', '2026-12-03T10:01:05.000Z', '{"cwd":"/repo/main","driver":"claudeAgent"}'),
+			('s-shared', NULL, 'codex', 'codex', '2026-12-03T10:03:05.000Z', '{"cwd":"/repo/main","provider":"codex"}');
+
+		INSERT INTO orchestration_v2_projection_provider_session_bindings VALUES
+			('s-shared', 't-shared-codex');
+
+		INSERT INTO orchestration_v2_projection_runs VALUES
+			('r-1', 't-switch', 'claude_proxy', 'claudeAgent', '{"driver":"claudeAgent"}'),
+			('r-2', 't-switch', 'codex', 'codex', '{"driver":"codex"}');
+
+		INSERT INTO orchestration_v2_projection_messages VALUES
+			('m-1', 't-opencode', NULL, 'user', 0, '2026-12-03T10:00:01.000Z', '2026-12-03T10:00:01.000Z', '{"text":"opencode prompt"}'),
+			('m-2', 't-switch', 'r-1', 'assistant', 0, '2026-12-03T10:01:02.000Z', '2026-12-03T10:01:02.000Z', '{"text":"claude turn"}'),
+			('m-3', 't-switch', 'r-2', 'assistant', 0, '2026-12-03T10:02:02.000Z', '2026-12-03T10:02:02.000Z', '{"text":"codex handoff turn"}'),
+			('m-4', 't-shared-codex', NULL, 'user', 0, '2026-12-03T10:03:02.000Z', '2026-12-03T10:03:02.000Z', '{"text":"shared codex turn"}');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, _, err := NewT3Loader(path).Load("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 4 {
+		t.Fatalf("got %d messages, want 4: %+v", len(msgs), msgs)
+	}
+	wantTools := []string{"t3/opencode", "t3/claude", "t3/codex", "t3/codex"}
+	for i, want := range wantTools {
+		if msgs[i].Tool != want {
+			t.Fatalf("msgs[%d] (%q) Tool = %q, want %q", i, msgs[i].Content, msgs[i].Tool, want)
+		}
+	}
+}

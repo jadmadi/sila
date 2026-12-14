@@ -60,6 +60,9 @@ func runStats(ui render.UI, dbPath, project string, jsonOut, toonOut, plain bool
 			if counts, countErr := st.OutcomeCounts(project); countErr == nil {
 				payload["outcomes"] = counts
 			}
+			if toolMsgs, msgErr := st.ToolMessageCountsForProject(project); msgErr == nil {
+				payload["tool_messages"] = toolMsgs
+			}
 			emitJSON(payload)
 			return
 		}

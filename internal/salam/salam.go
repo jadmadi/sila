@@ -96,6 +96,7 @@ type SalamBrief struct {
 // BuildBrief constructs an orientation brief for the given repository and project.
 func BuildBrief(st *store.Store, repoRoot, projectSel string) (*SalamBrief, error) {
 	var projectID string
+	implicitProject := strings.TrimSpace(projectSel) == "" || strings.TrimSpace(projectSel) == "."
 
 	if projectSel == "" {
 		base := repoRoot
@@ -236,9 +237,10 @@ func BuildBrief(st *store.Store, repoRoot, projectSel string) (*SalamBrief, erro
 
 	// 4. Goal roadmap state
 	if repoRoot != "" {
+		canonicalGoalsDir := goals.CanonicalGoalsRootForTarget(repoRoot, implicitProject)
 		audit := preScannedGoals
-		if audit == nil {
-			audit, _ = goals.ScanGoals(repoRoot)
+		if audit == nil || !goals.SameWorktreePath(canonicalGoalsDir, repoRoot) {
+			audit, _ = goals.ScanGoalsReadOnly(canonicalGoalsDir)
 		}
 		if audit != nil {
 			for _, g := range audit.Goals {
@@ -260,13 +262,22 @@ func BuildBrief(st *store.Store, repoRoot, projectSel string) (*SalamBrief, erro
 					if !g.Independent {
 						mode = "dependent"
 					}
+					launchCmd := fmt.Sprintf("/goal goals/%s/goal.md", g.Slug)
+					mcpToolCall := fmt.Sprintf(`claim_goal(slug=%q)`, g.Slug)
+					if !goals.SameWorktreePath(canonicalGoalsDir, repoRoot) {
+						if _, statErr := os.Stat(filepath.Join(repoRoot, "goals", g.Slug, "goal.md")); statErr != nil {
+							canonGoalPath := filepath.Join(canonicalGoalsDir, "goals", g.Slug, "goal.md")
+							launchCmd = fmt.Sprintf("sync %s into this worktree first, then /goal goals/%s/goal.md", canonGoalPath, g.Slug)
+							mcpToolCall = fmt.Sprintf("sync primary checkout into this worktree first (spec: %s), then claim_goal(slug=%q)", canonGoalPath, g.Slug)
+						}
+					}
 					brief.Ready = append(brief.Ready, SalamGoal{
 						Slug:        g.Slug,
 						Title:       g.Title,
 						Mode:        mode,
 						Tier:        g.Tier,
-						LaunchCmd:   fmt.Sprintf("/goal goals/%s/goal.md", g.Slug),
-						MCPToolCall: fmt.Sprintf(`claim_goal(slug=%q)`, g.Slug),
+						LaunchCmd:   launchCmd,
+						MCPToolCall: mcpToolCall,
 					})
 				}
 			}

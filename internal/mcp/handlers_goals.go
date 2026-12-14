@@ -54,12 +54,12 @@ func (s *Server) handleGoalsTool(req JSONRPCRequest, name string, rawArgs json.R
 			s.sendToolResult(req.ID, resMap, string(formatted))
 			return true
 		}
-		targetDir, err := goals.ResolveProjectDir(s.store, args.Project)
+		targetDir, err := goals.ResolveReadProjectDir(s.store, args.Project)
 		if err != nil {
 			s.sendError(req.ID, -32602, "Invalid params", err.Error())
 			return true
 		}
-		res, err := goals.ScanGoals(targetDir)
+		res, err := goals.ScanGoalsReadOnly(targetDir)
 		if err != nil {
 			s.sendError(req.ID, -32603, "Internal error", err.Error())
 			return true
@@ -126,12 +126,25 @@ func (s *Server) handleGoalsTool(req JSONRPCRequest, name string, rawArgs json.R
 				return true
 			}
 		}
-		targetDir, err := goals.ResolveProjectDir(s.store, args.Project)
+		var (
+			targetDir string
+			res       *goals.AuditResult
+			err       error
+		)
+		if args.NoSync {
+			targetDir, err = goals.ResolveReadProjectDir(s.store, args.Project)
+		} else {
+			targetDir, err = goals.ResolveProjectDir(s.store, args.Project)
+		}
 		if err != nil {
 			s.sendError(req.ID, -32602, "Invalid params", err.Error())
 			return true
 		}
-		res, err := goals.ScanGoals(targetDir)
+		if args.NoSync {
+			res, err = goals.ScanGoalsReadOnly(targetDir)
+		} else {
+			res, err = goals.ScanGoals(targetDir)
+		}
 		if err != nil {
 			s.sendError(req.ID, -32603, "Internal error", err.Error())
 			return true

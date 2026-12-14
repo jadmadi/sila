@@ -3883,6 +3883,7 @@ pass or warn verdict with fixes. Neither writes.
 | **`skill-create`** | `sila skill-create <topic...> [--prompt-only\|-i]` | Interactive tailored project skill creator (alias: sila skill create) |
 | **`plugins`** / **`plugin`** | `sila plugins [list\|init\|install\|uninstall\|link\|unlink\|lint\|activate\|deactivate]` | Manage standalone Go plugins, project MCP activation, and contributor standards verification |
 | **`unslop`** | `sila unslop [paths...] [--check] [--fix] [--diff] [--json]` | Plain English communication hygiene cleaner; scrubs sycophancy, buzzwords, excessive bold, and em dashes |
+| **`dashboard`** | `sila dashboard [snapshot] [--port=7452] [--host=127.0.0.1] [--no-open] [--json\|--toon]` | Read-only continuity view over canonical primary-checkout goals, active worktree claims, sync freshness, and per-harness message counts |
 | **`ui`** / **`web`** | `sila ui [--port=7452] [--host=127.0.0.1] [--no-open]` | Interactive local web cockpit for decision-making, knowledge healing & live telemetry |
 
 ### 🛠️ Administration, Ingestion & Quality Gates

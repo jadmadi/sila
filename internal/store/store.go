@@ -1705,14 +1705,44 @@ func (s *Store) WriteRunScoped(runID, tool, watermarkTool string, newWatermark s
 		}
 		defer occIns.Close()
 
+		occUpgrade, pErr := tx.Prepare(`UPDATE source_occurrences
+		SET tool=?
+		WHERE message_id=? AND tool=? AND session_id=? AND source_location=? AND source_order=? AND source_time=?
+		  AND NOT EXISTS (
+			SELECT 1 FROM source_occurrences
+			WHERE message_id=? AND tool=? AND session_id=? AND source_location=? AND source_order=? AND source_time=?
+		  )`)
+		if pErr != nil {
+			return pErr
+		}
+		defer occUpgrade.Close()
+
+		occDropRedundantUmbrella, pErr := tx.Prepare(`DELETE FROM source_occurrences
+		WHERE message_id=? AND tool=? AND session_id=? AND source_location=? AND source_order=? AND source_time=?
+		  AND EXISTS (
+			SELECT 1 FROM source_occurrences
+			WHERE message_id=? AND tool=? AND session_id=? AND source_location=? AND source_order=? AND source_time=?
+		  )`)
+		if pErr != nil {
+			return pErr
+		}
+		defer occDropRedundantUmbrella.Close()
+
 		msgIDForOccurrence := func(projectID, contentHash string) (int64, error) {
 			var id int64
 			scanErr := tx.QueryRow(`SELECT id FROM messages WHERE project_id=? AND content_hash=?`, projectID, contentHash).Scan(&id)
 			return id, scanErr
 		}
 
+		umbrellaTool := strings.TrimSpace(tool)
 		now := time.Now().UTC().Format(time.RFC3339)
 		for _, m := range messages {
+			msgTools := expandSourceToolLabels(tool, m.Tool)
+			occTool := strings.TrimSpace(m.Tool)
+			if occTool == "" {
+				occTool = umbrellaTool
+			}
+
 			var existing sql.NullString
 			if scanErr := sel.QueryRow(m.ProjectID, m.ContentHash).Scan(&existing); scanErr != nil && scanErr != sql.ErrNoRows {
 				return scanErr
@@ -1720,17 +1750,29 @@ func (s *Store) WriteRunScoped(runID, tool, watermarkTool string, newWatermark s
 			if existing.Valid {
 				var tools []string
 				json.Unmarshal([]byte(existing.String), &tools)
-				if !contains(tools, m.Tool) {
-					tools = append(tools, m.Tool)
+				hadUmbrella := umbrellaTool != "" && contains(tools, umbrellaTool)
+				added := false
+				addedNewSource := false
+				for _, candidate := range msgTools {
+					if !contains(tools, candidate) {
+						tools = append(tools, candidate)
+						added = true
+						if !hadUmbrella || (candidate != umbrellaTool && !strings.HasPrefix(candidate, umbrellaTool+"/")) {
+							addedNewSource = true
+						}
+					}
+				}
+				if added {
 					b, _ := json.Marshal(tools)
 					if _, execErr := upd.Exec(string(b), m.ProjectID, m.ContentHash); execErr != nil {
 						return execErr
 					}
-					merged++
+					if addedNewSource {
+						merged++
+					}
 				}
 			} else {
-				first := []string{m.Tool}
-				b, _ := json.Marshal(first)
+				b, _ := json.Marshal(msgTools)
 				if _, execErr := ins.Exec(m.ProjectID, m.ContentHash, m.TS, m.Role, m.Content, string(b), now); execErr != nil {
 					return execErr
 				}
@@ -1748,8 +1790,29 @@ func (s *Store) WriteRunScoped(runID, tool, watermarkTool string, newWatermark s
 					srcTime = m.TS
 				}
 			}
-			if _, execErr := occIns.Exec(id, m.Tool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime,
-				id, m.Tool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime); execErr != nil {
+			if umbrellaTool != "" && occTool != umbrellaTool && strings.HasPrefix(occTool, umbrellaTool+"/") {
+				if _, execErr := occUpgrade.Exec(occTool,
+					id, umbrellaTool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime,
+					id, occTool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime); execErr != nil {
+					return execErr
+				}
+				if _, execErr := occDropRedundantUmbrella.Exec(
+					id, umbrellaTool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime,
+					id, occTool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime); execErr != nil {
+					return execErr
+				}
+			} else if umbrellaTool != "" && occTool == umbrellaTool {
+				prefix := umbrellaTool + "/"
+				var hasSpecific int
+				if qErr := tx.QueryRow(`SELECT 1 FROM source_occurrences
+					WHERE message_id=? AND substr(tool, 1, ?)=? AND session_id=? AND source_location=? AND source_order=? AND source_time=?
+					LIMIT 1`,
+					id, len(prefix), prefix, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime).Scan(&hasSpecific); qErr == nil && hasSpecific == 1 {
+					continue
+				}
+			}
+			if _, execErr := occIns.Exec(id, occTool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime,
+				id, occTool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime); execErr != nil {
 				return execErr
 			}
 		}

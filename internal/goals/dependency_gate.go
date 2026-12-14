@@ -133,8 +133,8 @@ func evaluatePlainDependency(rootDir, targetSlug, depSlug string) []Diagnostic {
 		}
 	}
 
-	// Check if predecessor is reopened
-	if reopenRec, err := GetActiveReopen(rootDir, depSlug); err == nil && reopenRec != nil && reopenRec.Active {
+	// Check if predecessor is reopened (honoring in-memory remediation resolution without mutating disk)
+	if reopenRec, err := GetEffectiveActiveReopenReadOnly(rootDir, depSlug); err == nil && reopenRec != nil && reopenRec.Active {
 		return []Diagnostic{
 			{
 				Code:        DiagDependencyGoalReopened,
@@ -176,7 +176,7 @@ func evaluatePlainDependency(rootDir, targetSlug, depSlug string) []Diagnostic {
 	if sup, _ := GetActiveSupersede(rootDir, depSlug); sup != nil {
 		return nil
 	}
-	commits, _, _, _, _ := scanGitCommits(rootDir, []string{depSlug})
+	commits, _, _, _, _, _ := scanGitCommitsWithOpts(rootDir, []string{depSlug}, true)
 	if _, ok := commits[depSlug]; ok {
 		hasUnchecked := goalHasUncheckedTasks(rootDir, depSlug)
 		if !hasUnchecked {

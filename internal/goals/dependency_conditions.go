@@ -134,7 +134,7 @@ func evaluateSingleCondition(rootDir string, index int, dc DependencyCondition) 
 	}
 
 	// 4. Verify goal is not reopened
-	if reopenRec, err := GetActiveReopen(rootDir, slug); err == nil && reopenRec != nil && reopenRec.Active {
+	if reopenRec, err := GetEffectiveActiveReopenReadOnly(rootDir, slug); err == nil && reopenRec != nil && reopenRec.Active {
 		return []Diagnostic{
 			{
 				Code:        DiagDependencyGoalReopened,

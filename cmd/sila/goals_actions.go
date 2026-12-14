@@ -222,6 +222,7 @@ type goalsContext struct {
 	dependent        bool
 	args             []string
 	targetDir        string
+	explicitTarget   bool
 	filterMode       string
 	sessionID        string
 	staleRelease     bool
@@ -258,9 +259,21 @@ type goalsContext struct {
 	limitSet         bool
 }
 
+func (gc *goalsContext) resolveCanonicalReadDir(dir string) string {
+	if gc.explicitTarget || (dir != "" && gc.targetDir == "") || (dir != "" && gc.targetDir != "" && dir != gc.targetDir) {
+		return goals.CanonicalGoalsRoot(dir)
+	}
+	if resolved, err := goals.ResolveReadProjectDir(gc.st, gc.project); err == nil && resolved != "" {
+		return resolved
+	}
+	if dir != "" {
+		return goals.CanonicalGoalsRoot(dir)
+	}
+	return dir
+}
+
 func (gc *goalsContext) handleView(tDir string, vArgs []string) {
 	ui := gc.ui
-	st := gc.st
 	jsonOut := gc.jsonOut
 	toonOut := gc.toonOut
 	if len(vArgs) < 2 {
@@ -281,11 +294,9 @@ func (gc *goalsContext) handleView(tDir string, vArgs []string) {
 		fmt.Fprintln(os.Stderr, "Usage: sila goal view <slug|index> [--json] [--toon]")
 		os.Exit(2)
 	}
-	if tDir == "" {
-		tDir, _ = goals.ResolveProjectDir(st, "")
-	}
+	tDir = gc.resolveCanonicalReadDir(tDir)
 
-	audit, err := goals.ScanGoals(tDir)
+	audit, err := goals.ScanGoalsReadOnly(tDir)
 	if err != nil {
 		if jsonOut {
 			emitJSON(map[string]any{"error": err.Error()})

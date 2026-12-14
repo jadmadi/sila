@@ -370,13 +370,17 @@ func normalize(st *store.Store, tool string, msgs []loaders.Message, projectSel 
 		} else {
 			return nil, fmt.Errorf("redact transcript %s: %w", m.SourceLocation, redactErr)
 		}
+		rowTool := tool
+		if mt := strings.TrimSpace(m.Tool); mt != "" {
+			rowTool = mt
+		}
 		rows = append(rows, store.LoadMessage{
 			ProjectID:      id,
 			ContentHash:    store.ContentHash(m.Role, content),
 			TS:             m.TS.UTC().Format(time.RFC3339),
 			Role:           m.Role,
 			Content:        content,
-			Tool:           tool,
+			Tool:           rowTool,
 			SessionID:      m.SessionID,
 			SourceLocation: m.SourceLocation,
 			SourceOrder:    m.SourceOrder,

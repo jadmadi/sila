@@ -106,6 +106,7 @@ Sync, Ingestion & Store Operations:
   backup   [--out=<path>]                    Write a consistent snapshot of the knowledge store
 
 Surfaces, Services & Integrations:
+  dashboard               [snapshot] [--port=7452] [--no-open]    Read-only continuity view: canonical goals, sync freshness & per-harness counts
   ui                      [--port=7452] [--no-open]               Interactive local web cockpit for decisions & knowledge navigation
   demo                    [--step=<list>] [--keep] [--web]        7-stage continuity walkthrough; --web opens the Web Cockpit
   mcp                     [--profile=continuity|full] [--print-schema] [--trace-args]

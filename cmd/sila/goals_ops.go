@@ -485,8 +485,9 @@ func (gc *goalsContext) handleTasks(targetDir string, args []string) {
 		return
 	}
 
-	// List tasks
-	tasks, err := goals.GetGoalTasks(targetDir, slug)
+	// List tasks (read-only: resolve canonical primary-checkout goals root)
+	readDir := gc.resolveCanonicalReadDir(targetDir)
+	tasks, err := goals.GetGoalTasks(readDir, slug)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila goals tasks error: %v\n", err)
 		os.Exit(1)

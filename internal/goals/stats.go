@@ -33,6 +33,7 @@ type GlobalGoalsStatsPayload struct {
 type ProjectGoalStatSummary struct {
 	Project        string  `json:"project"`
 	ProjectDir     string  `json:"project_dir,omitempty"`
+	GoalsRoot      string  `json:"goals_root,omitempty"`
 	CompletionPct  float64 `json:"completion_pct"`
 	Verdict        string  `json:"verdict"`
 	OldestReadyAge string  `json:"oldest_ready_age,omitempty"`
@@ -133,6 +134,7 @@ func (res *GlobalAuditResult) ToStatsPayload() GlobalGoalsStatsPayload {
 		payload.Projects = append(payload.Projects, ProjectGoalStatSummary{
 			Project:        pid,
 			ProjectDir:     p.ProjectDir,
+			GoalsRoot:      p.GoalsRoot,
 			CompletionPct:  ComputeCompletionPct(p.ImplementedCount, p.Total),
 			Verdict:        ComputeVerdict(p.ReadyCount, p.ClaimedCount, p.BlockedCount, p.Total),
 			OldestReadyAge: OldestReadyAge(p),
@@ -155,6 +157,7 @@ func (res *AuditResult) ToStatsPayload() ProjectGoalStatSummary {
 	return ProjectGoalStatSummary{
 		Project:        res.Project,
 		ProjectDir:     res.ProjectDir,
+		GoalsRoot:      res.GoalsRoot,
 		CompletionPct:  ComputeCompletionPct(res.ImplementedCount, res.Total),
 		Verdict:        ComputeVerdict(res.ReadyCount, res.ClaimedCount, res.BlockedCount, res.Total),
 		OldestReadyAge: OldestReadyAge(res),

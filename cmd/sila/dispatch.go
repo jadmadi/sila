@@ -620,6 +620,8 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 			salamArgs = append(salamArgs, "--global")
 		}
 		runSalam(ui, *rf.dbPath, effProject, *rf.yesFlag, *rf.jsonOut, salamArgs)
+	case "dashboard":
+		runDashboard(ui, *rf.dbPath, effProject, *rf.portFlag, *rf.hostFlag, *rf.noOpenFlag, *rf.exposeFlag, *rf.jsonOut, *rf.toonOut, *rf.plainFlag, fs.Args())
 	case "ui", "web":
 		if *rf.demoFlag {
 			runDemo(ui, *rf.portFlag, *rf.hostFlag, *rf.noOpenFlag, *rf.exposeFlag, *rf.jsonOut, *rf.toonOut, true, false, "all")

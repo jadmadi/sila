@@ -89,6 +89,7 @@ type Goal struct {
 type AuditResult struct {
 	Project               string         `json:"project,omitempty"`
 	ProjectDir            string         `json:"project_dir,omitempty"`
+	GoalsRoot             string         `json:"goals_root,omitempty"`
 	OldestReadyAge        string         `json:"oldest_ready_age,omitempty"`
 	Total                 int            `json:"total"`
 	ImplementedCount      int            `json:"implemented_count"`
@@ -961,6 +962,16 @@ func parseGoalMetadataFull(content string) (title, desc string, independent bool
 
 // ScanGoals scans the given repository root directory for `goals/` and audits implementation status.
 func ScanGoals(rootDir string) (*AuditResult, error) {
+	return scanGoals(rootDir, false)
+}
+
+// ScanGoalsReadOnly scans `goals/` without mutating shared claim mirrors or
+// rewriting reopen.json files on disk.
+func ScanGoalsReadOnly(rootDir string) (*AuditResult, error) {
+	return scanGoals(rootDir, true)
+}
+
+func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 	rootDir = resolveGoalsRootDir(rootDir)
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
@@ -968,11 +979,13 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 	}
 	projectName := store.ProjectID(absRoot)
 	goalsDir := filepath.Join(rootDir, "goals")
+	absGoalsDir := filepath.Join(absRoot, "goals")
 
 	if _, err := os.Stat(goalsDir); os.IsNotExist(err) {
 		return &AuditResult{
 			Project:    projectName,
 			ProjectDir: absRoot,
+			GoalsRoot:  absGoalsDir,
 			Goals:      []Goal{},
 		}, nil
 	}
@@ -994,7 +1007,7 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 		}
 	}
 
-	gitCommits, skippedCommits, nearMissCommits, carriedForwardCommits, _ := scanGitCommits(rootDir, goalSlugs)
+	gitCommits, skippedCommits, nearMissCommits, carriedForwardCommits, _, resolvedReopens := scanGitCommitsWithOpts(rootDir, goalSlugs, readOnly)
 
 	var rawList []Goal
 	statusMap := make(map[string]string)
@@ -1042,7 +1055,12 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 			}
 		}
 
-		claim, _ := LoadEffectiveClaim(rootDir, slug)
+		var claim *GoalClaim
+		if readOnly {
+			claim, _ = LoadEffectiveClaimReadOnly(rootDir, slug)
+		} else {
+			claim, _ = LoadEffectiveClaim(rootDir, slug)
+		}
 		if claim != nil {
 			if len(claim.FilesToTouch) > 0 {
 				filesToTouch = claim.FilesToTouch
@@ -1052,12 +1070,15 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 		}
 
 		reopenRec, _ := GetActiveReopen(rootDir, slug)
-		isReopened := reopenRec != nil && reopenRec.Active
-		var reopenReason string
 		reopenEpoch := 0
 		if reopenRec != nil {
 			reopenEpoch = reopenRec.ReopenEpoch
 		}
+		if resolvedReopens[slug] {
+			reopenRec = nil
+		}
+		isReopened := reopenRec != nil && reopenRec.Active
+		var reopenReason string
 		if isReopened {
 			reopenReason = reopenRec.Reason
 		}
@@ -1698,6 +1719,7 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 	return &AuditResult{
 		Project:               projectName,
 		ProjectDir:            absRoot,
+		GoalsRoot:             absGoalsDir,
 		Total:                 len(list),
 		ImplementedCount:      implemented,
 		VerifiedCount:         verifiedCount,
@@ -1739,6 +1761,7 @@ func (r *AuditResult) FilterByTier(tier string) *AuditResult {
 	out := &AuditResult{
 		Project:         r.Project,
 		ProjectDir:      r.ProjectDir,
+		GoalsRoot:       r.GoalsRoot,
 		Cycles:          r.Cycles,
 		ImmediateCount:  r.ImmediateCount,
 		RoadmapCount:    r.RoadmapCount,
@@ -3630,11 +3653,17 @@ func scanGitCommitsRaw(rootDir string, validSlugs []string) map[string]string {
 // (docs/test subjects), so callers can explain why a goal did not
 // close instead of leaving the user guessing.
 func scanGitCommits(rootDir string, validSlugs []string) (map[string]string, map[string][]string, map[string][]string, map[string]string, map[string][]string) {
+	commits, skipped, nearMisses, carriedForward, commitParents, _ := scanGitCommitsWithOpts(rootDir, validSlugs, false)
+	return commits, skipped, nearMisses, carriedForward, commitParents
+}
+
+func scanGitCommitsWithOpts(rootDir string, validSlugs []string, readOnly bool) (map[string]string, map[string][]string, map[string][]string, map[string]string, map[string][]string, map[string]bool) {
 	commits := make(map[string]string)
 	skipped := make(map[string][]string)
 	nearMisses := make(map[string][]string)
 	carriedForward := make(map[string]string)
 	commitParents := make(map[string][]string)
+	resolvedReopens := make(map[string]bool)
 	validSet := make(map[string]bool, len(validSlugs))
 	activeReopens := make(map[string]*ReopenRecord)
 	for _, s := range validSlugs {
@@ -3648,7 +3677,7 @@ func scanGitCommits(rootDir string, validSlugs []string) (map[string]string, map
 	cmd.Dir = rootDir
 	out, err := cmd.Output()
 	if err != nil {
-		return commits, skipped, nearMisses, carriedForward, commitParents
+		return commits, skipped, nearMisses, carriedForward, commitParents, resolvedReopens
 	}
 
 	entries := bytes.SplitSeq(out, []byte("\x1e"))
@@ -3787,11 +3816,14 @@ func scanGitCommits(rootDir string, validSlugs []string) (map[string]string, map
 
 			// New commit resolving the reopen!
 			commits[slug] = hash
-			_ = ResolveReopen(rootDir, slug, hash)
+			resolvedReopens[slug] = true
+			if !readOnly {
+				_ = ResolveReopen(rootDir, slug, hash)
+			}
 			delete(activeReopens, slug)
 		}
 	}
-	return commits, skipped, nearMisses, carriedForward, commitParents
+	return commits, skipped, nearMisses, carriedForward, commitParents, resolvedReopens
 }
 
 // documentationOnlyCommit reports whether a commit subject represents documentation,

@@ -124,6 +124,35 @@ func HasVerifiedCommitClosure(rootDir, slug string) bool {
 	return ok
 }
 
+// GetEffectiveActiveReopenReadOnly returns the active ReopenRecord for slug if
+// present and not yet resolved by a newer qualifying closure commit in git
+// history, without mutating reopen.json on disk.
+func GetEffectiveActiveReopenReadOnly(rootDir, slug string) (*ReopenRecord, error) {
+	rec, err := GetActiveReopen(rootDir, slug)
+	if err != nil || rec == nil || !rec.Active {
+		return rec, err
+	}
+	_, _, _, _, _, resolvedReopens := scanGitCommitsWithOpts(rootDir, []string{slug}, true)
+	if resolvedReopens[slug] {
+		return nil, nil
+	}
+	return rec, nil
+}
+
+// HasEffectiveCommitClosureReadOnly reports whether git history in rootDir has
+// an effective (non-reopened or already remediated) closure commit for slug
+// without mutating reopen.json on disk.
+func HasEffectiveCommitClosureReadOnly(rootDir, slug string) bool {
+	commits, _, _, _, _, resolvedReopens := scanGitCommitsWithOpts(rootDir, []string{slug}, true)
+	if _, ok := commits[slug]; !ok {
+		return false
+	}
+	if rec, err := GetActiveReopen(rootDir, slug); err == nil && rec != nil && rec.Active && !resolvedReopens[slug] {
+		return false
+	}
+	return !goalHasUncheckedTasks(rootDir, slug)
+}
+
 func isGitRepository(rootDir string) bool {
 	if _, err := os.Stat(filepath.Join(rootDir, ".git")); err == nil {
 		return true
