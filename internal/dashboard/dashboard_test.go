@@ -146,14 +146,14 @@ func TestDashboardCollectsCanonicalRootAcrossWorktreesAndRejectsMutations(t *tes
 	// Verify HTTP handler serves HTML, JSON snapshot, and rejects non-GET/HEAD writes.
 	handler := NewHandler(dbPath, wtA)
 
-	getHTML := httptest.NewRequest(http.MethodGet, "/", nil)
+	getHTML := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7452/", nil)
 	recHTML := httptest.NewRecorder()
 	handler.ServeHTTP(recHTML, getHTML)
 	if recHTML.Code != http.StatusOK || !strings.Contains(recHTML.Body.String(), "sila · continuity dashboard") || !strings.Contains(recHTML.Body.String(), "t3/opencode") {
 		t.Fatalf("GET / failed: code=%d body=%s", recHTML.Code, recHTML.Body.String())
 	}
 
-	getAPI := httptest.NewRequest(http.MethodGet, "/api/snapshot", nil)
+	getAPI := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7452/api/snapshot", nil)
 	recAPI := httptest.NewRecorder()
 	handler.ServeHTTP(recAPI, getAPI)
 	if recAPI.Code != http.StatusOK {
@@ -167,7 +167,7 @@ func TestDashboardCollectsCanonicalRootAcrossWorktreesAndRejectsMutations(t *tes
 		t.Fatalf("unexpected /api/snapshot payload: %+v", apiSnap)
 	}
 
-	postReq := httptest.NewRequest(http.MethodPost, "/api/snapshot", strings.NewReader(`{}`))
+	postReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7452/api/snapshot", strings.NewReader(`{}`))
 	recPost := httptest.NewRecorder()
 	handler.ServeHTTP(recPost, postReq)
 	if recPost.Code != http.StatusMethodNotAllowed {

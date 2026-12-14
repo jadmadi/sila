@@ -480,7 +480,7 @@ func evaluateSingleConditionBlocker(rootDir, slug string, dc DependencyCondition
 		}
 	}
 
-	if reopenRec, err := GetActiveReopen(rootDir, dc.GoalSlug); err == nil && reopenRec != nil && reopenRec.Active {
+	if reopenRec, err := GetEffectiveActiveReopenReadOnly(rootDir, dc.GoalSlug); err == nil && reopenRec != nil && reopenRec.Active {
 		return &DependencyBlocker{
 			Code:       DiagDependencyGoalReopened,
 			GoalSlug:   slug,

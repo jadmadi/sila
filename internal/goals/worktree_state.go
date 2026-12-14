@@ -93,7 +93,7 @@ func loadEffectiveClaim(rootDir, slug string, readOnly bool) (*GoalClaim, error)
 	if fileExists(sharedPath) {
 		claim, err := readClaim(sharedPath)
 		if err != nil {
-			if !readOnly && HasVerifiedCommitClosure(cleanRoot, cleanSlug) {
+			if !readOnly && HasEffectiveCommitClosureReadOnly(cleanRoot, cleanSlug) {
 				_ = os.Remove(sharedPath)
 				return nil, nil
 			}
@@ -102,7 +102,7 @@ func loadEffectiveClaim(rootDir, slug string, readOnly bool) (*GoalClaim, error)
 		if claim != nil && (claim.GoalSlug == "" || claim.GoalSlug == "claims") {
 			claim.GoalSlug = cleanSlug
 		}
-		if HasVerifiedCommitClosure(cleanRoot, cleanSlug) {
+		if HasEffectiveCommitClosureReadOnly(cleanRoot, cleanSlug) {
 			if isActiveForeignWorktreeClaim(cleanRoot, cleanSlug, claim) {
 				return claim, nil
 			}
@@ -128,7 +128,7 @@ func isActiveForeignWorktreeClaim(cleanRoot, cleanSlug string, claim *GoalClaim)
 	if !fileExists(filepath.Join(wt, "goals", cleanSlug, "claim.json")) {
 		return false
 	}
-	return !HasVerifiedCommitClosure(wt, cleanSlug)
+	return !HasEffectiveCommitClosureReadOnly(wt, cleanSlug)
 }
 
 // RemoveSharedClaim deletes the shared claim mirror for slug if present.

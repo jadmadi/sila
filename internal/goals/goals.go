@@ -1070,12 +1070,15 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 		}
 
 		reopenRec, _ := GetActiveReopen(rootDir, slug)
-		isReopened := reopenRec != nil && reopenRec.Active && !resolvedReopens[slug]
-		var reopenReason string
 		reopenEpoch := 0
 		if reopenRec != nil {
 			reopenEpoch = reopenRec.ReopenEpoch
 		}
+		if resolvedReopens[slug] {
+			reopenRec = nil
+		}
+		isReopened := reopenRec != nil && reopenRec.Active
+		var reopenReason string
 		if isReopened {
 			reopenReason = reopenRec.Reason
 		}

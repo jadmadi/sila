@@ -169,7 +169,10 @@ func Collect(dbPath, projectSel string, now time.Time) (*Snapshot, error) {
 	}
 
 	for _, g := range audit.Goals {
-		if g.Status != "claimed" {
+		activeForeignClaim := g.Claim != nil &&
+			strings.TrimSpace(g.Claim.WorktreePath) != "" &&
+			!goals.SameWorktreePath(g.Claim.WorktreePath, audit.ProjectDir)
+		if g.Status != "claimed" && !activeForeignClaim {
 			continue
 		}
 		cg := ClaimedGoal{
@@ -193,6 +196,9 @@ func Collect(dbPath, projectSel string, now time.Time) (*Snapshot, error) {
 			}
 		}
 		snap.ClaimedGoals = append(snap.ClaimedGoals, cg)
+	}
+	if len(snap.ClaimedGoals) > snap.Counts.Claimed {
+		snap.Counts.Claimed = len(snap.ClaimedGoals)
 	}
 
 	if st == nil {

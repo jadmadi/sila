@@ -46,7 +46,7 @@ func runDashboard(ui render.UI, dbPath, project string, port int, host string, n
 		snap, err := dashboard.Collect(dbPath, project, time.Now().UTC())
 		if err != nil {
 			if jsonOut {
-				emitJSON(map[string]any{"error": err.Error()})
+				emitErrorEnvelope("DASHBOARD_ERROR", err.Error(), "sila dashboard snapshot --json")
 			} else {
 				fmt.Fprintf(os.Stderr, "sila dashboard: %v\n", err)
 			}
@@ -69,7 +69,11 @@ func runDashboard(ui render.UI, dbPath, project string, port int, host string, n
 
 	if err := runDashboardServeContext(ctx, ui, dbPath, project, port, host, noOpen, expose, jsonOut); err != nil {
 		if jsonOut {
-			emitJSON(map[string]any{"error": err.Error()})
+			fixHint := "sila dashboard --host=127.0.0.1"
+			if strings.Contains(err.Error(), "--expose") {
+				fixHint = "sila dashboard --host=127.0.0.1  # or pass --expose to bind non-loopback"
+			}
+			emitErrorEnvelope("DASHBOARD_SERVE_FAILED", err.Error(), fixHint)
 		} else {
 			fmt.Fprintf(os.Stderr, "sila dashboard: %v\n", err)
 		}

@@ -267,8 +267,8 @@ func BuildBrief(st *store.Store, repoRoot, projectSel string) (*SalamBrief, erro
 					if !goals.SameWorktreePath(canonicalGoalsDir, repoRoot) {
 						if _, statErr := os.Stat(filepath.Join(repoRoot, "goals", g.Slug, "goal.md")); statErr != nil {
 							canonGoalPath := filepath.Join(canonicalGoalsDir, "goals", g.Slug, "goal.md")
-							launchCmd = fmt.Sprintf("/goal %s (sync primary checkout into this worktree before claiming locally)", canonGoalPath)
-							mcpToolCall = fmt.Sprintf(`claim_goal(slug=%q, project=%q)`, g.Slug, canonicalGoalsDir)
+							launchCmd = fmt.Sprintf("sync %s into this worktree first, then /goal goals/%s/goal.md", canonGoalPath, g.Slug)
+							mcpToolCall = fmt.Sprintf("sync primary checkout into this worktree first (spec: %s), then claim_goal(slug=%q)", canonGoalPath, g.Slug)
 						}
 					}
 					brief.Ready = append(brief.Ready, SalamGoal{
