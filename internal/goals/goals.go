@@ -89,6 +89,7 @@ type Goal struct {
 type AuditResult struct {
 	Project               string         `json:"project,omitempty"`
 	ProjectDir            string         `json:"project_dir,omitempty"`
+	GoalsRoot             string         `json:"goals_root,omitempty"`
 	OldestReadyAge        string         `json:"oldest_ready_age,omitempty"`
 	Total                 int            `json:"total"`
 	ImplementedCount      int            `json:"implemented_count"`
@@ -968,11 +969,13 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 	}
 	projectName := store.ProjectID(absRoot)
 	goalsDir := filepath.Join(rootDir, "goals")
+	absGoalsDir := filepath.Join(absRoot, "goals")
 
 	if _, err := os.Stat(goalsDir); os.IsNotExist(err) {
 		return &AuditResult{
 			Project:    projectName,
 			ProjectDir: absRoot,
+			GoalsRoot:  absGoalsDir,
 			Goals:      []Goal{},
 		}, nil
 	}
@@ -1698,6 +1701,7 @@ func ScanGoals(rootDir string) (*AuditResult, error) {
 	return &AuditResult{
 		Project:               projectName,
 		ProjectDir:            absRoot,
+		GoalsRoot:             absGoalsDir,
 		Total:                 len(list),
 		ImplementedCount:      implemented,
 		VerifiedCount:         verifiedCount,
@@ -1739,6 +1743,7 @@ func (r *AuditResult) FilterByTier(tier string) *AuditResult {
 	out := &AuditResult{
 		Project:         r.Project,
 		ProjectDir:      r.ProjectDir,
+		GoalsRoot:       r.GoalsRoot,
 		Cycles:          r.Cycles,
 		ImmediateCount:  r.ImmediateCount,
 		RoadmapCount:    r.RoadmapCount,

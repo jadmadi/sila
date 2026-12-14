@@ -238,7 +238,7 @@ func BuildBrief(st *store.Store, repoRoot, projectSel string) (*SalamBrief, erro
 	if repoRoot != "" {
 		audit := preScannedGoals
 		if audit == nil {
-			audit, _ = goals.ScanGoals(repoRoot)
+			audit, _ = goals.ScanGoals(goals.CanonicalGoalsRoot(repoRoot))
 		}
 		if audit != nil {
 			for _, g := range audit.Goals {

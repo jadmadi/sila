@@ -99,3 +99,115 @@ func TestT3AndHarnessExactTextMergeProvenance(t *testing.T) {
 		t.Fatalf("source_tools = %s, want both t3 and opencode", tools)
 	}
 }
+
+func TestT3ProviderProvenancePreservesUmbrellaTotalAndFilters(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "k.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	t3Msgs := []loaders.Message{
+		{
+			Tool:           "t3/opencode",
+			SessionID:      "thread-oc",
+			ProjectDir:     repo,
+			TS:             ts,
+			Role:           "user",
+			Content:        "unique opencode architectural question",
+			SourceLocation: "statev2.sqlite",
+			SourceOrder:    1,
+		},
+		{
+			Tool:           "t3/opencode",
+			SessionID:      "thread-oc",
+			ProjectDir:     repo,
+			TS:             ts.Add(time.Second),
+			Role:           "assistant",
+			Content:        "unique opencode architectural answer",
+			SourceLocation: "statev2.sqlite",
+			SourceOrder:    2,
+		},
+		{
+			Tool:           "t3/codex",
+			SessionID:      "thread-cx",
+			ProjectDir:     repo,
+			TS:             ts.Add(2 * time.Second),
+			Role:           "user",
+			Content:        "unique codex migration check",
+			SourceLocation: "statev2.sqlite",
+			SourceOrder:    3,
+		},
+	}
+
+	sources := map[string]*loaders.Source{
+		"t3": {
+			Name:   "t3",
+			DBPath: dir,
+			New: func(string) loaders.Loader {
+				return staticLoader{name: "t3", msgs: t3Msgs}
+			},
+		},
+	}
+	results, err := runWithSources(st, sources, Options{
+		Tools: []string{"t3"},
+		Out:   io.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].NewRecords != 3 || results[0].Merged != 0 {
+		t.Fatalf("unexpected ingest results: %+v", results)
+	}
+
+	counts, err := st.ToolMessageCounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts["t3"] != 3 {
+		t.Fatalf("umbrella t3 total changed: got %d, want 3 (counts=%v)", counts["t3"], counts)
+	}
+	if counts["t3/opencode"] != 2 || counts["t3/codex"] != 1 {
+		t.Fatalf("provider grouping counts wrong: got %v, want t3/opencode=2 t3/codex=1", counts)
+	}
+
+	// Verify existing --tool=t3 filter and specific --tool=t3/opencode filter both work.
+	allT3Hits, err := st.SearchMessagesFTS("unique", store.SearchMessagesOptions{Tool: "t3", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(allT3Hits) != 3 {
+		t.Fatalf("search --tool=t3 returned %d hits, want 3", len(allT3Hits))
+	}
+
+	ocHits, err := st.SearchMessagesFTS("unique", store.SearchMessagesOptions{Tool: "t3/opencode", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ocHits) != 2 {
+		t.Fatalf("search --tool=t3/opencode returned %d hits, want 2", len(ocHits))
+	}
+
+	proj, ok, err := st.ProjectForDir(repo)
+	if err != nil || !ok {
+		t.Fatalf("ProjectForDir(%q) = (%+v, %v, %v)", repo, proj, ok, err)
+	}
+	actAll, err := st.RecentActivity(store.ActivityQueryOpts{
+		ProjectID: proj.ID,
+		Tool:      "t3",
+		SinceTime: ts.Add(-time.Hour),
+		Top:       10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(actAll.Sessions) != 2 {
+		t.Fatalf("activity --tool=t3 returned %d sessions, want 2", len(actAll.Sessions))
+	}
+}

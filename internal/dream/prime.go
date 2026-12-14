@@ -180,7 +180,7 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 
 	// 5. Goals aggregation and bounding
 	var allCompleted []goals.Goal
-	if goalsRoot := goals.FindGoalsRoot(resolvedDir); goalsRoot != "" {
+	if goalsRoot := goals.FindGoalsRoot(goals.CanonicalGoalsRoot(resolvedDir)); goalsRoot != "" {
 		if audit, err := goals.ScanGoals(goalsRoot); err == nil && audit != nil {
 			for i := range audit.Goals {
 				g := &audit.Goals[i]

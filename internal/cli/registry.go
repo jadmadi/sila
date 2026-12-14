@@ -343,6 +343,7 @@ func buildDefaultRegistry() *Registry {
 		{Name: "backup", Category: catStore, VisibleTier: "standard", Usage: "[--out=<path>]", Synopsis: "Write a consistent snapshot of the knowledge store", AcceptsPositional: true, Mutating: true, Tier: "mutation"},
 
 		// Surfaces, Services & Integrations
+		{Name: "dashboard", Category: catSurfaces, VisibleTier: "standard", Usage: "[snapshot] [--port=7452] [--no-open]", Synopsis: "Read-only continuity view: canonical goals, sync freshness & per-harness counts", Subcommands: subSpecs("dashboard", "snapshot", "status", "serve"), AcceptsPositional: true, Tier: "query"},
 		{Name: "ui", Aliases: []string{"web"}, Category: catSurfaces, VisibleTier: "standard", Usage: "[--port=7452] [--no-open]", Synopsis: "Interactive local web cockpit for decisions & knowledge navigation", AcceptsPositional: true, Tier: "query"},
 		{Name: "demo", Category: catSurfaces, VisibleTier: "standard", Usage: "[--step=<list>] [--keep] [--web]", Synopsis: "7-stage continuity walkthrough; --web opens the Web Cockpit", Tier: "query"},
 		{Name: "mcp", Category: catSurfaces, VisibleTier: "core", Usage: "[--profile=continuity|full] [--print-schema] [--trace-args]", Synopsis: "Start Model Context Protocol (MCP) JSON-RPC stdio server, print its schema, or trace argument metadata", Tier: "query"},

@@ -84,7 +84,7 @@ func CollectSnapshot(ctx context.Context, st *store.Store, project, workspaceDir
 
 	// 2. Scan Goals for Active Claims, Roadmap DAG, and Concurrency
 	if project != "" {
-		audit, err := goals.ScanGoals(targetDir)
+		audit, err := goals.ScanGoals(goals.CanonicalGoalsRoot(targetDir))
 		if err == nil && audit != nil {
 			collectMultiProjectGoalTelemetry(snap, []ProjectAuditEntry{{ProjectID: project, Audit: audit}})
 		}

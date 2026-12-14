@@ -281,8 +281,15 @@ func (gc *goalsContext) handleView(tDir string, vArgs []string) {
 		fmt.Fprintln(os.Stderr, "Usage: sila goal view <slug|index> [--json] [--toon]")
 		os.Exit(2)
 	}
+	if strings.TrimSpace(gc.project) == "" || strings.TrimSpace(gc.project) == "." {
+		if resolved, rErr := goals.ResolveReadProjectDir(st, gc.project); rErr == nil && resolved != "" {
+			tDir = resolved
+		}
+	} else if tDir != "" {
+		tDir = goals.CanonicalGoalsRoot(tDir)
+	}
 	if tDir == "" {
-		tDir, _ = goals.ResolveProjectDir(st, "")
+		tDir, _ = goals.ResolveReadProjectDir(st, "")
 	}
 
 	audit, err := goals.ScanGoals(tDir)

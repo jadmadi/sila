@@ -1713,6 +1713,12 @@ func (s *Store) WriteRunScoped(runID, tool, watermarkTool string, newWatermark s
 
 		now := time.Now().UTC().Format(time.RFC3339)
 		for _, m := range messages {
+			msgTools := expandSourceToolLabels(tool, m.Tool)
+			occTool := strings.TrimSpace(m.Tool)
+			if occTool == "" {
+				occTool = strings.TrimSpace(tool)
+			}
+
 			var existing sql.NullString
 			if scanErr := sel.QueryRow(m.ProjectID, m.ContentHash).Scan(&existing); scanErr != nil && scanErr != sql.ErrNoRows {
 				return scanErr
@@ -1720,17 +1726,29 @@ func (s *Store) WriteRunScoped(runID, tool, watermarkTool string, newWatermark s
 			if existing.Valid {
 				var tools []string
 				json.Unmarshal([]byte(existing.String), &tools)
-				if !contains(tools, m.Tool) {
-					tools = append(tools, m.Tool)
+				hadUmbrella := tool != "" && contains(tools, tool)
+				added := false
+				addedNewSource := false
+				for _, candidate := range msgTools {
+					if !contains(tools, candidate) {
+						tools = append(tools, candidate)
+						added = true
+						if !hadUmbrella || (candidate != tool && !strings.HasPrefix(candidate, tool+"/")) {
+							addedNewSource = true
+						}
+					}
+				}
+				if added {
 					b, _ := json.Marshal(tools)
 					if _, execErr := upd.Exec(string(b), m.ProjectID, m.ContentHash); execErr != nil {
 						return execErr
 					}
-					merged++
+					if addedNewSource {
+						merged++
+					}
 				}
 			} else {
-				first := []string{m.Tool}
-				b, _ := json.Marshal(first)
+				b, _ := json.Marshal(msgTools)
 				if _, execErr := ins.Exec(m.ProjectID, m.ContentHash, m.TS, m.Role, m.Content, string(b), now); execErr != nil {
 					return execErr
 				}
@@ -1748,8 +1766,8 @@ func (s *Store) WriteRunScoped(runID, tool, watermarkTool string, newWatermark s
 					srcTime = m.TS
 				}
 			}
-			if _, execErr := occIns.Exec(id, m.Tool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime,
-				id, m.Tool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime); execErr != nil {
+			if _, execErr := occIns.Exec(id, occTool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime,
+				id, occTool, m.SessionID, m.SourceLocation, m.SourceOrder, srcTime); execErr != nil {
 				return execErr
 			}
 		}

@@ -102,6 +102,42 @@ provenance, not duplicate memories. Text that a harness rewrites before storage
 can hash differently; the loader passes the raw message text to keep the merge
 exact.
 
+### Provider provenance (`t3/<provider>`)
+
+T3 records which provider ran each session and turn (`opencode`, `codex`,
+`claudeAgent` normalized to `claude`, `antigravity`, `grok`, `cursor`, `pi`,
+`muse`). Sila stamps each ingested message with both the umbrella `t3` label and
+its provider label (for example `["t3", "t3/opencode"]` or `["t3", "t3/codex"]`):
+
+- Existing `t3` totals (`sila sources`, `sila status`, `ToolMessageCounts`) and
+  `--tool=t3` filters stay unchanged.
+- Per-provider filters and stats (`sila search --tool=t3/opencode`,
+  `sila stats --json`, `sila dashboard`) break down activity by the underlying
+  harness, including threads that switch from Claude to Codex mid-thread.
+
+### Canonical goals root across worktrees
+
+T3 threads commonly run inside linked Git worktrees while memory stays
+project-scoped in one SQLite store. Read-only goal surfaces (`list_goals`,
+`sila goals --json`, `sila salam`, `sila prime`, and `sila dashboard`) resolve
+linked worktrees back to the repository's primary checkout (or an explicit
+`SILA_GOALS_ROOT` / `.sila/config.json` `"goals_root"` override) so every thread
+sees the same goal counts and shared `<git-common-dir>/sila/claims` state.
+`sila goals --json` reports the resolved path in `goals_root` and `project_dir`.
+File-based goal mutations stay in the thread's checkout and merge through Git.
+
+### Read-only continuity dashboard (`sila dashboard`)
+
+T3 has no third-party sidebar plugin API today. Run Sila's read-only continuity
+surface alongside T3 to view canonical goal counts by status, active claims
+across worktrees, last sync age, and per-harness message counts (`t3` plus
+`t3/<provider>`):
+
+```sh
+sila dashboard
+sila dashboard snapshot --json
+```
+
 ## Project actions
 
 The workspace ships a `t3.json` with workspace-scoped actions for prime,

@@ -149,8 +149,13 @@ func (s *Store) RecentActivity(opts ActivityQueryOpts) (*ActivityResult, error) 
 	whereArgs = append(whereArgs, sinceSortable)
 
 	if opts.Tool != "" && opts.Tool != "all" {
-		whereClauses = append(whereClauses, "o.tool = ?")
-		whereArgs = append(whereArgs, opts.Tool)
+		if strings.Contains(opts.Tool, "/") {
+			whereClauses = append(whereClauses, "o.tool = ?")
+			whereArgs = append(whereArgs, opts.Tool)
+		} else {
+			whereClauses = append(whereClauses, "(o.tool = ? OR o.tool LIKE ?)")
+			whereArgs = append(whereArgs, opts.Tool, opts.Tool+"/%")
+		}
 	}
 
 	whereSQL := strings.Join(whereClauses, " AND ")
@@ -312,8 +317,13 @@ func (s *Store) RecentActivity(opts ActivityQueryOpts) (*ActivityResult, error) 
 		WHERE m.project_id = ? AND o.source_time >= ? AND o.session_id = '' AND m.role IN ('user', 'assistant')`
 	legOccArgs := []any{projID, sinceSortable}
 	if opts.Tool != "" && opts.Tool != "all" {
-		legOccQ += " AND o.tool = ?"
-		legOccArgs = append(legOccArgs, opts.Tool)
+		if strings.Contains(opts.Tool, "/") {
+			legOccQ += " AND o.tool = ?"
+			legOccArgs = append(legOccArgs, opts.Tool)
+		} else {
+			legOccQ += " AND (o.tool = ? OR o.tool LIKE ?)"
+			legOccArgs = append(legOccArgs, opts.Tool, opts.Tool+"/%")
+		}
 	}
 	var count1 int
 	if err := s.DB.QueryRow(legOccQ, legOccArgs...).Scan(&count1); err == nil {

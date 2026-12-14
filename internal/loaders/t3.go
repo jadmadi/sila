@@ -17,7 +17,20 @@ type t3Querier interface {
 // provider session; the project workspace root is the last fallback.
 type t3ThreadMeta struct {
 	projectDir string
+	provider   string
 	subagent   bool
+}
+
+type t3SchemaCaps struct {
+	sessionDriver        bool
+	sessionProvider      bool
+	sessionBindingsTable bool
+	threadDefaultProv    bool
+	messageRunID         bool
+	runsTable            bool
+	runDriver            bool
+	runProvider          bool
+	runPayload           bool
 }
 
 // NewT3Loader returns a loader over T3 Code's canonical thread store.
@@ -52,10 +65,123 @@ func ensureT3Schema(db *sql.DB) error {
 	return nil
 }
 
+func inspectT3SchemaCaps(q t3Querier) t3SchemaCaps {
+	sessionCols := t3TableColumns(q, "orchestration_v2_projection_provider_sessions")
+	threadCols := t3TableColumns(q, "orchestration_v2_projection_threads")
+	msgCols := t3TableColumns(q, "orchestration_v2_projection_messages")
+	runCols := t3TableColumns(q, "orchestration_v2_projection_runs")
+	bindingsCols := t3TableColumns(q, "orchestration_v2_projection_provider_session_bindings")
+
+	return t3SchemaCaps{
+		sessionDriver:        sessionCols["driver"],
+		sessionProvider:      sessionCols["provider"],
+		sessionBindingsTable: bindingsCols["provider_session_id"] && bindingsCols["thread_id"],
+		threadDefaultProv:    threadCols["default_provider"],
+		messageRunID:         msgCols["run_id"],
+		runsTable:            runCols["run_id"],
+		runDriver:            runCols["driver"],
+		runProvider:          runCols["provider"],
+		runPayload:           runCols["payload_json"],
+	}
+}
+
+func t3TableColumns(q t3Querier, table string) map[string]bool {
+	cols := map[string]bool{}
+	rows, err := q.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return cols
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk) == nil {
+			cols[strings.ToLower(strings.TrimSpace(name))] = true
+		}
+	}
+	return cols
+}
+
+// normalizeT3Provider maps T3 provider driver identifiers onto stable lowercase
+// harness slugs (for example "claudeAgent" -> "claude", "opencode" -> "opencode").
+func normalizeT3Provider(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	lower := strings.ToLower(s)
+	switch lower {
+	case "claudeagent", "claude-agent", "claude_agent", "claude-code", "claudecode":
+		return "claude"
+	case "t3", "t3-code", "t3code":
+		return ""
+	}
+	var b strings.Builder
+	lastDash := false
+	for _, r := range lower {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_':
+			b.WriteRune(r)
+			lastDash = false
+		case r == '-' || r == '/' || r == ' ' || r == ':':
+			if b.Len() > 0 && !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func t3ToolName(provider string) string {
+	norm := normalizeT3Provider(provider)
+	if norm == "" {
+		return "t3"
+	}
+	return "t3/" + norm
+}
+
 // t3Threads loads thread attribution once. Subagent threads are marked so the
 // message scan can skip them, matching T3's own message-search index.
 func t3Threads(q t3Querier) (map[string]t3ThreadMeta, error) {
-	rows, err := q.Query(`
+	caps := inspectT3SchemaCaps(q)
+
+	sessionMatch := "s.thread_id = t.thread_id"
+	if caps.sessionBindingsTable {
+		sessionMatch = `(s.thread_id = t.thread_id OR EXISTS (
+			SELECT 1 FROM orchestration_v2_projection_provider_session_bindings b
+			WHERE b.provider_session_id = s.provider_session_id AND b.thread_id = t.thread_id
+		))`
+	}
+
+	var sessionProvParts []string
+	if caps.sessionDriver {
+		sessionProvParts = append(sessionProvParts, "NULLIF(TRIM(s.driver), '')")
+	}
+	sessionProvParts = append(sessionProvParts,
+		"NULLIF(TRIM(CASE WHEN json_valid(s.payload_json) THEN json_extract(s.payload_json, '$.driver') END), '')")
+	if caps.sessionProvider {
+		sessionProvParts = append(sessionProvParts, "NULLIF(TRIM(s.provider), '')")
+	}
+	sessionProvParts = append(sessionProvParts,
+		"NULLIF(TRIM(CASE WHEN json_valid(s.payload_json) THEN json_extract(s.payload_json, '$.provider') END), '')",
+		"NULLIF(TRIM(CASE WHEN json_valid(s.payload_json) THEN json_extract(s.payload_json, '$.providerId') END), '')",
+	)
+	sessionProvExpr := "COALESCE(" + strings.Join(sessionProvParts, ", ") + ", '')"
+
+	var threadProvParts []string
+	if caps.threadDefaultProv {
+		threadProvParts = append(threadProvParts, "NULLIF(TRIM(t.default_provider), '')")
+	}
+	threadProvParts = append(threadProvParts,
+		"NULLIF(TRIM(CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.defaultProvider') END), '')",
+		"NULLIF(TRIM(CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.provider') END), '')",
+		"NULLIF(TRIM(CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.modelSelection.provider') END), '')",
+	)
+	threadProvExpr := "COALESCE(" + strings.Join(threadProvParts, ", ") + ", '')"
+
+	query := fmt.Sprintf(`
 		SELECT t.thread_id,
 		       p.workspace_root,
 		       COALESCE(CASE WHEN json_valid(t.payload_json)
@@ -63,15 +189,24 @@ func t3Threads(q t3Querier) (map[string]t3ThreadMeta, error) {
 		       COALESCE((SELECT CASE WHEN json_valid(s.payload_json)
 		                             THEN json_extract(s.payload_json, '$.cwd') END
 		                 FROM orchestration_v2_projection_provider_sessions s
-		                 WHERE s.thread_id = t.thread_id
+		                 WHERE %s
 		                   AND COALESCE(CASE WHEN json_valid(s.payload_json)
 		                                     THEN json_extract(s.payload_json, '$.cwd') END, '') <> ''
 		                 ORDER BY s.updated_at DESC LIMIT 1), ''),
 		       COALESCE(CASE WHEN json_valid(t.payload_json)
-		                     THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END, '')
+		                     THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END, ''),
+		       COALESCE((SELECT %s
+		                 FROM orchestration_v2_projection_provider_sessions s
+		                 WHERE %s
+		                   AND %s <> ''
+		                 ORDER BY s.updated_at DESC LIMIT 1), ''),
+		       %s
 		FROM orchestration_v2_projection_threads t
 		JOIN projection_projects p ON p.project_id = t.project_id
-		WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL`)
+		WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL`,
+		sessionMatch, sessionProvExpr, sessionMatch, sessionProvExpr, threadProvExpr)
+
+	rows, err := q.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -79,12 +214,13 @@ func t3Threads(q t3Querier) (map[string]t3ThreadMeta, error) {
 
 	out := map[string]t3ThreadMeta{}
 	for rows.Next() {
-		var threadID, workspaceRoot, worktree, cwd, relationship string
-		if err := rows.Scan(&threadID, &workspaceRoot, &worktree, &cwd, &relationship); err != nil {
+		var threadID, workspaceRoot, worktree, cwd, relationship, sessionProvider, threadProvider string
+		if err := rows.Scan(&threadID, &workspaceRoot, &worktree, &cwd, &relationship, &sessionProvider, &threadProvider); err != nil {
 			return nil, err
 		}
 		out[threadID] = t3ThreadMeta{
 			projectDir: firstNonEmptyString(worktree, cwd, workspaceRoot),
+			provider:   normalizeT3Provider(firstNonEmptyString(sessionProvider, threadProvider)),
 			subagent:   relationship == "subagent",
 		}
 	}
@@ -128,15 +264,43 @@ func loadT3(path string, _ *string, watermark string) ([]Message, string, error)
 }
 
 func loadT3Messages(q t3Querier, path, watermark string, threads map[string]t3ThreadMeta) ([]Message, string, error) {
-	rows, err := q.Query(`
+	caps := inspectT3SchemaCaps(q)
+
+	runJoin := ""
+	runProvExpr := "''"
+	if caps.messageRunID && caps.runsTable {
+		var parts []string
+		if caps.runDriver {
+			parts = append(parts, "NULLIF(TRIM(r.driver), '')")
+		}
+		if caps.runPayload {
+			parts = append(parts, "NULLIF(TRIM(CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.driver') END), '')")
+		}
+		if caps.runProvider {
+			parts = append(parts, "NULLIF(TRIM(r.provider), '')")
+		}
+		if caps.runPayload {
+			parts = append(parts, "NULLIF(TRIM(CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.provider') END), '')")
+		}
+		if len(parts) > 0 {
+			runJoin = "LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = m.run_id"
+			runProvExpr = "COALESCE(" + strings.Join(parts, ", ") + ", '')"
+		}
+	}
+
+	query := fmt.Sprintf(`
 		SELECT m.thread_id, m.message_id, m.role, m.created_at, m.updated_at,
 		       COALESCE(CASE WHEN json_valid(m.payload_json)
-		                     THEN json_extract(m.payload_json, '$.text') END, '')
+		                     THEN json_extract(m.payload_json, '$.text') END, ''),
+		       %s
 		FROM orchestration_v2_projection_messages m
+		%s
 		WHERE m.role IN ('user', 'assistant')
 		  AND m.streaming = 0
 		  AND m.updated_at >= ?
-		ORDER BY m.updated_at, m.message_id`, watermark)
+		ORDER BY m.updated_at, m.message_id`, runProvExpr, runJoin)
+
+	rows, err := q.Query(query, watermark)
 	if err != nil {
 		return nil, watermark, err
 	}
@@ -145,8 +309,8 @@ func loadT3Messages(q t3Querier, path, watermark string, threads map[string]t3Th
 	var msgs []Message
 	newWM := watermark
 	for rows.Next() {
-		var threadID, messageID, role, createdAt, updatedAt, text string
-		if err := rows.Scan(&threadID, &messageID, &role, &createdAt, &updatedAt, &text); err != nil {
+		var threadID, messageID, role, createdAt, updatedAt, text, runProvider string
+		if err := rows.Scan(&threadID, &messageID, &role, &createdAt, &updatedAt, &text, &runProvider); err != nil {
 			return nil, watermark, err
 		}
 		meta, ok := threads[threadID]
@@ -170,8 +334,9 @@ func loadT3Messages(q t3Querier, path, watermark string, threads map[string]t3Th
 		if updatedAt > newWM {
 			newWM = updatedAt
 		}
+		provider := firstNonEmptyString(normalizeT3Provider(runProvider), meta.provider)
 		msgs = append(msgs, Message{
-			Tool:           "t3",
+			Tool:           t3ToolName(provider),
 			SessionID:      threadID,
 			ProjectDir:     meta.projectDir,
 			TS:             ts.UTC(),
