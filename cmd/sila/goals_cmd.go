@@ -92,6 +92,8 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 	clearPersonasOpt := false
 	selectionFile := ""
 	autoRun := false
+	reviewerOpt := ""
+	selfCertifyOpt := false
 	sharedOnly := false
 	checkTasksOpt := false
 	limitOpt := 0
@@ -118,6 +120,8 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 		strictMode = opts[0].strict
 		manifestOpt = opts[0].manifest
 		lineMode = opts[0].line
+		reviewerOpt = strings.TrimSpace(opts[0].reviewer)
+		selfCertifyOpt = opts[0].selfCertify
 		fullMode = opts[0].full
 		liveMode = opts[0].live
 		intervalOpt = opts[0].interval
@@ -253,6 +257,8 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 		clearPersonasOpt: clearPersonasOpt,
 		selectionFile:    selectionFile,
 		autoRun:          autoRun,
+		reviewer:         reviewerOpt,
+		selfCertify:      selfCertifyOpt,
 		noMemory:         noMemoryMode,
 		sharedOnly:       sharedOnly,
 		limitOpt:         limitOpt,
@@ -416,7 +422,7 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 			return
 		case "create", "new", "add":
 			if len(args) < 2 {
-				fmt.Fprintln(os.Stderr, "Usage: sila goals create <slug> --files=\"path,...\" [--title=\"...\"] [--desc=\"...\"] [--depends-on=\"...\"] [--touch=\"...\"] [--independent] [--seq=N] [--tier=immediate|roadmap|nice-to-have|wont-fix] [--invariants=\"...\"] [--tasks=\"...\"] [--template-dir=path]")
+				fmt.Fprintln(os.Stderr, "Usage: sila goals create <slug> --files=\"path,...\" [--title=\"...\"] [--desc=\"...\"] [--depends-on=\"...\"] [--touch=\"...\"] [--independent] [--seq=N] [--tier=immediate|roadmap|nice-to-have|wont-fix] [--invariants=\"...\"] [--tasks=\"...\"] [--template-dir=path] [--dry-run] [--json]")
 				os.Exit(2)
 			}
 			if targetDir == "" {
@@ -702,6 +708,7 @@ func isKnownGoalsInlineFlag(a string) bool {
 	switch a {
 	case "--check", "-check", "--stats", "-stats", "--strict", "-strict",
 		"--auto-run", "-auto-run", "--clear-personas", "--clear-squad",
+		"--self-certify", "-self-certify", "--preview",
 		"--claims", "--dry-run", "--force", "--independent", "--dependent",
 		"--stage", "--no-sync", "--no-build", "--check-tasks", "--skip-canary",
 		"--strict-memory", "--no-memory", "--line", "--full", "--live",
@@ -716,7 +723,7 @@ func isKnownGoalsInlineFlag(a string) bool {
 		"--spec-review=", "-spec-review=", "--template-dir=", "-template-dir=",
 		"--template=", "-template=", "--review=", "-review=",
 		"--selection=", "-selection=", "--charter=", "--allow=", "--deny=",
-		"--duration=", "--agent=", "--session=", "--goal=", "--commit=",
+		"--duration=", "--agent=", "--reviewer=", "-reviewer=", "--session=", "--goal=", "--commit=",
 		"--evidence=", "--by=", "--note=", "--reason=", "--status=",
 		"--title=", "--desc=", "--depends-on=", "--touch=", "--files=", "-files=",
 		"--slug=", "-slug=", "--invariants=",

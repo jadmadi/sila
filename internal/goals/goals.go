@@ -24,6 +24,7 @@ import (
 // Goal represents a single structured goal package with dependency & sequence awareness.
 type Goal struct {
 	Slug               string         `json:"slug"`
+	RequestedSlug      string         `json:"requested_slug,omitempty"`
 	Title              string         `json:"title"`
 	Description        string         `json:"description"`
 	Status             string         `json:"status"` // "implemented", "claimed", "pending", "draft"
@@ -1892,431 +1893,70 @@ func RequireFilesToTouch(slug string, files []string) error {
 }
 
 func CreateGoal(params CreateGoalParams) (*Goal, error) {
-	if params.Slug == "" {
-		return nil, fmt.Errorf("goal slug is required")
-	}
-	slug := cleanSlug(params.Slug)
-	if slug == "" {
-		return nil, fmt.Errorf("invalid goal slug %q: must contain alphanumeric characters and hyphens", params.Slug)
-	}
-
-	rootDir := resolveGoalsRootDir(params.RootDir)
-
-	// Validate structured work package before any filesystem mutations
-	if params.WorkPackage != nil {
-		if len(params.Tasks) > 0 {
-			return nil, fmt.Errorf("cannot provide both work_package and tasks")
-		}
-		if len(params.Invariants) > 0 {
-			return nil, fmt.Errorf("cannot provide both work_package and invariants")
-		}
-		if params.WorkPackage.GoalSlug != slug {
-			return nil, fmt.Errorf("work package goal_slug %q does not match requested slug %q", params.WorkPackage.GoalSlug, slug)
-		}
-		if err := ValidateWorkPackage(params.WorkPackage); err != nil {
-			return nil, fmt.Errorf("invalid work package: %w", err)
-		}
-		if err := validatePackagePaths(rootDir, params.WorkPackage); err != nil {
-			return nil, fmt.Errorf("invalid work package paths: %w", err)
-		}
-	}
-
-	if params.SpecReview != nil {
-		if params.WorkPackage == nil {
-			return nil, fmt.Errorf("spec_review requires a work_package")
-		}
-		if diags := ValidateSpecReview(params.WorkPackage, *params.SpecReview); len(diags) > 0 {
-			return nil, fmt.Errorf("invalid spec_review: %s: %s", diags[0].Code, diags[0].Message)
-		}
-	}
-
-	// Run epistemic pre-flight sentry
-	preflight, err := PreFlightGoalCheck(rootDir, params)
+	r, err := prepareGoalCreate(params)
 	if err != nil {
-		return nil, fmt.Errorf("pre-flight check error: %w", err)
-	}
-	if !preflight.Valid {
-		if len(preflight.Errors) > 0 {
-			return nil, fmt.Errorf("pre-flight check failed: %s", strings.Join(preflight.Errors, "; "))
-		}
-		if params.Strict && (len(preflight.Warnings) > 0 || len(preflight.Collisions) > 0) {
-			return nil, fmt.Errorf("strict pre-flight check failed: %s", strings.Join(preflight.Warnings, "; "))
-		}
+		return nil, err
 	}
 
-	goalsDir := filepath.Join(rootDir, "goals")
-	goalDir := filepath.Join(goalsDir, slug)
-
-	if !params.Overwrite && fileExists(filepath.Join(goalDir, "goal.md")) {
-		return nil, fmt.Errorf("goal %q already exists in goals/%s. Use --force to replace it", slug, slug)
-	}
-
-	newlyCreatedDir := false
-	if !fileExists(goalDir) {
-		newlyCreatedDir = true
-	}
-	if err := os.MkdirAll(goalDir, 0755); err != nil {
+	newlyCreatedDir := !fileExists(r.goalDir)
+	if err := os.MkdirAll(r.goalDir, 0755); err != nil {
 		return nil, fmt.Errorf("create goal directory: %w", err)
 	}
 	var success bool
 	defer func() {
 		if !success && newlyCreatedDir {
-			_ = os.RemoveAll(goalDir)
+			_ = os.RemoveAll(r.goalDir)
 		}
 	}()
 
-	title := params.Title
-	if title == "" {
-		if params.WorkPackage != nil && params.WorkPackage.Purpose != "" {
-			title = slugToTitle(slug)
-		} else {
-			title = slugToTitle(slug)
-		}
-	}
-	desc := params.Description
-	if desc == "" {
-		if params.WorkPackage != nil && params.WorkPackage.Purpose != "" {
-			desc = params.WorkPackage.Purpose
-		} else {
-			desc = "Implement " + title + " according to architectural invariants and done conditions."
-		}
-	}
-
-	isIndep := true
-	if params.Independent != nil {
-		isIndep = *params.Independent
-	} else if len(params.DependsOn) > 0 {
-		isIndep = false
-	}
-
-	// Validate cycle prevention
-	if len(params.DependsOn) > 0 {
-		existingAudit, err := ScanGoals(rootDir)
-		if err == nil && len(existingAudit.Goals) > 0 {
-			graph := BuildDependencyGraphFromSlice(existingAudit.Goals)
-			if err := graph.ValidateNoCycle(slug, params.DependsOn); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	isImplemented := strings.EqualFold(params.Status, "implemented")
-	commitSha := strings.TrimSpace(params.Commit)
-	if isImplemented && commitSha == "" {
-		if out, err := exec.Command("git", "-C", rootDir, "rev-parse", "--short", "HEAD").Output(); err == nil {
-			commitSha = strings.TrimSpace(string(out))
-		}
-		if commitSha == "" {
-			return nil, fmt.Errorf("commit SHA is required when creating an implemented retrospective goal (--commit=<sha>)")
-		}
-	}
-
-	tmplData := BuildGoalTemplateData(params, slug, title, desc, isIndep, commitSha, isImplemented)
-	shapeVal := tmplData.Shape
-	tierVal := tmplData.Tier
-
 	// 1. Write goal.md
-	goalTmplPath, err := FindGoalTemplate(rootDir, params.TemplateDir, "goal.md")
-	if err != nil {
-		return nil, fmt.Errorf("find goal template: %w", err)
-	}
-	if goalTmplPath == "" && !params.NoTemplateScan {
-		tmplData.Custom, tmplData.HeaderLines = DetectGoalHeaderConventions(rootDir, slug)
-	}
-	if goalTmplPath != "" {
-		rendered, err := RenderTemplateFile(goalTmplPath, tmplData)
-		if err != nil {
-			return nil, fmt.Errorf("render goal template %s: %w", goalTmplPath, err)
-		}
-		if err := AtomicWriteFile(filepath.Join(goalDir, "goal.md"), []byte(rendered), 0644); err != nil {
-			return nil, fmt.Errorf("write goal.md: %w", err)
-		}
-	} else {
-		var b strings.Builder
-		b.WriteString(fmt.Sprintf("# Goal: %s\n\n", title))
-		for _, line := range tmplData.HeaderLines {
-			b.WriteString(line + "\n")
-		}
-		if len(tmplData.HeaderLines) > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString("## Goal Description\n")
-		b.WriteString(desc + "\n\n")
-
-		b.WriteString("## Dependencies & Execution Order\n")
-		if isIndep {
-			b.WriteString("- **Mode**: Independent (disjoint, parallelizable)\n")
-		} else {
-			b.WriteString("- **Mode**: Dependent (requires prerequisite goals)\n")
-		}
-		if len(params.DependsOn) > 0 {
-			b.WriteString(fmt.Sprintf("- **Depends On**: %s\n", strings.Join(params.DependsOn, ", ")))
-		} else {
-			b.WriteString("- **Depends On**: none\n")
-		}
-		if params.Sequence > 0 {
-			b.WriteString(fmt.Sprintf("- **Sequence**: %d\n", params.Sequence))
-		} else {
-			b.WriteString("- **Sequence**: -\n")
-		}
-		b.WriteString(fmt.Sprintf("- **Shape**: %s\n", shapeVal))
-		b.WriteString(fmt.Sprintf("- **Tier**: %s\n", tierVal))
-		b.WriteString(fmt.Sprintf("- **Memory Protocol**: %s\n", tmplData.MemoryProtocol))
-		if len(params.Personas) > 0 {
-			b.WriteString(fmt.Sprintf("- **Personas**: %s\n", strings.Join(params.Personas, ", ")))
-		}
-		if isImplemented {
-			b.WriteString("- **Status**: implemented\n")
-			b.WriteString(fmt.Sprintf("- **Commit**: %s\n", commitSha))
-		}
-		b.WriteString("\n")
-
-		if len(params.FilesToTouch) > 0 {
-			b.WriteString("## Files to Touch\n")
-			for _, f := range params.FilesToTouch {
-				b.WriteString(fmt.Sprintf("- %s\n", NormalizeGoalPath(f)))
-			}
-			b.WriteString("\n")
-		}
-
-		b.WriteString("## References\n")
-		if params.WorkPackage != nil {
-			b.WriteString(fmt.Sprintf("- **Execution Contract**: [`goals/%s/work-package.json`](work-package.json)\n", slug))
-		}
-		b.WriteString(fmt.Sprintf("- **Shared Understanding & Fact Sheet**: [`goals/%s/facts.md`](facts.md)\n", slug))
-		b.WriteString(fmt.Sprintf("- **Execution Plan**: [`goals/%s/plan.md`](plan.md)\n\n", slug))
-
-		if tmplData.MemoryProtocol == "required" {
-			b.WriteString("## Memory Plan\n")
-			b.WriteString("- **Prime**: run `sila prime` (CLI) or `prime_context` (MCP) at task start and record the briefing timestamp.\n")
-			b.WriteString("- **Recall**: run `sila recall \"<symptom or design question>\"` before implementation; record each query and match count.\n")
-			b.WriteString("- **Writes**: record at least one `memo`, `lesson`, or `case` grounded to a file in this goal; use a `case` when the goal introduces a reusable mechanism.\n")
-			b.WriteString("- **Facts**: run `sila facts verify` before certification and record the exit code and violation delta.\n")
-			b.WriteString("- **Handoff**: run `sila handoff \"<summary>\" --open=\"...\"` at session end and record the handoff ID.\n")
-			b.WriteString("- **Evidence**: embed a `sila/memory-writes/v1` block under `## Memory Writes`, per `memory-protocol-goal-contract`.\n\n")
-		}
-
-		b.WriteString("## Cleanup After Implementation\n")
-		b.WriteString("- **Workspace artifacts**: delete build and cache output created by this goal (`dist/`, `bin/`, `sila`, `.cache/`, coverage and profile dumps, `*.test`) before certification; these are gitignored and must not outlive the work.\n")
-		b.WriteString("- **Temp state**: remove goal-specific temp stores, fixtures, worktrees, and home/XDG sandboxes; no wildcard deletes, remove only what this goal created.\n")
-		b.WriteString("- **Verify**: `sila clean --repo --dry-run` reports nothing attributable to this goal, and `git status` stays clean.\n\n")
-
-		b.WriteString("## Done Condition\n")
-		b.WriteString("1. All tasks in `plan.md` are checked (`- [x]`); unchecked tasks block the `implemented` transition.\n")
-		b.WriteString(fmt.Sprintf("2. Implementation is committed with `(goals/%s/goal.md)` or `[goal: %s]` attribution under a `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` prefix.\n", slug, slug))
-		b.WriteString(fmt.Sprintf("3. Goal is certified (`goals/%s/certification.json` with `verified: true` or a signed `audit-receipt.json`) and any markdown evidence contains an explicit standalone `Verdict: PASS` declaration.\n", slug))
-		b.WriteString("4. `sila goals --json` reports `status: \"implemented\"`, `verification_status: \"verified\"`, and `unverified_count: 0` for delivered goals, with a clean `git status`.\n")
-
-		if err := AtomicWriteFile(filepath.Join(goalDir, "goal.md"), []byte(b.String()), 0644); err != nil {
-			return nil, fmt.Errorf("write goal.md: %w", err)
-		}
+	if err := AtomicWriteFile(filepath.Join(r.goalDir, "goal.md"), []byte(r.goalContent), 0644); err != nil {
+		return nil, fmt.Errorf("write goal.md: %w", err)
 	}
 
 	// 2. Write facts.md
-	if params.WorkPackage != nil {
-		var fb strings.Builder
-		fb.WriteString(fmt.Sprintf("# Facts: %s\n\n", title))
-		fb.WriteString("## Purpose & Architectural Intent\n")
-		fb.WriteString(params.WorkPackage.Purpose + "\n\n")
-		if len(params.WorkPackage.Constraints) > 0 {
-			fb.WriteString("## Architectural Invariants & Constraints\n")
-			for _, c := range params.WorkPackage.Constraints {
-				fb.WriteString(fmt.Sprintf("- %s\n", c))
-			}
-			fb.WriteString("\n")
-		}
-		if len(params.WorkPackage.NonGoals) > 0 {
-			fb.WriteString("## Non-Goals\n")
-			for _, ng := range params.WorkPackage.NonGoals {
-				fb.WriteString(fmt.Sprintf("- %s\n", ng))
-			}
-			fb.WriteString("\n")
-		}
-		if err := AtomicWriteFile(filepath.Join(goalDir, "facts.md"), []byte(fb.String()), 0644); err != nil {
+	if r.writeFacts {
+		if err := AtomicWriteFile(filepath.Join(r.goalDir, "facts.md"), []byte(r.factsContent), 0644); err != nil {
 			return nil, fmt.Errorf("write facts.md: %w", err)
-		}
-	} else if !fileExists(filepath.Join(goalDir, "facts.md")) || params.Overwrite {
-		factsTmplPath, err := FindGoalTemplate(rootDir, params.TemplateDir, "facts.md")
-		if err != nil {
-			return nil, fmt.Errorf("find facts template: %w", err)
-		}
-		if factsTmplPath != "" {
-			rendered, err := RenderTemplateFile(factsTmplPath, tmplData)
-			if err != nil {
-				return nil, fmt.Errorf("render facts template %s: %w", factsTmplPath, err)
-			}
-			if err := AtomicWriteFile(filepath.Join(goalDir, "facts.md"), []byte(rendered), 0644); err != nil {
-				return nil, fmt.Errorf("write facts.md from template: %w", err)
-			}
-		} else {
-			var fb strings.Builder
-			fb.WriteString(fmt.Sprintf("# Facts: %s\n\n", title))
-			fb.WriteString("## Architectural Invariants & Constraints\n")
-			if len(params.Invariants) > 0 {
-				for _, inv := range params.Invariants {
-					inv = strings.TrimSpace(inv)
-					if inv == "" {
-						continue
-					}
-					if !strings.HasPrefix(inv, "- ") && !strings.HasPrefix(inv, "* ") {
-						inv = "- " + inv
-					}
-					fb.WriteString(inv + "\n")
-				}
-			} else {
-				fb.WriteString("- Ground all implementations in official repository standards.\n")
-				fb.WriteString("- Ensure deterministic verification before closing goal.\n")
-			}
-			fb.WriteString("\n## File & Interface Contracts\n")
-			if len(params.FilesToTouch) > 0 {
-				fb.WriteString("- Relevant files:\n")
-				for _, f := range params.FilesToTouch {
-					fb.WriteString(fmt.Sprintf("  - `%s`\n", NormalizeGoalPath(f)))
-				}
-			} else {
-				fb.WriteString("- Relevant files: (to be documented during planning)\n")
-			}
-			if err := AtomicWriteFile(filepath.Join(goalDir, "facts.md"), []byte(fb.String()), 0644); err != nil {
-				return nil, fmt.Errorf("write facts.md: %w", err)
-			}
 		}
 	}
 
 	// 3. Write plan.md
-	if params.WorkPackage != nil {
-		var pb strings.Builder
-		pb.WriteString(fmt.Sprintf("# Plan: %s\n\n", title))
-		pb.WriteString("## Execution tasks\n")
-		for _, t := range params.WorkPackage.Tasks {
-			casesStr := strings.Join(t.AcceptanceIDs, ", ")
-			if casesStr != "" {
-				pb.WriteString(fmt.Sprintf("- [ ] **%s: %s** ([task contract](tasks/%s.md); %s).\n", t.ID, t.Title, t.ID, casesStr))
-			} else {
-				pb.WriteString(fmt.Sprintf("- [ ] **%s: %s**.\n", t.ID, t.Title))
-			}
-		}
-		if err := AtomicWriteFile(filepath.Join(goalDir, "plan.md"), []byte(pb.String()), 0644); err != nil {
+	if r.writePlan {
+		if err := AtomicWriteFile(filepath.Join(r.goalDir, "plan.md"), []byte(r.planContent), 0644); err != nil {
 			return nil, fmt.Errorf("write plan.md: %w", err)
-		}
-	} else if !fileExists(filepath.Join(goalDir, "plan.md")) || params.Overwrite {
-		planTmplPath, err := FindGoalTemplate(rootDir, params.TemplateDir, "plan.md")
-		if err != nil {
-			return nil, fmt.Errorf("find plan template: %w", err)
-		}
-		if planTmplPath != "" {
-			rendered, err := RenderTemplateFile(planTmplPath, tmplData)
-			if err != nil {
-				return nil, fmt.Errorf("render plan template %s: %w", planTmplPath, err)
-			}
-			if err := AtomicWriteFile(filepath.Join(goalDir, "plan.md"), []byte(rendered), 0644); err != nil {
-				return nil, fmt.Errorf("write plan.md from template: %w", err)
-			}
-		} else {
-			var pb strings.Builder
-			pb.WriteString(fmt.Sprintf("# Plan: %s\n\n", title))
-			pb.WriteString("## Execution Steps\n")
-			box := "- [ ]"
-			if isImplemented {
-				box = "- [x]"
-			}
-			if len(params.Tasks) > 0 {
-				for i, task := range params.Tasks {
-					task = strings.TrimSpace(task)
-					if task == "" {
-						continue
-					}
-					if strings.HasPrefix(task, "- [ ]") || strings.HasPrefix(task, "* [ ]") {
-						pb.WriteString(box + task[5:] + "\n")
-					} else if strings.HasPrefix(task, "- [x]") || strings.HasPrefix(task, "- [X]") ||
-						strings.HasPrefix(task, "* [x]") || strings.HasPrefix(task, "* [X]") {
-						pb.WriteString(task + "\n")
-					} else {
-						if strings.HasPrefix(task, "- ") || strings.HasPrefix(task, "* ") {
-							task = strings.TrimSpace(task[2:])
-						}
-						lower := strings.ToLower(task)
-						if strings.HasPrefix(lower, "phase ") || strings.HasPrefix(lower, "**phase") ||
-							strings.HasPrefix(lower, "step ") || strings.HasPrefix(lower, "**step") {
-							pb.WriteString(fmt.Sprintf("%s %s\n", box, task))
-						} else {
-							pb.WriteString(fmt.Sprintf("%s **Phase %d**: %s\n", box, i+1, task))
-						}
-					}
-				}
-			} else {
-				isScout := strings.EqualFold(strings.TrimSpace(params.Shape), "scout")
-				if isImplemented {
-					if isScout {
-						pb.WriteString("- [x] **Phase 1 — Discovery & Reconnaissance**: Investigate target systems, constraints, and dependencies.\n")
-						pb.WriteString("- [x] **Phase 2 — Analysis & Evidence Gathering**: Collect empirical facts, benchmark outputs, and audit findings.\n")
-						pb.WriteString("- [x] **Phase 3 — Documentation & Synthesis**: Synthesize findings into actionable specs, guides, or reports.\n")
-						pb.WriteString(fmt.Sprintf("- [x] **Phase 4 — Attribution Commit**: Completed in commit %s.\n", commitSha))
-					} else {
-						pb.WriteString("- [x] **Phase 1 — Contracts & Schemas**: Define models, data structures, and signatures.\n")
-						pb.WriteString("- [x] **Phase 2 — Core Implementation**: Implement business logic, routes, and error handling.\n")
-						pb.WriteString("- [x] **Phase 3 — Verification & Tests**: Write unit tests and run end-to-end verification.\n")
-						pb.WriteString(fmt.Sprintf("- [x] **Phase 4 — Attribution Commit**: Completed in commit %s.\n", commitSha))
-					}
-				} else {
-					if isScout {
-						pb.WriteString("- [ ] **Phase 1 — Discovery & Reconnaissance**: Investigate target systems, constraints, and dependencies.\n")
-						pb.WriteString("- [ ] **Phase 2 — Analysis & Evidence Gathering**: Collect empirical facts, benchmark outputs, and audit findings.\n")
-						pb.WriteString("- [ ] **Phase 3 — Documentation & Evidence**: Synthesize findings into actionable specs, guides, or reports; any markdown evidence file (e.g. `goals/" + slug + "/evidence.md`) MUST include an explicit standalone `Verdict: PASS` declaration (or `## Verdict` followed by `PASS`) to satisfy `EVIDENCE_VERDICT_REQUIRED`.\n")
-						pb.WriteString("- [ ] **Phase 4 — Attribution & Registry Closure**: (1) check all completed tasks in `goals/" + slug + "/plan.md`; (2) commit with `(goals/" + slug + "/goal.md)` or `[goal: " + slug + "]` using a `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` subject (docs/test commits are ignored); (3) certify via `sila goals certify " + slug + " --evidence=goals/" + slug + "/evidence.md` (with `Verdict: PASS`) or `sila goals audit " + slug + "`; (4) reconcile via `sila goals` and commit the updated `goals/README.md` and certification receipts; verify `sila goals --json` reports `unverified_count: 0` for delivered goals.\n")
-					} else {
-						pb.WriteString("- [ ] **Phase 1 — Contracts & Schemas**: Define models, data structures, and signatures.\n")
-						pb.WriteString("- [ ] **Phase 2 — Core Implementation**: Implement business logic, routes, and error handling.\n")
-						pb.WriteString("- [ ] **Phase 3 — Verification & Evidence**: Write unit tests, run end-to-end verification, and write markdown evidence with an explicit standalone `Verdict: PASS` declaration (or `## Verdict` followed by `PASS`) to satisfy `EVIDENCE_VERDICT_REQUIRED`.\n")
-						pb.WriteString("- [ ] **Phase 4 — Attribution & Registry Closure**: (1) check all completed tasks in `goals/" + slug + "/plan.md`; (2) commit with `(goals/" + slug + "/goal.md)` or `[goal: " + slug + "]` using a `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` subject (docs/test commits are ignored); (3) certify via `sila goals certify " + slug + " --evidence=goals/" + slug + "/evidence.md` (with `Verdict: PASS`) or `sila goals audit " + slug + "`; (4) reconcile via `sila goals` and commit the updated `goals/README.md` and certification receipts; verify `sila goals --json` reports `unverified_count: 0` for delivered goals.\n")
-					}
-				}
-			}
-			if err := AtomicWriteFile(filepath.Join(goalDir, "plan.md"), []byte(pb.String()), 0644); err != nil {
-				return nil, fmt.Errorf("write plan.md: %w", err)
-			}
 		}
 	}
 
-	// 4. Persist work-package.json if structured package provided
+	// 4. Persist structured work package / spec review / retrospective record
 	if params.WorkPackage != nil {
-		if err := SaveWorkPackage(rootDir, slug, params.WorkPackage); err != nil {
+		if err := SaveWorkPackage(r.rootDir, r.slug, params.WorkPackage); err != nil {
 			return nil, fmt.Errorf("save work package: %w", err)
 		}
 	}
-
 	if params.SpecReview != nil {
-		if err := SaveSpecReview(rootDir, slug, *params.SpecReview); err != nil {
+		if err := SaveSpecReview(r.rootDir, r.slug, *params.SpecReview); err != nil {
 			return nil, fmt.Errorf("save spec review: %w", err)
 		}
 	}
-
-	// 4. If retrospective goal, persist retrospective.json record
-	if isImplemented {
-		retro := RetrospectiveRecord{
-			GoalSlug:   slug,
-			Status:     "implemented",
-			Commit:     commitSha,
-			RecordedAt: time.Now().UTC(),
-		}
-		if data, err := json.MarshalIndent(retro, "", "  "); err == nil {
-			_ = AtomicWriteFile(filepath.Join(goalDir, "retrospective.json"), data, 0644)
-		}
+	if r.isImplemented && len(r.retroBytes) > 0 {
+		_ = AtomicWriteFile(filepath.Join(r.goalDir, "retrospective.json"), r.retroBytes, 0644)
 	}
 
 	// Record the creation pin point before the registry scan so JSON includes it.
-	if sha := CurrentShortSHA(rootDir); sha != "" {
-		_ = UpsertGitPinPoints(filepath.Join(goalDir, "facts.md"), GitPinPoints{Created: sha})
+	if sha := CurrentShortSHA(r.rootDir); sha != "" {
+		_ = UpsertGitPinPoints(filepath.Join(r.goalDir, "facts.md"), GitPinPoints{Created: sha})
 	}
 
 	// Auto-sync README
-	audit, err := ScanGoals(rootDir)
+	audit, err := ScanGoals(r.rootDir)
 	if err == nil {
-		_ = SyncReadme(rootDir, audit)
+		_ = SyncReadme(r.rootDir, audit)
 	}
 
 	tasksTotal := 4
 	tasksMet := 0
-	if parsedTasks, err := GetGoalTasks(rootDir, slug); err == nil && len(parsedTasks) > 0 {
+	if parsedTasks, err := GetGoalTasks(r.rootDir, r.slug); err == nil && len(parsedTasks) > 0 {
 		tasksTotal = len(parsedTasks)
 		for _, pt := range parsedTasks {
 			if pt.Completed {
@@ -2334,20 +1974,20 @@ func CreateGoal(params CreateGoalParams) (*Goal, error) {
 
 	goalStatus := "pending"
 	taskRef := ""
-	if isImplemented {
+	if r.isImplemented {
 		goalStatus = "implemented"
 		taskRef = "Retrospective"
 	}
 
 	success = true
-	return &Goal{
-		Slug:           slug,
-		Title:          title,
-		Description:    desc,
+	g := &Goal{
+		Slug:           r.slug,
+		Title:          r.title,
+		Description:    r.desc,
 		Status:         goalStatus,
-		Commit:         commitSha,
+		Commit:         r.commitSha,
 		Task:           taskRef,
-		Independent:    isIndep,
+		Independent:    r.isIndep,
 		DependsOn:      params.DependsOn,
 		Sequence:       params.Sequence,
 		FilesToTouch:   params.FilesToTouch,
@@ -2356,13 +1996,17 @@ func CreateGoal(params CreateGoalParams) (*Goal, error) {
 		HasGoalMd:      true,
 		HasPlanMd:      true,
 		HasFactsMd:     true,
-		LaunchCmd:      fmt.Sprintf("/goal goals/%s/goal.md", slug),
-		Shape:          shapeVal,
-		Tier:           tierVal,
-		MemoryProtocol: tmplData.MemoryProtocol,
+		LaunchCmd:      fmt.Sprintf("/goal goals/%s/goal.md", r.slug),
+		Shape:          r.shapeVal,
+		Tier:           r.tierVal,
+		MemoryProtocol: r.tmplData.MemoryProtocol,
 		Personas:       params.Personas,
-		PreFlight:      preflight,
-	}, nil
+		PreFlight:      r.preflight,
+	}
+	if r.normalized {
+		g.RequestedSlug = r.requestedSlug
+	}
+	return g, nil
 }
 
 // UpdateGoalParams contains options for modifying an existing goal package.
@@ -5327,8 +4971,7 @@ func cleanWhitespace(s string) string {
 
 func cleanSlug(s string) string {
 	s = strings.TrimSpace(strings.ToLower(s))
-	reg := regexp.MustCompile(`[^a-z0-9-]+`)
-	s = reg.ReplaceAllString(s, "-")
+	s = nonSlugRunRE.ReplaceAllString(s, "-")
 	s = strings.Trim(s, "-")
 	return s
 }

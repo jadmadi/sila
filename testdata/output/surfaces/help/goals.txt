@@ -9,11 +9,11 @@ Usage
   sila goals [options]
   sila goals list [--status=implemented|pending|ready|blocked|claimed] [--json] [--toon]
   sila goal view <slug|index> [--json] [--toon]                (alias: sila goals view/show)
-  sila goals create <slug> [--title="..."] [--desc="..."] [--depends-on="..."] [--independent] [--seq=N] [--template-dir=path]
+  sila goals create <slug> --files="<path,...>" [--title="..."] [--desc="..."] [--depends-on="..."] [--touch="..."] [--independent] [--seq=N] [--template-dir=path] [--dry-run] [--json]
   sila goals update <slug> [--title="..."] [--desc="..."] [--depends-on="..."] [--add-dep="..."] [--remove-dep="..."] [--independent] [--dependent] [--seq=N]
   sila goals depend <slug> [add|remove|set|clear] [<dep...>]
   sila goals contract <link|unlink|status|check|waive> [--session=<id>] [--goal=<slug>] [--json]
-  sila goals certify <slug> [--auto-run | --evidence=<file>] [--agent=<name>] [--note="..."]
+  sila goals certify <slug> [--auto-run | --evidence=<file>] [--reviewer=<name> | --agent=<name>] [--self-certify --reason="..."] [--note="..."]
   sila goals audit <slug> [--evidence=<file>] [--agent=<name>] [--note="..."]
   sila goals test <slug> [--json] [--toon]
   sila goals import <slug> [--from=<dir>]
@@ -51,6 +51,7 @@ Commit Attribution
 Options
   -p, --project=<dir>      Scope goals audit to a specific project directory
   --stats                  Display tabular goals statistics (ready, WIP, blocked, done, total)
+  --files=<path,...>       Required target files or directories to touch for goals create (alias: --touch)
   --title=<text>           Custom human-readable title for goal creation
   --desc=<text>            Goal description or summary (alias: --description)
   --depends-on=<slugs>     Comma-separated goal slugs this goal depends on (alias: --deps)
@@ -58,22 +59,24 @@ Options
   --remove-dep=<slugs>     Comma-separated goal slugs to remove from dependencies (alias: --remove)
   --by=<slug>              Superseding goal slug or reference (goals supersede)
   --evidence=<file>        Evidence report or test log file to certify a goal (goals certify)
+  --reviewer=<name>        Independent reviewer identity for goal certification (goals certify)
+  --self-certify           Explicitly allow local self-certification with --reason (goals certify)
   --from=<dir>             Source directory containing Plannotator artifacts (goals import)
   --independent            Explicitly mark goal as independent/disjoint
   --dependent              Explicitly mark goal as dependent on prerequisites
   --seq=<N>                Recommended sequence index for execution (alias: --sequence)
-  --agent=<name>           Agent identifier for goal claim (default: $SILA_AGENT or agent)
+  --agent=<name>           Agent identifier for goal claim/certify (default: $SILA_AGENT or agent)
   --session=<id>           Agent session id bound to a goal; read back with `sila goals active --session=<id> --json` (goals focus/claim/active)
   --note=<msg>             Progress note or status message for claim/report
   -m, --message=<msg>      Commit message for two-stage goal commit (goals commit)
   --no-build               Skip target binary rebuild during two-stage goal commit (goals commit)
-  --reason=<text>          Reopening reason or remediation explanation (goals reopen)
+  --reason=<text>          Reason for reopening, memory waiver, or --self-certify
   --claim                  Immediately claim goal upon reopening (goals reopen)
   --force, -f              Force override an existing active goal claim or overwrite existing goal package
   --stale                  Release claims whose recorded process is gone or inactive (goals release)
   --older-than=<age>       Minimum claim age for --stale (default 72h, e.g. 48h or 3d)
   --claims                 Prune claim records left on implemented or superseded goals (goals prune)
-  --dry-run                Preview --stale releases or claim pruning without changing anything
+  --dry-run                Preview goals create, --stale releases, archive, or claim pruning without writing
   --all                    Show full uncapped history of implemented goals alongside active goals
   --no-sync                Preview the human matrix without reconciling goals/README.md
   --ascii                  Use stable ASCII tags and #/- progress bars (alias: --plain)

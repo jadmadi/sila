@@ -63,20 +63,24 @@ func CheckProducerSessionIndependence(rootDir, slug, agent, sessionID, action st
 }
 
 // enforceProducerSessionIndependence rejects certification or auditing when the
-// reviewer matches the producer agent or shares the same active session ID with
-// a named producer (blocking same-session --agent alias spoofing).
+// reviewer matches the producer agent, omits an explicit identity on a goal
+// with a recorded producer, or shares the same active session ID with a named
+// producer (blocking same-session --agent alias spoofing).
 func enforceProducerSessionIndependence(goalDir, agent, sessionID, action string) error {
-	cert := normalizeAgentName(agent)
-	if cert == "" {
-		return nil
-	}
+	_, _, _, err := resolveCertificationIdentity(goalDir, agent, CertifyOptions{SessionID: sessionID}, action)
+	return err
+}
 
+// resolveCertificationIdentity validates reviewer independence against recorded
+// goal producers (goal.md Isnad and claim.json) and resolves the canonical
+// certified_by identity plus optional explicit self-certification metadata.
+func resolveCertificationIdentity(goalDir, agent string, opts CertifyOptions, action string) (resolvedAgent string, selfCertified bool, selfReason string, err error) {
 	type producerBinding struct {
 		agent   string
 		session string
 	}
 	var bindings []producerBinding
-	if data, err := os.ReadFile(filepath.Join(goalDir, "goal.md")); err == nil {
+	if data, rErr := os.ReadFile(filepath.Join(goalDir, "goal.md")); rErr == nil {
 		if isnad := ParseIsnadHeader(string(data)); isnad != nil && isnad.ImplementedBy != "" {
 			bindings = append(bindings, producerBinding{
 				agent:   isnad.ImplementedBy,
@@ -84,7 +88,7 @@ func enforceProducerSessionIndependence(goalDir, agent, sessionID, action string
 			})
 		}
 	}
-	if claim, err := readClaim(filepath.Join(goalDir, "claim.json")); err == nil && claim != nil {
+	if claim, rErr := readClaim(filepath.Join(goalDir, "claim.json")); rErr == nil && claim != nil {
 		cSess := strings.TrimSpace(claim.SessionID)
 		bindings = append(bindings,
 			producerBinding{agent: claim.Agent, session: cSess},
@@ -92,29 +96,64 @@ func enforceProducerSessionIndependence(goalDir, agent, sessionID, action string
 		)
 	}
 
+	var namedProducers []string
+	seenProd := make(map[string]bool)
 	for _, b := range bindings {
 		prod := normalizeAgentName(b.agent)
-		if prod == "" || prod == "agent" {
+		if prod == "" || prod == "agent" || seenProd[prod] {
 			continue
 		}
-		if prod == cert {
-			return fmt.Errorf("self-audit prohibited: producer (%s) cannot %s own goal", prod, action)
+		seenProd[prod] = true
+		namedProducers = append(namedProducers, prod)
+	}
+
+	cert := normalizeAgentName(agent)
+	rawTrimmed := strings.TrimPrefix(strings.TrimSpace(agent), "@")
+
+	if opts.SelfCertify {
+		reason := strings.TrimSpace(opts.SelfCertifyReason)
+		if reason == "" {
+			return "", false, "", fmt.Errorf("self-audit prohibited: --self-certify requires a non-empty --reason=\"<why>\"")
+		}
+		resolved := rawTrimmed
+		if resolved == "" || normalizeAgentName(resolved) == "agent" {
+			if len(namedProducers) > 0 {
+				resolved = namedProducers[0]
+			} else {
+				resolved = "self"
+			}
+		}
+		return resolved, true, reason, nil
+	}
+
+	if len(namedProducers) > 0 {
+		prodList := strings.Join(namedProducers, ", ")
+		if cert == "" || cert == "agent" {
+			return "", false, "", fmt.Errorf("self-audit prohibited: goal has recorded producer (%s) and requires an explicit independent reviewer identity; pass --reviewer=<name> (distinct from %s), or opt into auditable local self-certification with --self-certify --reason=\"<why>\"", prodList, prodList)
+		}
+		for _, prod := range namedProducers {
+			if prod == cert {
+				return "", false, "", fmt.Errorf("self-audit prohibited: producer (%s) cannot %s own goal; pass an independent --reviewer=<name>, or opt into auditable local self-certification with --self-certify --reason=\"<why>\"", prod, action)
+			}
+		}
+		sess := strings.TrimSpace(opts.SessionID)
+		if sess != "" {
+			for _, b := range bindings {
+				prod := normalizeAgentName(b.agent)
+				if prod == "" || prod == "agent" {
+					continue
+				}
+				if b.session != "" && b.session == sess {
+					return "", false, "", fmt.Errorf("self-audit prohibited: session bleed detected: reviewer (%s) shares session (%s) with producer (%s)", cert, sess, prod)
+				}
+			}
 		}
 	}
 
-	sess := strings.TrimSpace(sessionID)
-	if sess != "" && cert != "agent" {
-		for _, b := range bindings {
-			prod := normalizeAgentName(b.agent)
-			if prod == "" || prod == "agent" {
-				continue
-			}
-			if b.session != "" && b.session == sess {
-				return fmt.Errorf("self-audit prohibited: session bleed detected: reviewer (%s) shares session (%s) with producer (%s)", cert, sess, prod)
-			}
-		}
+	if rawTrimmed == "" {
+		rawTrimmed = "agent"
 	}
-	return nil
+	return rawTrimmed, false, "", nil
 }
 
 // HasVerifiedCommitClosure checks if git history contains a valid commit verifying the goal slug.

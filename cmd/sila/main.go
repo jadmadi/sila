@@ -84,6 +84,11 @@ loop:
 					os.Exit(2)
 				}
 				ui := render.New(os.Stdout, true)
+				if len(rest) > i+2 && !strings.HasPrefix(rest[i+2], "-") {
+					if subcommandActionUsageTo(sub, rest[i+2], ui, os.Stdout) {
+						return
+					}
+				}
 				subcommandUsageTo(sub, ui, os.Stdout)
 				return
 			}
@@ -134,7 +139,17 @@ loop:
 	ui := render.New(os.Stdout, globalNoColor)
 	for _, a := range rest {
 		if a == "--help" || a == "-h" {
-			subcommandUsageTo(sub, render.New(os.Stdout, true), os.Stdout)
+			helpUI := render.New(os.Stdout, true)
+			for _, tok := range rest {
+				if strings.HasPrefix(tok, "-") {
+					continue
+				}
+				if subcommandActionUsageTo(sub, tok, helpUI, os.Stdout) {
+					return
+				}
+				break
+			}
+			subcommandUsageTo(sub, helpUI, os.Stdout)
 			return
 		}
 	}

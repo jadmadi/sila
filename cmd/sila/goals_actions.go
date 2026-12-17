@@ -98,6 +98,8 @@ type goalsRunOptions struct {
 	clearPersonas bool
 	selectionFile string
 	autoRun       bool
+	reviewer      string
+	selfCertify   bool
 	ascii         bool
 	limit         int
 	limitSet      bool
@@ -253,6 +255,8 @@ type goalsContext struct {
 	clearPersonasOpt bool
 	selectionFile    string
 	autoRun          bool
+	reviewer         string
+	selfCertify      bool
 	noMemory         bool
 	sharedOnly       bool
 	limitOpt         int

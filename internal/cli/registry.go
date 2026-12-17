@@ -540,6 +540,8 @@ func buildCanonicalFlagSpecs() []FlagSpec {
 		{Name: "review", Arity: 0, Type: "bool", Scope: []string{"goals readiness", "export", "agents", "onboard"}, Description: "Preview proposed updates or import spec review", SafetyClass: "none"},
 		{Name: "selection", Arity: 1, Type: "string", Scope: []string{"goals"}, Description: "Receipt selection artifact path", SafetyClass: "none"},
 		{Name: "auto-run", Arity: 0, Type: "bool", Scope: []string{"goals certify"}, Description: "Automatically run task verification commands", SafetyClass: "none"},
+		{Name: "reviewer", Arity: 1, Type: "string", Scope: []string{"goals certify"}, Description: "Independent reviewer identity for goal certification", SafetyClass: "none"},
+		{Name: "self-certify", Arity: 0, Type: "bool", Scope: []string{"goals certify"}, Description: "Explicitly allow auditable local self-certification (requires --reason)", SafetyClass: "none"},
 		{Name: "cause", Arity: 1, Type: "string", Scope: []string{"lesson", "learn"}, Description: "Root cause of a solved problem", SafetyClass: "none"},
 		{Name: "fix", Arity: 1, Type: "string", Scope: []string{"lesson", "learn", "unslop"}, Description: "What fixed the problem (lesson) or auto-fix (unslop)", SafetyClass: "none"},
 		{Name: "diff", Arity: 0, Type: "bool", Scope: []string{"unslop"}, Description: "Display unified diff of proposed changes", SafetyClass: "none"},

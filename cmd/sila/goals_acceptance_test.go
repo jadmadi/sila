@@ -394,7 +394,7 @@ func TestStructuredCertifyEntryPoints(t *testing.T) {
 	auxDir := t.TempDir()
 	arbEvidencePath := filepath.Join(auxDir, "arbitrary.txt")
 	_ = os.WriteFile(arbEvidencePath, []byte("all tests passed\n"), 0644)
-	stdoutEv, _, exitCodeEv := runAcceptCLI(t, repoDir, true, "certify", slug, "--evidence="+arbEvidencePath, "--json")
+	stdoutEv, _, exitCodeEv := runAcceptCLI(t, repoDir, true, "certify", slug, "--evidence="+arbEvidencePath, "--reviewer=verifier", "--json")
 	if exitCodeEv == 0 {
 		t.Fatalf("expected imported evidence certify to fail on structured goal, got 0")
 	}
@@ -495,7 +495,7 @@ func TestStructuredCertifyEntryPoints(t *testing.T) {
 	}
 
 	// AC-011: Complete structured goal certifies once (using --allow-uncommitted since closing commit hasn't landed yet)
-	stdoutCert, stderrCert, exitCert := runAcceptCLI(t, repoDir, true, "certify", slug, "--allow-uncommitted", "--json")
+	stdoutCert, stderrCert, exitCert := runAcceptCLI(t, repoDir, true, "certify", slug, "--reviewer=verifier", "--allow-uncommitted", "--json")
 	if exitCert != 0 {
 		t.Fatalf("expected complete goal to certify with exit 0, got %d. stderr: %s, stdout: %s", exitCert, stderrCert, stdoutCert)
 	}
@@ -519,7 +519,7 @@ func TestStructuredCertifyEntryPoints(t *testing.T) {
 	}
 
 	// AC-011: Repeated certify is idempotent
-	stdoutCert2, stderrCert2, exitCert2 := runAcceptCLI(t, repoDir, true, "certify", slug, "--json")
+	stdoutCert2, stderrCert2, exitCert2 := runAcceptCLI(t, repoDir, true, "certify", slug, "--reviewer=verifier", "--json")
 	if exitCert2 != 0 {
 		t.Fatalf("expected repeated certify to exit 0, got %d. stderr: %s, stdout: %s", exitCert2, stderrCert2, stdoutCert2)
 	}
