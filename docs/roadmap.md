@@ -1,8 +1,15 @@
 # Public Roadmap
 
-Sila's private development archive tracks detailed acceptance contracts,
-evidence receipts, and internal audits. This page is the public view: the
-capabilities that shape the product, not the private work ledger.
+## First milestone: switch agents without repeating the task
+
+Start in Claude Code, continue in Codex and finish in OpenCode. The developer
+should only need to say “Continue.” The receiving agent must check the
+latest decision and test evidence, preserve unfinished work and identify
+the next safe action.
+
+The [resumption plan](../goals/resume-program.md) sets a target of five
+completed tasks across ten switches with no developer recaps. The
+[goal board](../goals/README.md) tracks the work. Live verification is pending.
 
 ## Shipped
 

@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "537282796b5e7783f1b566aa61406fe6e3cdbbd4e40533d8e953ca0d8a63f8be",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:57+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Trust the newest session card without a handoff",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Replace nextAction fallback with eligibleNext(h *store.Handoff, projectID, branch, head, root string, now time.Time) (text,reason string). Resolve the current Git context once. Require same project and branch, pending status, valid nonfuture creation time, recorded and current HEADs, existing cited files and store.CheckHandoffFreshness at injected now. Respect accepted linear advances. Preserve the card requirement for rendering the compact block. Use now \u003e= creation and age strictly greater than TTL for expiry. Honor the summary HEAD guard too. Use first nonblank open item, redact before clipping. Only allow card text when it matches that item. An unrelated memo remains a decision. Missing provenance means unknown. Keep passive history with age, emit reason before any quoted stale content, never a Next line for unknown or stale records. Do not persist a change. Required observation: Exactly one Next line saying run tests. History and age remain visible within 1200 bytes."
+    },
+    {
+      "incorrect_implementation": "Promote a decision memo when the item expired",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Replace nextAction fallback with eligibleNext(h *store.Handoff, projectID, branch, head, root string, now time.Time) (text,reason string). Resolve the current Git context once. Require same project and branch, pending status, valid nonfuture creation time, recorded and current HEADs, existing cited files and store.CheckHandoffFreshness at injected now. Respect accepted linear advances. Preserve the card requirement for rendering the compact block. Use now \u003e= creation and age strictly greater than TTL for expiry. Honor the summary HEAD guard too. Use first nonblank open item, redact before clipping. Only allow card text when it matches that item. An unrelated memo remains a decision. Missing provenance means unknown. Keep passive history with age, emit reason before any quoted stale content, never a Next line for unknown or stale records. Do not persist a change. Required observation: Use the store boundary exactly. No invalid action, no fallback memo and no leak from another project."
+    },
+    {
+      "incorrect_implementation": "Hide stale actions in CLI only",
+      "excluded_by_ids": [
+        "T-002",
+        "AC-004"
+      ],
+      "resolution": "Seed a private temporary SQLite fixture with distinct stale and fresh canaries. Exercise prime text and JSON, session-start hook and prime_context through their actual handlers. Use the MCP test TestResumeMCPTrust and run go test -count=1 -v -run ^TestResumeMCPTrust$ ./internal/mcp as additional required evidence. Preserve schema keys. A stale canary may appear only under explicitly stale history. For any failing consumer report the exact handler and stop for a scoped amendment. Required observation: Neither becomes a recommendation. Stale warning survives clipping or the item disappears."
+    }
+  ],
+  "unresolved_blockers": []
+}

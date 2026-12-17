@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "639f1d095e091b06f34b96498e512c37b6de846724300f95ed01c135a77e5a95",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:57+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Count before writing final metrics",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Hold fixture values constant and vary absolute root lengths 24, 128 and 240 bytes plus a UTF-8 path. Log per-field byte deltas. Reuse the existing token estimator and drop order. Drop optional projections before required provenance. Re-serialize after changing metrics until measured count stabilizes with a bounded pass limit of eight. If irreducible or unstable set FitsBudget false and report actual cost. Preserve complete identifiers, trust warnings, required keys and valid UTF-8. No fake shorter paths or relaxed thresholds. Re-run go test -count=3 -run ^TestPrimeSerializedBudgetAndProjections$ ./internal/dream. Required observation: Final encoded estimate equals metrics, fits both budgets, and retains identifiers. Repeat three times."
+    },
+    {
+      "incorrect_implementation": "Hardcode the short temporary directory",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Hold fixture values constant and vary absolute root lengths 24, 128 and 240 bytes plus a UTF-8 path. Log per-field byte deltas. Reuse the existing token estimator and drop order. Drop optional projections before required provenance. Re-serialize after changing metrics until measured count stabilizes with a bounded pass limit of eight. If irreducible or unstable set FitsBudget false and report actual cost. Preserve complete identifiers, trust warnings, required keys and valid UTF-8. No fake shorter paths or relaxed thresholds. Re-run go test -count=3 -run ^TestPrimeSerializedBudgetAndProjections$ ./internal/dream. Required observation: FitsBudget false with accurate final measurement. No clipped identifier, invalid JSON or loop."
+    },
+    {
+      "incorrect_implementation": "Mark an impossible budget as fitting",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Hold fixture values constant and vary absolute root lengths 24, 128 and 240 bytes plus a UTF-8 path. Log per-field byte deltas. Reuse the existing token estimator and drop order. Drop optional projections before required provenance. Re-serialize after changing metrics until measured count stabilizes with a bounded pass limit of eight. If irreducible or unstable set FitsBudget false and report actual cost. Preserve complete identifiers, trust warnings, required keys and valid UTF-8. No fake shorter paths or relaxed thresholds. Re-run go test -count=3 -run ^TestPrimeSerializedBudgetAndProjections$ ./internal/dream. Required observation: FitsBudget false with accurate final measurement. No clipped identifier, invalid JSON or loop."
+    }
+  ],
+  "unresolved_blockers": []
+}

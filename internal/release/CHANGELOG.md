@@ -8,6 +8,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
+- Document the cross-agent resumption program and how to verify the canonical repository before contributing.
 - `goals create` preview & sub-verb help (`#37`, `#39`): add `--dry-run` planning (`--json` returns planned files and contents without writing, exiting non-zero on validation errors), dedicated `sila goals create --help` and `sila goals certify --help` surfaces, and explicit `--reviewer=<name>` / `--self-certify --reason="..."` certification flags (`internal/goals/create_plan.go`, `cmd/sila/usage_goals_sub.go`, `cmd/sila/goals_create_update.go`, `cmd/sila/goals_ops.go`).
 
 ### Fixed

@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "03e2612d7139c175cd27622de959ed6dfe211a3686961e7c13a88534020577bd",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:57+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Treat refresh commits as labor hours",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Record git rev-parse HEAD. Construct five synthetic goal packages with known receipt subjects in a temporary repository. Use a fixed base commit and one isolated change per replay. Capture baseline with sila goals --no-sync --json and use checkGoalVerificationLevels and ClassifyGoalVerification in isolated snapshots only. Count distinct impacted goals, subject files, cache misses, eligible dry-run rebindings, new audit commands and wall seconds by cause. Replay docs-only, mixed, code-only, policy, lockfile, missing and tampered evidence. Compare existing full recheck with a shadow plan grouping identical checks by base tree, arguments, environment, policy version and input digest. Keep per-goal verdicts. Publish redacted JSON with revision, denominator, reason counts, timings and discrepancies. Recommend implementation only with zero changed verdicts and at least 30 percent fewer repeated commands. No actual rebind or policy change. Required observation: One candidate execution and five separately compared decisions. A no-benefit finding is valid evidence."
+    },
+    {
+      "incorrect_implementation": "Group by command text alone",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Record git rev-parse HEAD. Construct five synthetic goal packages with known receipt subjects in a temporary repository. Use a fixed base commit and one isolated change per replay. Capture baseline with sila goals --no-sync --json and use checkGoalVerificationLevels and ClassifyGoalVerification in isolated snapshots only. Count distinct impacted goals, subject files, cache misses, eligible dry-run rebindings, new audit commands and wall seconds by cause. Replay docs-only, mixed, code-only, policy, lockfile, missing and tampered evidence. Compare existing full recheck with a shadow plan grouping identical checks by base tree, arguments, environment, policy version and input digest. Keep per-goal verdicts. Publish redacted JSON with revision, denominator, reason counts, timings and discrepancies. Recommend implementation only with zero changed verdicts and at least 30 percent fewer repeated commands. No actual rebind or policy change. Required observation: Separate execution or fail closed. Any false green stops the proposal. Unknown labor remains unknown."
+    },
+    {
+      "incorrect_implementation": "Rebind a receipt during measurement",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Record git rev-parse HEAD. Construct five synthetic goal packages with known receipt subjects in a temporary repository. Use a fixed base commit and one isolated change per replay. Capture baseline with sila goals --no-sync --json and use checkGoalVerificationLevels and ClassifyGoalVerification in isolated snapshots only. Count distinct impacted goals, subject files, cache misses, eligible dry-run rebindings, new audit commands and wall seconds by cause. Replay docs-only, mixed, code-only, policy, lockfile, missing and tampered evidence. Compare existing full recheck with a shadow plan grouping identical checks by base tree, arguments, environment, policy version and input digest. Keep per-goal verdicts. Publish redacted JSON with revision, denominator, reason counts, timings and discrepancies. Recommend implementation only with zero changed verdicts and at least 30 percent fewer repeated commands. No actual rebind or policy change. Required observation: Separate execution or fail closed. Any false green stops the proposal. Unknown labor remains unknown."
+    }
+  ],
+  "unresolved_blockers": []
+}

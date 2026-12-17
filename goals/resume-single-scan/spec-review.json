@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "002dcbf424c1be0c15edcf354051a51ffa4bbb08469bf9e5b3b566f9aefd40f3",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:57+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Share a global cache across projects",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Add a request-local GoalSnapshot with normalized root, audit result and error. Load once per root, pass explicitly through PrimeOptions and a LoadStateBlockWithSnapshot variant. Retain existing wrappers. Key on resolved root, never package globals. Distinguish unavailable from empty and keep unrelated history accessible. Use an injected scanner in tests. Preserve serialized fields. Required observation: One underlying scan. Summary and block use the same revision and count."
+    },
+    {
+      "incorrect_implementation": "Treat an audit failure as an empty board",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Add a request-local GoalSnapshot with normalized root, audit result and error. Load once per root, pass explicitly through PrimeOptions and a LoadStateBlockWithSnapshot variant. Retain existing wrappers. Key on resolved root, never package globals. Distinguish unavailable from empty and keep unrelated history accessible. Use an injected scanner in tests. Preserve serialized fields. Required observation: Rescan next request, isolate concurrent roots, omit unavailable totals, preserve handoff. Run go test -race -run ^TestResumeSnapshot ./internal/dream too."
+    },
+    {
+      "incorrect_implementation": "Fix CLI and leave MCP scanning twice",
+      "excluded_by_ids": [
+        "T-002",
+        "AC-004"
+      ],
+      "resolution": "Pass the same request snapshot through prime and prime_context. Implement TestResumeMCPStart in internal/mcp and run go test -race -count=1 -run ^TestResumeMCPStart$ ./internal/mcp. Compare with the fixed latency protocol on the same host and fixture. Require CLI warm p95 at most 1500ms, fresh-process p95 at most 3000ms and no more than 10 percent regression on 25 goals. Report timing separately from deterministic CI assertions. If missed, attach profile and hold acceptance. Required observation: Cancel without shared state or cross-request data. No success from truncated safety information."
+    }
+  ],
+  "unresolved_blockers": []
+}

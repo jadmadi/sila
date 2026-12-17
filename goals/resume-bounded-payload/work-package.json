@@ -1,0 +1,194 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-bounded-payload",
+  "revision": 1,
+  "purpose": "Reliable budgets must include the final serialized metadata.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Make pruning and measurement converge on final bytes",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. TestPrimeSerializedBudgetAndProjections enforces a 600-token budget. Measure the final serialized cost with short and long roots. Read also internal/dream/types.go",
+      "why": "Reliable budgets must include the final serialized metadata.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "internal/dream/prime_test.go",
+          "internal/dream/types.go"
+        ],
+        "edit": [
+          "internal/dream/prime.go"
+        ],
+        "create": [
+          "internal/dream/resume_budget_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/dream/prime_test.go",
+          "symbol": "TestPrimeSerializedBudgetAndProjections",
+          "excerpt": "func TestPrimeSerializedBudgetAndProjections(t *testing.T) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Hold fixture values constant and vary absolute root lengths 24, 128 and 240 bytes plus a UTF-8 path. Log per-field byte deltas. Reuse the existing token estimator and drop order. Drop optional projections before required provenance. Re-serialize after changing metrics until measured count stabilizes with a bounded pass limit of eight. If irreducible or unstable set FitsBudget false and report actual cost. Preserve complete identifiers, trust warnings, required keys and valid UTF-8. No fake shorter paths or relaxed thresholds. Re-run go test -count=3 -run ^TestPrimeSerializedBudgetAndProjections$ ./internal/dream.",
+          "rationale": "Reliable budgets must include the final serialized metadata.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Hold fixture values constant and vary absolute root lengths 24, 128 and 240 bytes plus a UTF-8 path. Log per-field byte deltas. Reuse the existing token estimator and drop order. Drop optional projections before required provenance. Re-serialize after changing metrics until measured count stabilizes with a bounded pass limit of eight. If irreducible or unstable set FitsBudget false and report actual cost. Preserve complete identifiers, trust warnings, required keys and valid UTF-8. No fake shorter paths or relaxed thresholds. Re-run go test -count=3 -run ^TestPrimeSerializedBudgetAndProjections$ ./internal/dream.",
+          "expected": "Final encoded estimate equals metrics, fits both budgets, and retains identifiers. Repeat three times.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeBudget$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "Final encoded estimate equals metrics, fits both budgets, and retains identifiers. Repeat three times.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeBudgetReject$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "FitsBudget false with accurate final measurement. No clipped identifier, invalid JSON or loop.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func TestPrimeSerializedBudgetAndProjections(t *testing.T) {",
+        "Hold fixture values constant and vary absolute root lengths 24, 128 and 240 bytes plus a UTF-8 path. Log per-field byte deltas. Reuse the existing token estimator and drop order. Drop optional projections before required provenance. Re-serialize after changing metrics until measured count stabilizes with a bounded pass limit of eight. If irreducible or unstable set FitsBudget false and report actual cost. Preserve complete identifiers, trust warnings, required keys and valid UTF-8. No fake shorter paths or relaxed thresholds. Re-run go test -count=3 -run ^TestPrimeSerializedBudgetAndProjections$ ./internal/dream."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Existing 600 and 3000 token fixture projections at each path length",
+          "output": "Final encoded estimate equals metrics, fits both budgets, and retains identifiers. Repeat three times.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "One-token request or a required field larger than the budget",
+          "output": "FitsBudget false with accurate final measurement. No clipped identifier, invalid JSON or loop.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeBudget$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeBudget",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeBudgetReject$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeBudgetReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Make pruning and measurement converge on final bytes",
+      "given": "Existing 600 and 3000 token fixture projections at each path length",
+      "action": "go test -count=1 -v -run ^TestResumeBudget$ ./internal/dream",
+      "expected": "Final encoded estimate equals metrics, fits both budgets, and retains identifiers. Repeat three times.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Make pruning and measurement converge on final bytes under adverse conditions",
+      "given": "One-token request or a required field larger than the budget",
+      "action": "go test -count=1 -v -run ^TestResumeBudgetReject$ ./internal/dream",
+      "expected": "FitsBudget false with accurate final measurement. No clipped identifier, invalid JSON or loop.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}

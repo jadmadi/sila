@@ -1,0 +1,373 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-single-scan",
+  "revision": 1,
+  "purpose": "Session setup should stay fast without hiding changed work.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Share request-local audit data across the two builders",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-latency-baseline resume-ready-parity resume-bounded-payload resume-trust-next. Use the accepted latency baseline. Reuse only within a single request and preserve project identity, error behavior and cancellation across CLI and MCP.  Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-latency-baseline/goal.md, goals/resume-ready-parity/goal.md, goals/resume-bounded-payload/goal.md, goals/resume-trust-next/goal.md.",
+      "why": "Session setup should stay fast without hiding changed work.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "internal/dream/types.go"
+        ],
+        "edit": [
+          "internal/dream/prime.go",
+          "internal/dream/state_block.go",
+          "internal/dream/types.go"
+        ],
+        "create": [
+          "internal/dream/resume_snapshot_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/dream/types.go",
+          "symbol": "PrimeOptions",
+          "excerpt": "type PrimeOptions struct {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Add a request-local GoalSnapshot with normalized root, audit result and error. Load once per root, pass explicitly through PrimeOptions and a LoadStateBlockWithSnapshot variant. Retain existing wrappers. Key on resolved root, never package globals. Distinguish unavailable from empty and keep unrelated history accessible. Use an injected scanner in tests. Preserve serialized fields.",
+          "rationale": "Session setup should stay fast without hiding changed work.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Add a request-local GoalSnapshot with normalized root, audit result and error. Load once per root, pass explicitly through PrimeOptions and a LoadStateBlockWithSnapshot variant. Retain existing wrappers. Key on resolved root, never package globals. Distinguish unavailable from empty and keep unrelated history accessible. Use an injected scanner in tests. Preserve serialized fields.",
+          "expected": "One underlying scan. Summary and block use the same revision and count.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeSnapshot$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "One underlying scan. Summary and block use the same revision and count.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeSnapshotReject$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "Rescan next request, isolate concurrent roots, omit unavailable totals, preserve handoff. Run go test -race -run ^TestResumeSnapshot ./internal/dream too.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "type PrimeOptions struct {",
+        "Add a request-local GoalSnapshot with normalized root, audit result and error. Load once per root, pass explicitly through PrimeOptions and a LoadStateBlockWithSnapshot variant. Retain existing wrappers. Key on resolved root, never package globals. Distinguish unavailable from empty and keep unrelated history accessible. Use an injected scanner in tests. Preserve serialized fields."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "One request for a subdirectory with 600 goals",
+          "output": "One underlying scan. Summary and block use the same revision and count.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Second call after changing a dependency, two simultaneous roots or a scan error",
+          "output": "Rescan next request, isolate concurrent roots, omit unavailable totals, preserve handoff. Run go test -race -run ^TestResumeSnapshot ./internal/dream too.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeSnapshot$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeSnapshot",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeSnapshotReject$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeSnapshotReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    },
+    {
+      "id": "T-002",
+      "title": "Use the snapshot in both interactive consumers",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-latency-baseline resume-ready-parity resume-bounded-payload resume-trust-next. Use the accepted latency baseline. Reuse only within a single request and preserve project identity, error behavior and cancellation across CLI and MCP. Read also internal/mcp/handlers_project.go After T-001 verify its result: One underlying scan. Summary and block use the same revision and count. Read predecessor outputs: internal/dream/prime.go, internal/dream/state_block.go, internal/dream/types.go, internal/dream/resume_snapshot_test.go. Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-latency-baseline/goal.md, goals/resume-ready-parity/goal.md, goals/resume-bounded-payload/goal.md, goals/resume-trust-next/goal.md.",
+      "why": "Session setup should stay fast without hiding changed work.",
+      "depends_on": [
+        "T-001"
+      ],
+      "files": {
+        "read": [
+          "cmd/sila/prime.go",
+          "internal/mcp/handlers_project.go"
+        ],
+        "edit": [
+          "cmd/sila/prime.go",
+          "internal/mcp/handlers_project.go"
+        ],
+        "create": [
+          "cmd/sila/resume_latency_test.go",
+          "internal/mcp/resume_latency_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "cmd/sila/prime.go",
+          "symbol": "runPrimeWithOptions",
+          "excerpt": "func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut bool, top int, budgetStr string, opts primeRunOptions) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-002",
+          "chosen": "Pass the same request snapshot through prime and prime_context. Implement TestResumeMCPStart in internal/mcp and run go test -race -count=1 -run ^TestResumeMCPStart$ ./internal/mcp. Compare with the fixed latency protocol on the same host and fixture. Require CLI warm p95 at most 1500ms, fresh-process p95 at most 3000ms and no more than 10 percent regression on 25 goals. Report timing separately from deterministic CI assertions. If missed, attach profile and hold acceptance.",
+          "rationale": "Session setup should stay fast without hiding changed work.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-003, AC-004",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Pass the same request snapshot through prime and prime_context. Implement TestResumeMCPStart in internal/mcp and run go test -race -count=1 -run ^TestResumeMCPStart$ ./internal/mcp. Compare with the fixed latency protocol on the same host and fixture. Require CLI warm p95 at most 1500ms, fresh-process p95 at most 3000ms and no more than 10 percent regression on 25 goals. Report timing separately from deterministic CI assertions. If missed, attach profile and hold acceptance.",
+          "expected": "Same relevant action and ready set as reference with both p95 targets met. Compare final emitted budget including the block.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeStart$ ./cmd/sila (exit 0, named PASS required)",
+          "expected": "Same relevant action and ready set as reference with both p95 targets met. Compare final emitted budget including the block.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeStartReject$ ./cmd/sila (exit 0, named PASS required)",
+          "expected": "Cancel without shared state or cross-request data. No success from truncated safety information.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut bool, top int, budgetStr string, opts primeRunOptions) {",
+        "Pass the same request snapshot through prime and prime_context. Implement TestResumeMCPStart in internal/mcp and run go test -race -count=1 -run ^TestResumeMCPStart$ ./internal/mcp. Compare with the fixed latency protocol on the same host and fixture. Require CLI warm p95 at most 1500ms, fresh-process p95 at most 3000ms and no more than 10 percent regression on 25 goals. Report timing separately from deterministic CI assertions. If missed, attach profile and hold acceptance.",
+        "Predecessor contract: Add a request-local GoalSnapshot with normalized root, audit result and error. Load once per root, pass explicitly through PrimeOptions and a LoadStateBlockWithSnapshot variant. Retain existing wrappers. Key on resolved root, never package globals. Distinguish unavailable from empty and keep unrelated history accessible. Use an injected scanner in tests. Preserve serialized fields."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Thirty 600-goal requests with unchanged input",
+          "output": "Same relevant action and ready set as reference with both p95 targets met. Compare final emitted budget including the block.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Cancelled MCP request, changed branch, or omitted warnings to meet deadline",
+          "output": "Cancel without shared state or cross-request data. No success from truncated safety information.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-003",
+        "AC-004"
+      ],
+      "checks": [
+        {
+          "id": "C-003",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeStart$",
+            "./cmd/sila"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "sila/TestResumeStart",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-004",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeStartReject$",
+            "./cmd/sila"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "sila/TestResumeStartReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Share request-local audit data across the two builders",
+      "given": "One request for a subdirectory with 600 goals",
+      "action": "go test -count=1 -v -run ^TestResumeSnapshot$ ./internal/dream",
+      "expected": "One underlying scan. Summary and block use the same revision and count.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Share request-local audit data across the two builders under adverse conditions",
+      "given": "Second call after changing a dependency, two simultaneous roots or a scan error",
+      "action": "go test -count=1 -v -run ^TestResumeSnapshotReject$ ./internal/dream",
+      "expected": "Rescan next request, isolate concurrent roots, omit unavailable totals, preserve handoff. Run go test -race -run ^TestResumeSnapshot ./internal/dream too.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    },
+    {
+      "id": "AC-003",
+      "requirement": "Use the snapshot in both interactive consumers",
+      "given": "Thirty 600-goal requests with unchanged input",
+      "action": "go test -count=1 -v -run ^TestResumeStart$ ./cmd/sila",
+      "expected": "Same relevant action and ready set as reference with both p95 targets met. Compare final emitted budget including the block.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-003"
+      ]
+    },
+    {
+      "id": "AC-004",
+      "requirement": "Use the snapshot in both interactive consumers under adverse conditions",
+      "given": "Cancelled MCP request, changed branch, or omitted warnings to meet deadline",
+      "action": "go test -count=1 -v -run ^TestResumeStartReject$ ./cmd/sila",
+      "expected": "Cancel without shared state or cross-request data. No success from truncated safety information.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-004"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}

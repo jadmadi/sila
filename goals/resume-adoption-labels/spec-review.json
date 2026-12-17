@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "2ee43adb65c8e2527efe9f8ac935d060264c085fc6c2b308007ed60a62c67f76",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:57+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Treat fixture success as independent agent choice",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Add evidence_kind to JSON with scripted_contract, live_observation or dry_run. Preserve schema, mode, numeric values and exit behavior. Prefix human output with the same distinction. Keep TOON column ordering and document its mode mapping. Exercise runEvalAdoption in subprocess with local fake runner only. Run sila eval adoption --offline --cases=evals/adoption/cases.json --json with candidate on PATH and check all twelve. Document independent agent choice and task success as separate unknowns. Required observation: Label scripted_contract even at 100 percent. A captured real call alone never implies completed work."
+    },
+    {
+      "incorrect_implementation": "Label a dry run as observed",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Add evidence_kind to JSON with scripted_contract, live_observation or dry_run. Preserve schema, mode, numeric values and exit behavior. Prefix human output with the same distinction. Keep TOON column ordering and document its mode mapping. Exercise runEvalAdoption in subprocess with local fake runner only. Run sila eval adoption --offline --cases=evals/adoption/cases.json --json with candidate on PATH and check all twelve. Document independent agent choice and task success as separate unknowns. Required observation: Missing trigger fails, dry_run remains unobserved and empty trace cannot count as successful discovery."
+    },
+    {
+      "incorrect_implementation": "Convert missing triggers into passes",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Add evidence_kind to JSON with scripted_contract, live_observation or dry_run. Preserve schema, mode, numeric values and exit behavior. Prefix human output with the same distinction. Keep TOON column ordering and document its mode mapping. Exercise runEvalAdoption in subprocess with local fake runner only. Run sila eval adoption --offline --cases=evals/adoption/cases.json --json with candidate on PATH and check all twelve. Document independent agent choice and task success as separate unknowns. Required observation: Missing trigger fails, dry_run remains unobserved and empty trace cannot count as successful discovery."
+    }
+  ],
+  "unresolved_blockers": []
+}

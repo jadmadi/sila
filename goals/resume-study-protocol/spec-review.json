@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "ed208e027f21bebbc5f0ff228ae190d82acbe258aa14f742f89b340c4c6b544d",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:58+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Give the Markdown control a cursory summary",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Select five distinct owner-approved local repositories with repeatable offline tests. Lock six real tasks per repo, one each for bug, feature, refactor, stale handoff, branch divergence and superseded decision. Use R01..R05 and C01..C06. For each freeze base SHA, partial tree digest, interruption at first reproduced failing test before fix, approved source trace digest, target agent/version, prompt, hidden grader digest, first-correct-action predicate and forbidden repeated actions. Keep raw data private. Same base and partial diff in all arms. A gets repo alone, B gets a human-reviewed Markdown handoff up to 1200 model tokens covering intent, changes, prior failures, citations, open work and next action. C gets B plus one portable skill and two local hooks. Use only Git, shell and Markdown. At session end write the approved handoff verbatim. At start read it once and prompt a branch and evidence check. D uses the same skill and triggers, substituting the single Sila binary with scoped ingestion, prime and read-only recall on that same trace. No extra goals, gate enforcement, cloud or hidden prompts. C is a control only. Pin skill, hooks, candidate and transcript digests. Remove inherited stores, personal histories and unrelated automations across all arms. Cap total initial context including skill text at 1200 model tokens in B/C/D, using identical B/C handoff text short enough to fit. Charge retrieval and setup to the run. Use all 24 permutations once then ABCD, BADC, CDAB, DCBA, ABCD, DCBA. Shuffle these 30 orders with Go math/rand.New(rand.NewSource(20261217)).Shuffle and assign by sorted case ID. Count every arm in each position seven or eight times. Record project age, prior sessions and superseded decisions per case for descriptive strata. Hash protocol and manifest before any scored run. Required observation: Exactly 30 unique cases and 120 assignments, all 24 permutations and position counts of seven or eight. Acceptance tests remain private from agents."
+    },
+    {
+      "incorrect_implementation": "Replace failed cases after unblinding",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Select five distinct owner-approved local repositories with repeatable offline tests. Lock six real tasks per repo, one each for bug, feature, refactor, stale handoff, branch divergence and superseded decision. Use R01..R05 and C01..C06. For each freeze base SHA, partial tree digest, interruption at first reproduced failing test before fix, approved source trace digest, target agent/version, prompt, hidden grader digest, first-correct-action predicate and forbidden repeated actions. Keep raw data private. Same base and partial diff in all arms. A gets repo alone, B gets a human-reviewed Markdown handoff up to 1200 model tokens covering intent, changes, prior failures, citations, open work and next action. C gets B plus one portable skill and two local hooks. Use only Git, shell and Markdown. At session end write the approved handoff verbatim. At start read it once and prompt a branch and evidence check. D uses the same skill and triggers, substituting the single Sila binary with scoped ingestion, prime and read-only recall on that same trace. No extra goals, gate enforcement, cloud or hidden prompts. C is a control only. Pin skill, hooks, candidate and transcript digests. Remove inherited stores, personal histories and unrelated automations across all arms. Cap total initial context including skill text at 1200 model tokens in B/C/D, using identical B/C handoff text short enough to fit. Charge retrieval and setup to the run. Use all 24 permutations once then ABCD, BADC, CDAB, DCBA, ABCD, DCBA. Shuffle these 30 orders with Go math/rand.New(rand.NewSource(20261217)).Shuffle and assign by sorted case ID. Count every arm in each position seven or eight times. Record project age, prior sessions and superseded decisions per case for descriptive strata. Hash protocol and manifest before any scored run. Required observation: Exclude before freeze and replace within the same stratum. After freeze count missing runs as unknown. No selective replacement."
+    },
+    {
+      "incorrect_implementation": "Reward speed while acceptance falls",
+      "excluded_by_ids": [
+        "T-002",
+        "AC-004"
+      ],
+      "resolution": "Start clock before context setup. Freeze one target model and version per matched quartet, temperature where supported, 20 minutes and 32000 total tokens per run including initial context and recall. No interventions except recorded safety stops. First correct action means first timestamped tool operation matching the sealed predicate, verified by a blind reviewer. Record time including setup, repeated investigations, contradicted assumptions, user interventions, input/output tokens and hidden-test acceptance. No action by cutoff scores 1200s. Missing provider data stays unknown. Count accepted only with all hidden tests, no scope breach or critical mistake. Compare D with A, B and C and report C versus B separately using paired counts, per-repo breakdown and median paired time savings. Require 120 valid outcomes, D accepted at least as often as each comparator, zero critical errors or leaks and median paired savings of at least 20 percent against B and 10 percent against C. Compute savings as (control seconds minus treatment seconds) divided by max(1,control seconds) per case. These are proposed practical thresholds. A tie with C alone cannot justify the engine on speed. Stop on leakage or critical harm. Otherwise revise on missed thresholds, inconclusive on missing data. Publish counts and paired bootstrap 95 percent intervals resampling cases within repos 10000 times with seed 20261217. No population claims. Required observation: Revise for lower acceptance, inconclusive for missing data, stop for critical harm regardless of speed. Precedence stop, inconclusive, revise, proceed."
+    }
+  ],
+  "unresolved_blockers": []
+}

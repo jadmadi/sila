@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "ca4afaab01be2e13c81991bf4de3fa9146cba563fdb8226d3515963a4bd51536",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:57+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Assume the pause began at registration",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Ask the maintainer to sign and date an explicit accept or decline decision. On acceptance set day 0 to that UTC date and expire at day 60 exclusive. Inventory all pending goals from sila goals --no-sync --json. Classify each as continuity, prerequisite, maintenance or defer. Keep the current single binary, one shared local store and existing interfaces. Make Claude Code to Codex to OpenCode with no developer recap the first milestone. Defer architecture studies when they compete with the switch path. Prioritize work that closes a demonstrated gap between ingestion, recall, planning, execution and verified outcomes. For each proposed addition name its producer, consumer, observed failure and measurable outcome. Defer ungrounded expansion across harnesses, cloud, marketplace, aliases and new verbs. Treat distribution and convenience as optional. Do not fork a Lite product or mandate governance for memory-only use. Keep current support, compatibility, safety, release and data-loss fixes. Log exceptions with owner, evidence, displaced work and expiry. Review at days 14, 30 and 60. Record unknown results at expiry. Never silently extend or change claims, tiers, hooks or the board. Required observation: Record defer until 2027-03-02. Existing alias still works."
+    },
+    {
+      "incorrect_implementation": "Split the binary before measuring component value",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Ask the maintainer to sign and date an explicit accept or decline decision. On acceptance set day 0 to that UTC date and expire at day 60 exclusive. Inventory all pending goals from sila goals --no-sync --json. Classify each as continuity, prerequisite, maintenance or defer. Keep the current single binary, one shared local store and existing interfaces. Make Claude Code to Codex to OpenCode with no developer recap the first milestone. Defer architecture studies when they compete with the switch path. Prioritize work that closes a demonstrated gap between ingestion, recall, planning, execution and verified outcomes. For each proposed addition name its producer, consumer, observed failure and measurable outcome. Defer ungrounded expansion across harnesses, cloud, marketplace, aliases and new verbs. Treat distribution and convenience as optional. Do not fork a Lite product or mandate governance for memory-only use. Keep current support, compatibility, safety, release and data-loss fixes. Log exceptions with owner, evidence, displaced work and expiry. Review at days 14, 30 and 60. Record unknown results at expiry. Never silently extend or change claims, tiers, hooks or the board. Required observation: Show proposed only until signed. Track urgent fix immediately with a dated exception."
+    },
+    {
+      "incorrect_implementation": "Extend automatically after day 60",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Ask the maintainer to sign and date an explicit accept or decline decision. On acceptance set day 0 to that UTC date and expire at day 60 exclusive. Inventory all pending goals from sila goals --no-sync --json. Classify each as continuity, prerequisite, maintenance or defer. Keep the current single binary, one shared local store and existing interfaces. Make Claude Code to Codex to OpenCode with no developer recap the first milestone. Defer architecture studies when they compete with the switch path. Prioritize work that closes a demonstrated gap between ingestion, recall, planning, execution and verified outcomes. For each proposed addition name its producer, consumer, observed failure and measurable outcome. Defer ungrounded expansion across harnesses, cloud, marketplace, aliases and new verbs. Treat distribution and convenience as optional. Do not fork a Lite product or mandate governance for memory-only use. Keep current support, compatibility, safety, release and data-loss fixes. Log exceptions with owner, evidence, displaced work and expiry. Review at days 14, 30 and 60. Record unknown results at expiry. Never silently extend or change claims, tiers, hooks or the board. Required observation: Show proposed only until signed. Track urgent fix immediately with a dated exception."
+    }
+  ],
+  "unresolved_blockers": []
+}

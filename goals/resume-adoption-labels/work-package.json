@@ -1,0 +1,196 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-adoption-labels",
+  "revision": 1,
+  "purpose": "A scripted first-tool match cannot establish independent agent behavior.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Label evaluation outputs by evidence source",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. ScriptedAgent returns ExpectedFirstTool after validating trigger surfaces. Live calls are a separate measurement. Read also cmd/sila/adoption.go",
+      "why": "A scripted first-tool match cannot establish independent agent behavior.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "internal/adoption/eval.go",
+          "cmd/sila/adoption.go"
+        ],
+        "edit": [
+          "internal/adoption/eval.go",
+          "cmd/sila/adoption.go",
+          "evals/adoption/README.md"
+        ],
+        "create": [
+          "cmd/sila/resume_adoption_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/adoption/eval.go",
+          "symbol": "ScriptedAgent",
+          "excerpt": "func ScriptedAgent(c AdoptionCase, mapping SurfaceMapping, rulebook, salamText, skillText string, skillPresent bool, exposedTools map[string]mcp.Tool) (string, []string) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Add evidence_kind to JSON with scripted_contract, live_observation or dry_run. Preserve schema, mode, numeric values and exit behavior. Prefix human output with the same distinction. Keep TOON column ordering and document its mode mapping. Exercise runEvalAdoption in subprocess with local fake runner only. Run sila eval adoption --offline --cases=evals/adoption/cases.json --json with candidate on PATH and check all twelve. Document independent agent choice and task success as separate unknowns.",
+          "rationale": "A scripted first-tool match cannot establish independent agent behavior.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Add evidence_kind to JSON with scripted_contract, live_observation or dry_run. Preserve schema, mode, numeric values and exit behavior. Prefix human output with the same distinction. Keep TOON column ordering and document its mode mapping. Exercise runEvalAdoption in subprocess with local fake runner only. Run sila eval adoption --offline --cases=evals/adoption/cases.json --json with candidate on PATH and check all twelve. Document independent agent choice and task success as separate unknowns.",
+          "expected": "Label scripted_contract even at 100 percent. A captured real call alone never implies completed work.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeAdoption$ ./cmd/sila (exit 0, named PASS required)",
+          "expected": "Label scripted_contract even at 100 percent. A captured real call alone never implies completed work.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeAdoptionReject$ ./cmd/sila (exit 0, named PASS required)",
+          "expected": "Missing trigger fails, dry_run remains unobserved and empty trace cannot count as successful discovery.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func ScriptedAgent(c AdoptionCase, mapping SurfaceMapping, rulebook, salamText, skillText string, skillPresent bool, exposedTools map[string]mcp.Tool) (string, []string) {",
+        "Add evidence_kind to JSON with scripted_contract, live_observation or dry_run. Preserve schema, mode, numeric values and exit behavior. Prefix human output with the same distinction. Keep TOON column ordering and document its mode mapping. Exercise runEvalAdoption in subprocess with local fake runner only. Run sila eval adoption --offline --cases=evals/adoption/cases.json --json with candidate on PATH and check all twelve. Document independent agent choice and task success as separate unknowns."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Twelve passing scripted cases",
+          "output": "Label scripted_contract even at 100 percent. A captured real call alone never implies completed work.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Missing trigger, simulated live dry run or empty trace",
+          "output": "Missing trigger fails, dry_run remains unobserved and empty trace cannot count as successful discovery.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeAdoption$",
+            "./cmd/sila"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "sila/TestResumeAdoption",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeAdoptionReject$",
+            "./cmd/sila"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "sila/TestResumeAdoptionReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Label evaluation outputs by evidence source",
+      "given": "Twelve passing scripted cases",
+      "action": "go test -count=1 -v -run ^TestResumeAdoption$ ./cmd/sila",
+      "expected": "Label scripted_contract even at 100 percent. A captured real call alone never implies completed work.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Label evaluation outputs by evidence source under adverse conditions",
+      "given": "Missing trigger, simulated live dry run or empty trace",
+      "action": "go test -count=1 -v -run ^TestResumeAdoptionReject$ ./cmd/sila",
+      "expected": "Missing trigger fails, dry_run remains unobserved and empty trace cannot count as successful discovery.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}

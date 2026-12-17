@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "89421e2982450ab9879cdf11c1ef4b342160d745917bd507db92eaf4c7b2ddd2",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:57+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Benchmark a project without session cards",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Implement TestResumeLatency and BenchmarkResumeStart with subtests goals_0, goals_25, goals_600. Create an isolated Git repo, ten commits, 500 facts, 3 session cards, 50 handoffs and one active branch. Freeze dates and SHA, never read developer history. Time summary, block and combined start with monotonic clock. Run go test -run ^$ -bench ^BenchmarkResumeStart$ -benchtime=30x -count=3 -benchmem ./internal/dream. Also build with go build -o \"$scratch/sila\" ./cmd/sila in a fresh external scratch directory, record 30 fresh-process prime --json invocations per scale on equivalent isolated roots and another 30 warm calls. Report per-run ms, nearest-rank p50/p95, source revision, Go, CPU, filesystem, RSS, failures and exact commands. Distinguish fresh process from cold disk. Record whole-process versus component timings separately. Required observation: Nearest-rank p50=15 and p95=29. Each scale includes output correctness and raw sample counts."
+    },
+    {
+      "incorrect_implementation": "Call two developer samples a percentile",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Implement TestResumeLatency and BenchmarkResumeStart with subtests goals_0, goals_25, goals_600. Create an isolated Git repo, ten commits, 500 facts, 3 session cards, 50 handoffs and one active branch. Freeze dates and SHA, never read developer history. Time summary, block and combined start with monotonic clock. Run go test -run ^$ -bench ^BenchmarkResumeStart$ -benchtime=30x -count=3 -benchmem ./internal/dream. Also build with go build -o \"$scratch/sila\" ./cmd/sila in a fresh external scratch directory, record 30 fresh-process prime --json invocations per scale on equivalent isolated roots and another 30 warm calls. Report per-run ms, nearest-rank p50/p95, source revision, Go, CPU, filesystem, RSS, failures and exact commands. Distinguish fresh process from cold disk. Record whole-process versus component timings separately. Required observation: Count as failed, preserve elapsed time and withhold pass. Never drop slow samples or use a zero-duration substitute."
+    },
+    {
+      "incorrect_implementation": "Remove all failed samples",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Implement TestResumeLatency and BenchmarkResumeStart with subtests goals_0, goals_25, goals_600. Create an isolated Git repo, ten commits, 500 facts, 3 session cards, 50 handoffs and one active branch. Freeze dates and SHA, never read developer history. Time summary, block and combined start with monotonic clock. Run go test -run ^$ -bench ^BenchmarkResumeStart$ -benchtime=30x -count=3 -benchmem ./internal/dream. Also build with go build -o \"$scratch/sila\" ./cmd/sila in a fresh external scratch directory, record 30 fresh-process prime --json invocations per scale on equivalent isolated roots and another 30 warm calls. Report per-run ms, nearest-rank p50/p95, source revision, Go, CPU, filesystem, RSS, failures and exact commands. Distinguish fresh process from cold disk. Record whole-process versus component timings separately. Required observation: Count as failed, preserve elapsed time and withhold pass. Never drop slow samples or use a zero-duration substitute."
+    }
+  ],
+  "unresolved_blockers": []
+}

@@ -1,0 +1,196 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-switch-freshness",
+  "revision": 1,
+  "purpose": "The third agent must see what the second agent changed, even when both switches occur within an hour.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Distinguish a retried close from a second agent closing",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. BuildAutoHandoff checks LatestHandoff(projectID) and can reuse a recent sila-hook record regardless of session. The existing same-session test does not prove distinct-session behavior. Read also internal/store/handoffs.go cmd/sila/hook_session.go",
+      "why": "The third agent must see what the second agent changed, even when both switches occur within an hour.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "internal/dream/autohandoff.go",
+          "internal/store/handoffs.go",
+          "cmd/sila/hook_session.go"
+        ],
+        "edit": [
+          "internal/dream/autohandoff.go",
+          "internal/dream/autohandoff_test.go"
+        ],
+        "create": [
+          "internal/dream/resume_switch_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/dream/autohandoff.go",
+          "symbol": "BuildAutoHandoff",
+          "excerpt": "func BuildAutoHandoff(st *store.Store, projectID, projectDir, sessionID, requestedSummary string, dryRun bool) (*AutoHandoffResult, error) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Use LatestHandoffForBranch and verify exact project, branch and nonempty session ID before treating a close as a retry. Retain the one-hour retry window only for the same eligible pending record. Separate IDs for different sessions even with identical text in the same second. Use a session-qualified seed through store.HandoffID for new automatic records. Preserve explicit human and other-agent pending records and existing claim ownership. Never inherit an unrelated session’s open items. Treat unknown identity as insufficient to reuse. Keep dry-run side-effect free. Exercise the real store and current Git branch with a fixed clock helper. Run go test -race -count=3 -run ^TestBuildAutoHandoff ./internal/dream too.",
+          "rationale": "The third agent must see what the second agent changed, even when both switches occur within an hour.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Use LatestHandoffForBranch and verify exact project, branch and nonempty session ID before treating a close as a retry. Retain the one-hour retry window only for the same eligible pending record. Separate IDs for different sessions even with identical text in the same second. Use a session-qualified seed through store.HandoffID for new automatic records. Preserve explicit human and other-agent pending records and existing claim ownership. Never inherit an unrelated session’s open items. Treat unknown identity as insufficient to reuse. Keep dry-run side-effect free. Exercise the real store and current Git branch with a fixed clock helper. Run go test -race -count=3 -run ^TestBuildAutoHandoff ./internal/dream too.",
+          "expected": "The retry returns the c1 ID. The second session gets a distinct ID and its own work. Latest on that branch points to c2.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeSwitch$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "The retry returns the c1 ID. The second session gets a distinct ID and its own work. Latest on that branch points to c2.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeSwitchReject$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "No cross-branch or unknown-session reuse. Preserve protected handoffs and never import obsolete actions. Dry-run changes zero rows.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func BuildAutoHandoff(st *store.Store, projectID, projectDir, sessionID, requestedSummary string, dryRun bool) (*AutoHandoffResult, error) {",
+        "Use LatestHandoffForBranch and verify exact project, branch and nonempty session ID before treating a close as a retry. Retain the one-hour retry window only for the same eligible pending record. Separate IDs for different sessions even with identical text in the same second. Use a session-qualified seed through store.HandoffID for new automatic records. Preserve explicit human and other-agent pending records and existing claim ownership. Never inherit an unrelated session’s open items. Treat unknown identity as insufficient to reuse. Keep dry-run side-effect free. Exercise the real store and current Git branch with a fixed clock helper. Run go test -race -count=3 -run ^TestBuildAutoHandoff ./internal/dream too."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Claude closes session c1 twice, then Codex closes c2 within 60 seconds at the same HEAD with identical summary text",
+          "output": "The retry returns the c1 ID. The second session gets a distinct ID and its own work. Latest on that branch points to c2.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Switch branches between callbacks, omit session ID, inject a stale item or leave a human handoff pending",
+          "output": "No cross-branch or unknown-session reuse. Preserve protected handoffs and never import obsolete actions. Dry-run changes zero rows.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeSwitch$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeSwitch",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeSwitchReject$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeSwitchReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Distinguish a retried close from a second agent closing",
+      "given": "Claude closes session c1 twice, then Codex closes c2 within 60 seconds at the same HEAD with identical summary text",
+      "action": "go test -count=1 -v -run ^TestResumeSwitch$ ./internal/dream",
+      "expected": "The retry returns the c1 ID. The second session gets a distinct ID and its own work. Latest on that branch points to c2.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Distinguish a retried close from a second agent closing under adverse conditions",
+      "given": "Switch branches between callbacks, omit session ID, inject a stale item or leave a human handoff pending",
+      "action": "go test -count=1 -v -run ^TestResumeSwitchReject$ ./internal/dream",
+      "expected": "No cross-branch or unknown-session reuse. Preserve protected handoffs and never import obsolete actions. Dry-run changes zero rows.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}

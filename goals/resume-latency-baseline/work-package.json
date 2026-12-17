@@ -1,0 +1,194 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-latency-baseline",
+  "revision": 1,
+  "purpose": "Separate SQLite, Git, goal scans and rendering so optimization follows measurements.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Build a repeatable local start benchmark",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. BuildPrimeBriefWithOptions and LoadStateBlock both call ScanGoals. Measure their separate and combined cost on a pinned public revision. Read also internal/dream/state_block.go cmd/sila/prime.go",
+      "why": "Separate SQLite, Git, goal scans and rendering so optimization follows measurements.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "internal/dream/prime.go",
+          "internal/dream/state_block.go",
+          "cmd/sila/prime.go"
+        ],
+        "edit": [],
+        "create": [
+          "internal/dream/resume_latency_test.go",
+          "docs/resume-latency.md"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/dream/prime.go",
+          "symbol": "BuildPrimeBriefWithOptions",
+          "excerpt": "func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSummary, error) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Implement TestResumeLatency and BenchmarkResumeStart with subtests goals_0, goals_25, goals_600. Create an isolated Git repo, ten commits, 500 facts, 3 session cards, 50 handoffs and one active branch. Freeze dates and SHA, never read developer history. Time summary, block and combined start with monotonic clock. Run go test -run ^$ -bench ^BenchmarkResumeStart$ -benchtime=30x -count=3 -benchmem ./internal/dream. Also build with go build -o \"$scratch/sila\" ./cmd/sila in a fresh external scratch directory, record 30 fresh-process prime --json invocations per scale on equivalent isolated roots and another 30 warm calls. Report per-run ms, nearest-rank p50/p95, source revision, Go, CPU, filesystem, RSS, failures and exact commands. Distinguish fresh process from cold disk. Record whole-process versus component timings separately.",
+          "rationale": "Separate SQLite, Git, goal scans and rendering so optimization follows measurements.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Implement TestResumeLatency and BenchmarkResumeStart with subtests goals_0, goals_25, goals_600. Create an isolated Git repo, ten commits, 500 facts, 3 session cards, 50 handoffs and one active branch. Freeze dates and SHA, never read developer history. Time summary, block and combined start with monotonic clock. Run go test -run ^$ -bench ^BenchmarkResumeStart$ -benchtime=30x -count=3 -benchmem ./internal/dream. Also build with go build -o \"$scratch/sila\" ./cmd/sila in a fresh external scratch directory, record 30 fresh-process prime --json invocations per scale on equivalent isolated roots and another 30 warm calls. Report per-run ms, nearest-rank p50/p95, source revision, Go, CPU, filesystem, RSS, failures and exact commands. Distinguish fresh process from cold disk. Record whole-process versus component timings separately.",
+          "expected": "Nearest-rank p50=15 and p95=29. Each scale includes output correctness and raw sample counts.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeLatency$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "Nearest-rank p50=15 and p95=29. Each scale includes output correctness and raw sample counts.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeLatencyReject$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "Count as failed, preserve elapsed time and withhold pass. Never drop slow samples or use a zero-duration substitute.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSummary, error) {",
+        "Implement TestResumeLatency and BenchmarkResumeStart with subtests goals_0, goals_25, goals_600. Create an isolated Git repo, ten commits, 500 facts, 3 session cards, 50 handoffs and one active branch. Freeze dates and SHA, never read developer history. Time summary, block and combined start with monotonic clock. Run go test -run ^$ -bench ^BenchmarkResumeStart$ -benchtime=30x -count=3 -benchmem ./internal/dream. Also build with go build -o \"$scratch/sila\" ./cmd/sila in a fresh external scratch directory, record 30 fresh-process prime --json invocations per scale on equivalent isolated roots and another 30 warm calls. Report per-run ms, nearest-rank p50/p95, source revision, Go, CPU, filesystem, RSS, failures and exact commands. Distinguish fresh process from cold disk. Record whole-process versus component timings separately."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "30 values 1 through 30 milliseconds",
+          "output": "Nearest-rank p50=15 and p95=29. Each scale includes output correctness and raw sample counts.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Timeout, missing goal, invalid JSON or wrong project",
+          "output": "Count as failed, preserve elapsed time and withhold pass. Never drop slow samples or use a zero-duration substitute.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeLatency$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeLatency",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeLatencyReject$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeLatencyReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Build a repeatable local start benchmark",
+      "given": "30 values 1 through 30 milliseconds",
+      "action": "go test -count=1 -v -run ^TestResumeLatency$ ./internal/dream",
+      "expected": "Nearest-rank p50=15 and p95=29. Each scale includes output correctness and raw sample counts.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Build a repeatable local start benchmark under adverse conditions",
+      "given": "Timeout, missing goal, invalid JSON or wrong project",
+      "action": "go test -count=1 -v -run ^TestResumeLatencyReject$ ./internal/dream",
+      "expected": "Count as failed, preserve elapsed time and withhold pass. Never drop slow samples or use a zero-duration substitute.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}

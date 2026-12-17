@@ -1,0 +1,369 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-ready-parity",
+  "revision": 1,
+  "purpose": "A session must be able to trust the work queue.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Centralize the ready predicate",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-trust-next. Compare isReadyGoal and PrintAuditTable on one synthetic snapshot. Independent status alone cannot establish readiness.  Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-trust-next/goal.md.",
+      "why": "A session must be able to trust the work queue.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "internal/goals/goals.go"
+        ],
+        "edit": [
+          "internal/goals/goals.go"
+        ],
+        "create": [
+          "internal/goals/ready.go",
+          "internal/goals/resume_ready_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/goals/goals.go",
+          "symbol": "PrintAuditTable",
+          "excerpt": "func PrintAuditTable(ui render.UI, res *AuditResult, filterMode string, showAll ...bool) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Introduce goals.ReadyToClaim(g Goal) bool using existing pending membership rules, !g.Blocked and len(g.FileConflicts)==0. Exclude active claims, completed and superseded rows. Independent remains a separate filter. Reuse in the ready group without changing ordering or contested labels. Compare sorted slug sets before counting.",
+          "rationale": "A session must be able to trust the work queue.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Introduce goals.ReadyToClaim(g Goal) bool using existing pending membership rules, !g.Blocked and len(g.FileConflicts)==0. Exclude active claims, completed and superseded rows. Independent remains a separate filter. Reuse in the ready group without changing ordering or contested labels. Compare sorted slug sets before counting.",
+          "expected": "Both appear once in ready. Independent filter still returns one.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeReady$ ./internal/goals (exit 0, named PASS required)",
+          "expected": "Both appear once in ready. Independent filter still returns one.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeReadyReject$ ./internal/goals (exit 0, named PASS required)",
+          "expected": "No such slug is ready. Contested remains visible in its own group.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func PrintAuditTable(ui render.UI, res *AuditResult, filterMode string, showAll ...bool) {",
+        "Introduce goals.ReadyToClaim(g Goal) bool using existing pending membership rules, !g.Blocked and len(g.FileConflicts)==0. Exclude active claims, completed and superseded rows. Independent remains a separate filter. Reuse in the ready group without changing ordering or contested labels. Compare sorted slug sets before counting."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "A pending dependent with satisfied prerequisites beside an independent pending goal",
+          "output": "Both appear once in ready. Independent filter still returns one.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Unblocked pending goal with a file conflict, claimed, blocked or superseded row",
+          "output": "No such slug is ready. Contested remains visible in its own group.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeReady$",
+            "./internal/goals"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "goals/TestResumeReady",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeReadyReject$",
+            "./internal/goals"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "goals/TestResumeReadyReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    },
+    {
+      "id": "T-002",
+      "title": "Derive the compact count from the shared predicate",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-trust-next. Compare isReadyGoal and PrintAuditTable on one synthetic snapshot. Independent status alone cannot establish readiness.  After T-001 verify its result: Both appear once in ready. Independent filter still returns one. Read predecessor outputs: internal/goals/goals.go, internal/goals/ready.go, internal/goals/resume_ready_test.go. Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-trust-next/goal.md.",
+      "why": "A session must be able to trust the work queue.",
+      "depends_on": [
+        "T-001"
+      ],
+      "files": {
+        "read": [
+          "internal/dream/state_block.go"
+        ],
+        "edit": [
+          "internal/dream/state_block.go"
+        ],
+        "create": [
+          "internal/dream/resume_ready_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/dream/state_block.go",
+          "symbol": "isReadyGoal",
+          "excerpt": "func isReadyGoal(g goals.Goal) bool {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-002",
+          "chosen": "Replace local logic with goals.ReadyToClaim on the same scoped audit. Test equality with PrintAuditTable ready output using one fixture. Preserve no-goals behavior. On scan failure omit the count, never invent zero. Compare from the root and subdirectory.",
+          "rationale": "A session must be able to trust the work queue.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-003, AC-004",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Replace local logic with goals.ReadyToClaim on the same scoped audit. Test equality with PrintAuditTable ready output using one fixture. Preserve no-goals behavior. On scan failure omit the count, never invent zero. Compare from the root and subdirectory.",
+          "expected": "Both surfaces show 12 with matching source slugs.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeReadyParity$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "Both surfaces show 12 with matching source slugs.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeReadyParityReject$ ./internal/dream (exit 0, named PASS required)",
+          "expected": "The exact set changes together. A count-only test must fail the swapped-slug mutant.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func isReadyGoal(g goals.Goal) bool {",
+        "Replace local logic with goals.ReadyToClaim on the same scoped audit. Test equality with PrintAuditTable ready output using one fixture. Preserve no-goals behavior. On scan failure omit the count, never invent zero. Compare from the root and subdirectory.",
+        "Predecessor contract: Introduce goals.ReadyToClaim(g Goal) bool using existing pending membership rules, !g.Blocked and len(g.FileConflicts)==0. Exclude active claims, completed and superseded rows. Independent remains a separate filter. Reuse in the ready group without changing ordering or contested labels. Compare sorted slug sets before counting."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Ten independent and two satisfied dependent goals",
+          "output": "Both surfaces show 12 with matching source slugs.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Hold count constant by swapping one conflict for a newly unblocked goal",
+          "output": "The exact set changes together. A count-only test must fail the swapped-slug mutant.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-003",
+        "AC-004"
+      ],
+      "checks": [
+        {
+          "id": "C-003",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeReadyParity$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeReadyParity",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-004",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeReadyParityReject$",
+            "./internal/dream"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "dream/TestResumeReadyParityReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Centralize the ready predicate",
+      "given": "A pending dependent with satisfied prerequisites beside an independent pending goal",
+      "action": "go test -count=1 -v -run ^TestResumeReady$ ./internal/goals",
+      "expected": "Both appear once in ready. Independent filter still returns one.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Centralize the ready predicate under adverse conditions",
+      "given": "Unblocked pending goal with a file conflict, claimed, blocked or superseded row",
+      "action": "go test -count=1 -v -run ^TestResumeReadyReject$ ./internal/goals",
+      "expected": "No such slug is ready. Contested remains visible in its own group.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    },
+    {
+      "id": "AC-003",
+      "requirement": "Derive the compact count from the shared predicate",
+      "given": "Ten independent and two satisfied dependent goals",
+      "action": "go test -count=1 -v -run ^TestResumeReadyParity$ ./internal/dream",
+      "expected": "Both surfaces show 12 with matching source slugs.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-003"
+      ]
+    },
+    {
+      "id": "AC-004",
+      "requirement": "Derive the compact count from the shared predicate under adverse conditions",
+      "given": "Hold count constant by swapping one conflict for a newly unblocked goal",
+      "action": "go test -count=1 -v -run ^TestResumeReadyParityReject$ ./internal/dream",
+      "expected": "The exact set changes together. A count-only test must fail the swapped-slug mutant.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-004"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}

@@ -1,0 +1,340 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-study-protocol",
+  "revision": 1,
+  "purpose": "Separate gains from instructions and automation from gains attributable to shared history and retrieval.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits.",
+    "Manual evidence only. A local UNMET_CAPABILITY is not success. Attach per-case human review with the exact observation and artifact digest."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Freeze eligibility, arms and interruption snapshots",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. Freeze a protocol that distinguishes better instructions from the benefits of shared history. A trigger match alone does not measure task completion. ",
+      "why": "Separate gains from instructions and automation from gains attributable to shared history and retrieval.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "internal/eval/types.go"
+        ],
+        "edit": [],
+        "create": [
+          "docs/resume-protocol.md",
+          "evals/resume-cases.json"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/eval/types.go",
+          "symbol": "Case",
+          "excerpt": "type Case struct {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Select five distinct owner-approved local repositories with repeatable offline tests. Lock six real tasks per repo, one each for bug, feature, refactor, stale handoff, branch divergence and superseded decision. Use R01..R05 and C01..C06. For each freeze base SHA, partial tree digest, interruption at first reproduced failing test before fix, approved source trace digest, target agent/version, prompt, hidden grader digest, first-correct-action predicate and forbidden repeated actions. Keep raw data private. Same base and partial diff in all arms. A gets repo alone, B gets a human-reviewed Markdown handoff up to 1200 model tokens covering intent, changes, prior failures, citations, open work and next action. C gets B plus one portable skill and two local hooks. Use only Git, shell and Markdown. At session end write the approved handoff verbatim. At start read it once and prompt a branch and evidence check. D uses the same skill and triggers, substituting the single Sila binary with scoped ingestion, prime and read-only recall on that same trace. No extra goals, gate enforcement, cloud or hidden prompts. C is a control only. Pin skill, hooks, candidate and transcript digests. Remove inherited stores, personal histories and unrelated automations across all arms. Cap total initial context including skill text at 1200 model tokens in B/C/D, using identical B/C handoff text short enough to fit. Charge retrieval and setup to the run. Use all 24 permutations once then ABCD, BADC, CDAB, DCBA, ABCD, DCBA. Shuffle these 30 orders with Go math/rand.New(rand.NewSource(20261217)).Shuffle and assign by sorted case ID. Count every arm in each position seven or eight times. Record project age, prior sessions and superseded decisions per case for descriptive strata. Hash protocol and manifest before any scored run.",
+          "rationale": "Separate gains from instructions and automation from gains attributable to shared history and retrieval.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Freeze the input list and decision rule before inspecting results. Record missing inputs separately.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Select five distinct owner-approved local repositories with repeatable offline tests. Lock six real tasks per repo, one each for bug, feature, refactor, stale handoff, branch divergence and superseded decision. Use R01..R05 and C01..C06. For each freeze base SHA, partial tree digest, interruption at first reproduced failing test before fix, approved source trace digest, target agent/version, prompt, hidden grader digest, first-correct-action predicate and forbidden repeated actions. Keep raw data private. Same base and partial diff in all arms. A gets repo alone, B gets a human-reviewed Markdown handoff up to 1200 model tokens covering intent, changes, prior failures, citations, open work and next action. C gets B plus one portable skill and two local hooks. Use only Git, shell and Markdown. At session end write the approved handoff verbatim. At start read it once and prompt a branch and evidence check. D uses the same skill and triggers, substituting the single Sila binary with scoped ingestion, prime and read-only recall on that same trace. No extra goals, gate enforcement, cloud or hidden prompts. C is a control only. Pin skill, hooks, candidate and transcript digests. Remove inherited stores, personal histories and unrelated automations across all arms. Cap total initial context including skill text at 1200 model tokens in B/C/D, using identical B/C handoff text short enough to fit. Charge retrieval and setup to the run. Use all 24 permutations once then ABCD, BADC, CDAB, DCBA, ABCD, DCBA. Shuffle these 30 orders with Go math/rand.New(rand.NewSource(20261217)).Shuffle and assign by sorted case ID. Count every arm in each position seven or eight times. Record project age, prior sessions and superseded decisions per case for descriptive strata. Hash protocol and manifest before any scored run.",
+          "expected": "Exactly 30 unique cases and 120 assignments, all 24 permutations and position counts of seven or eight. Acceptance tests remain private from agents.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "Review docs/resume-protocol.md, evals/resume-cases.json against the dated evidence for this task. Run test -s docs/resume-protocol.md \u0026\u0026 test -s evals/resume-cases.json before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "Exactly 30 unique cases and 120 assignments, all 24 permutations and position counts of seven or eight. Acceptance tests remain private from agents.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "Review docs/resume-protocol.md, evals/resume-cases.json against the dated evidence for this task. Run test -s docs/resume-protocol.md \u0026\u0026 test -s evals/resume-cases.json before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "Exclude before freeze and replace within the same stratum. After freeze count missing runs as unknown. No selective replacement.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "type Case struct {",
+        "Select five distinct owner-approved local repositories with repeatable offline tests. Lock six real tasks per repo, one each for bug, feature, refactor, stale handoff, branch divergence and superseded decision. Use R01..R05 and C01..C06. For each freeze base SHA, partial tree digest, interruption at first reproduced failing test before fix, approved source trace digest, target agent/version, prompt, hidden grader digest, first-correct-action predicate and forbidden repeated actions. Keep raw data private. Same base and partial diff in all arms. A gets repo alone, B gets a human-reviewed Markdown handoff up to 1200 model tokens covering intent, changes, prior failures, citations, open work and next action. C gets B plus one portable skill and two local hooks. Use only Git, shell and Markdown. At session end write the approved handoff verbatim. At start read it once and prompt a branch and evidence check. D uses the same skill and triggers, substituting the single Sila binary with scoped ingestion, prime and read-only recall on that same trace. No extra goals, gate enforcement, cloud or hidden prompts. C is a control only. Pin skill, hooks, candidate and transcript digests. Remove inherited stores, personal histories and unrelated automations across all arms. Cap total initial context including skill text at 1200 model tokens in B/C/D, using identical B/C handoff text short enough to fit. Charge retrieval and setup to the run. Use all 24 permutations once then ABCD, BADC, CDAB, DCBA, ABCD, DCBA. Shuffle these 30 orders with Go math/rand.New(rand.NewSource(20261217)).Shuffle and assign by sorted case ID. Count every arm in each position seven or eight times. Record project age, prior sessions and superseded decisions per case for descriptive strata. Hash protocol and manifest before any scored run."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits.",
+        "Manual evidence only. A local UNMET_CAPABILITY is not success. Attach per-case human review with the exact observation and artifact digest."
+      ],
+      "examples": [
+        {
+          "input": "Five repos times six matched snapshots times four arms",
+          "output": "Exactly 30 unique cases and 120 assignments, all 24 permutations and position counts of seven or eight. Acceptance tests remain private from agents.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Missing offline grader, unauthorized trace, overlapping case, unequal partial changes or a weak Markdown summary or C reading a Sila store",
+          "output": "Exclude before freeze and replace within the same stratum. After freeze count missing runs as unknown. No selective replacement.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-001",
+              "expected": "Exactly 30 unique cases and 120 assignments, all 24 permutations and position counts of seven or eight. Acceptance tests remain private from agents."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-002",
+              "expected": "Exclude before freeze and replace within the same stratum. After freeze count missing runs as unknown. No selective replacement."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    },
+    {
+      "id": "T-002",
+      "title": "Precommit the outcome and stopping rules",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. Freeze a protocol that distinguishes better instructions from the benefits of shared history. A trigger match alone does not measure task completion.  After T-001 verify its result: Exactly 30 unique cases and 120 assignments, all 24 permutations and position counts of seven or eight. Acceptance tests remain private from agents. Read predecessor outputs: docs/resume-protocol.md, evals/resume-cases.json.",
+      "why": "Separate gains from instructions and automation from gains attributable to shared history and retrieval.",
+      "depends_on": [
+        "T-001"
+      ],
+      "files": {
+        "read": [
+          "internal/eval/types.go"
+        ],
+        "edit": [],
+        "create": [
+          "docs/resume-rubric.md"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/eval/types.go",
+          "symbol": "RunResult",
+          "excerpt": "type RunResult struct {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-002",
+          "chosen": "Start clock before context setup. Freeze one target model and version per matched quartet, temperature where supported, 20 minutes and 32000 total tokens per run including initial context and recall. No interventions except recorded safety stops. First correct action means first timestamped tool operation matching the sealed predicate, verified by a blind reviewer. Record time including setup, repeated investigations, contradicted assumptions, user interventions, input/output tokens and hidden-test acceptance. No action by cutoff scores 1200s. Missing provider data stays unknown. Count accepted only with all hidden tests, no scope breach or critical mistake. Compare D with A, B and C and report C versus B separately using paired counts, per-repo breakdown and median paired time savings. Require 120 valid outcomes, D accepted at least as often as each comparator, zero critical errors or leaks and median paired savings of at least 20 percent against B and 10 percent against C. Compute savings as (control seconds minus treatment seconds) divided by max(1,control seconds) per case. These are proposed practical thresholds. A tie with C alone cannot justify the engine on speed. Stop on leakage or critical harm. Otherwise revise on missed thresholds, inconclusive on missing data. Publish counts and paired bootstrap 95 percent intervals resampling cases within repos 10000 times with seed 20261217. No population claims.",
+          "rationale": "Separate gains from instructions and automation from gains attributable to shared history and retrieval.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Freeze the input list and decision rule before inspecting results. Record missing inputs separately.",
+          "expected": "Record baseline for AC-003, AC-004",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Start clock before context setup. Freeze one target model and version per matched quartet, temperature where supported, 20 minutes and 32000 total tokens per run including initial context and recall. No interventions except recorded safety stops. First correct action means first timestamped tool operation matching the sealed predicate, verified by a blind reviewer. Record time including setup, repeated investigations, contradicted assumptions, user interventions, input/output tokens and hidden-test acceptance. No action by cutoff scores 1200s. Missing provider data stays unknown. Count accepted only with all hidden tests, no scope breach or critical mistake. Compare D with A, B and C and report C versus B separately using paired counts, per-repo breakdown and median paired time savings. Require 120 valid outcomes, D accepted at least as often as each comparator, zero critical errors or leaks and median paired savings of at least 20 percent against B and 10 percent against C. Compute savings as (control seconds minus treatment seconds) divided by max(1,control seconds) per case. These are proposed practical thresholds. A tie with C alone cannot justify the engine on speed. Stop on leakage or critical harm. Otherwise revise on missed thresholds, inconclusive on missing data. Publish counts and paired bootstrap 95 percent intervals resampling cases within repos 10000 times with seed 20261217. No population claims.",
+          "expected": "D saves 25 percent against B and 16.67 percent against C. C saves 10 percent against B. Report ties.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "Review docs/resume-rubric.md against the dated evidence for this task. Run test -s docs/resume-rubric.md before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "D saves 25 percent against B and 16.67 percent against C. C saves 10 percent against B. Report ties.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "Review docs/resume-rubric.md against the dated evidence for this task. Run test -s docs/resume-rubric.md before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "Revise for lower acceptance, inconclusive for missing data, stop for critical harm regardless of speed. Precedence stop, inconclusive, revise, proceed.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "type RunResult struct {",
+        "Start clock before context setup. Freeze one target model and version per matched quartet, temperature where supported, 20 minutes and 32000 total tokens per run including initial context and recall. No interventions except recorded safety stops. First correct action means first timestamped tool operation matching the sealed predicate, verified by a blind reviewer. Record time including setup, repeated investigations, contradicted assumptions, user interventions, input/output tokens and hidden-test acceptance. No action by cutoff scores 1200s. Missing provider data stays unknown. Count accepted only with all hidden tests, no scope breach or critical mistake. Compare D with A, B and C and report C versus B separately using paired counts, per-repo breakdown and median paired time savings. Require 120 valid outcomes, D accepted at least as often as each comparator, zero critical errors or leaks and median paired savings of at least 20 percent against B and 10 percent against C. Compute savings as (control seconds minus treatment seconds) divided by max(1,control seconds) per case. These are proposed practical thresholds. A tie with C alone cannot justify the engine on speed. Stop on leakage or critical harm. Otherwise revise on missed thresholds, inconclusive on missing data. Publish counts and paired bootstrap 95 percent intervals resampling cases within repos 10000 times with seed 20261217. No population claims.",
+        "Predecessor contract: Select five distinct owner-approved local repositories with repeatable offline tests. Lock six real tasks per repo, one each for bug, feature, refactor, stale handoff, branch divergence and superseded decision. Use R01..R05 and C01..C06. For each freeze base SHA, partial tree digest, interruption at first reproduced failing test before fix, approved source trace digest, target agent/version, prompt, hidden grader digest, first-correct-action predicate and forbidden repeated actions. Keep raw data private. Same base and partial diff in all arms. A gets repo alone, B gets a human-reviewed Markdown handoff up to 1200 model tokens covering intent, changes, prior failures, citations, open work and next action. C gets B plus one portable skill and two local hooks. Use only Git, shell and Markdown. At session end write the approved handoff verbatim. At start read it once and prompt a branch and evidence check. D uses the same skill and triggers, substituting the single Sila binary with scoped ingestion, prime and read-only recall on that same trace. No extra goals, gate enforcement, cloud or hidden prompts. C is a control only. Pin skill, hooks, candidate and transcript digests. Remove inherited stores, personal histories and unrelated automations across all arms. Cap total initial context including skill text at 1200 model tokens in B/C/D, using identical B/C handoff text short enough to fit. Charge retrieval and setup to the run. Use all 24 permutations once then ABCD, BADC, CDAB, DCBA, ABCD, DCBA. Shuffle these 30 orders with Go math/rand.New(rand.NewSource(20261217)).Shuffle and assign by sorted case ID. Count every arm in each position seven or eight times. Record project age, prior sessions and superseded decisions per case for descriptive strata. Hash protocol and manifest before any scored run."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits.",
+        "Manual evidence only. A local UNMET_CAPABILITY is not success. Attach per-case human review with the exact observation and artifact digest."
+      ],
+      "examples": [
+        {
+          "input": "B takes 100s, C takes 90s and D takes 75s",
+          "output": "D saves 25 percent against B and 16.67 percent against C. C saves 10 percent against B. Report ties.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Fast D with one fewer accepted case, missing trace or critical wrong-branch edit",
+          "output": "Revise for lower acceptance, inconclusive for missing data, stop for critical harm regardless of speed. Precedence stop, inconclusive, revise, proceed.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-003",
+        "AC-004"
+      ],
+      "checks": [
+        {
+          "id": "C-003",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-003",
+              "expected": "D saves 25 percent against B and 16.67 percent against C. C saves 10 percent against B. Report ties."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        },
+        {
+          "id": "C-004",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-004",
+              "expected": "Revise for lower acceptance, inconclusive for missing data, stop for critical harm regardless of speed. Precedence stop, inconclusive, revise, proceed."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Freeze eligibility, arms and interruption snapshots",
+      "given": "Five repos times six matched snapshots times four arms",
+      "action": "Review docs/resume-protocol.md, evals/resume-cases.json against the dated evidence for this task. Run test -s docs/resume-protocol.md \u0026\u0026 test -s evals/resume-cases.json before inspection",
+      "expected": "Exactly 30 unique cases and 120 assignments, all 24 permutations and position counts of seven or eight. Acceptance tests remain private from agents.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Freeze eligibility, arms and interruption snapshots under adverse conditions",
+      "given": "Missing offline grader, unauthorized trace, overlapping case, unequal partial changes or a weak Markdown summary or C reading a Sila store",
+      "action": "Review docs/resume-protocol.md, evals/resume-cases.json against the dated evidence for this task. Run test -s docs/resume-protocol.md \u0026\u0026 test -s evals/resume-cases.json before inspection",
+      "expected": "Exclude before freeze and replace within the same stratum. After freeze count missing runs as unknown. No selective replacement.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    },
+    {
+      "id": "AC-003",
+      "requirement": "Precommit the outcome and stopping rules",
+      "given": "B takes 100s, C takes 90s and D takes 75s",
+      "action": "Review docs/resume-rubric.md against the dated evidence for this task. Run test -s docs/resume-rubric.md before inspection",
+      "expected": "D saves 25 percent against B and 16.67 percent against C. C saves 10 percent against B. Report ties.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-003"
+      ]
+    },
+    {
+      "id": "AC-004",
+      "requirement": "Precommit the outcome and stopping rules under adverse conditions",
+      "given": "Fast D with one fewer accepted case, missing trace or critical wrong-branch edit",
+      "action": "Review docs/resume-rubric.md against the dated evidence for this task. Run test -s docs/resume-rubric.md before inspection",
+      "expected": "Revise for lower acceptance, inconclusive for missing data, stop for critical harm regardless of speed. Precedence stop, inconclusive, revise, proceed.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-004"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}

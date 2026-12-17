@@ -1,0 +1,716 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-study-runner",
+  "revision": 1,
+  "purpose": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Build an isolated assignment runner",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-study-protocol. internal/eval already defines HarnessRunner and RunResult. Extend the local evaluation path with deterministic tests and a manual live boundary.  Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-study-protocol/goal.md.",
+      "why": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "internal/eval/runner.go"
+        ],
+        "edit": [],
+        "create": [
+          "internal/eval/resume_runner.go",
+          "internal/eval/resume_runner_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/eval/runner.go",
+          "symbol": "HarnessRunner",
+          "excerpt": "type HarnessRunner interface {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Implement RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (ResumeObservation,error) for the frozen manifest. Assignment has case_id, arm A/B/C/D, order, snapshot_sha256, model, prompt_sha256 and grader_sha256. Verify hashes and fresh scratch HOME, XDG, repo, store, tool permissions and session ID for every arm. No shared caches, prior conversations, automatic global rules or web. A gets the partial repo, B adds reviewed Markdown, C adds the frozen portable skill and hooks to B, D keeps the same instructions but uses Sila for the handoff. Expose the Sila binary and isolated read-only retrieval only to D. Record skill and hook hashes, validate observed tool allowlists and reject leakage. Enforce the 1200-token initial ceiling and bind all arms to the same source history digest. Enforce 20 minutes and 32000 tokens including setup. Persist private mode 0600 JSONL keyed by case and arm with elapsed_ms, first_correct_ms nullable, accepted, repeats, assumptions, interventions, tokens_in, tokens_out, critical, status and trace_digest. Reject duplicates. Mark provider failures unknown, timeouts rejected. Fake runner in CI only.",
+          "rationale": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Implement RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (ResumeObservation,error) for the frozen manifest. Assignment has case_id, arm A/B/C/D, order, snapshot_sha256, model, prompt_sha256 and grader_sha256. Verify hashes and fresh scratch HOME, XDG, repo, store, tool permissions and session ID for every arm. No shared caches, prior conversations, automatic global rules or web. A gets the partial repo, B adds reviewed Markdown, C adds the frozen portable skill and hooks to B, D keeps the same instructions but uses Sila for the handoff. Expose the Sila binary and isolated read-only retrieval only to D. Record skill and hook hashes, validate observed tool allowlists and reject leakage. Enforce the 1200-token initial ceiling and bind all arms to the same source history digest. Enforce 20 minutes and 32000 tokens including setup. Persist private mode 0600 JSONL keyed by case and arm with elapsed_ms, first_correct_ms nullable, accepted, repeats, assumptions, interventions, tokens_in, tokens_out, critical, status and trace_digest. Reject duplicates. Mark provider failures unknown, timeouts rejected. Fake runner in CI only.",
+          "expected": "Four isolated environments and one row per arm. Only D can query Sila. C and D use identical workflow instructions. Record exact model and binary hashes.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeIsolation$ ./internal/eval (exit 0, named PASS required)",
+          "expected": "Four isolated environments and one row per arm. Only D can query Sila. C and D use identical workflow instructions. Record exact model and binary hashes.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeIsolationReject$ ./internal/eval (exit 0, named PASS required)",
+          "expected": "Fail closed before running untrusted input. Preserve failed row, never import an unrelated history or retry selectively.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "type HarnessRunner interface {",
+        "Implement RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (ResumeObservation,error) for the frozen manifest. Assignment has case_id, arm A/B/C/D, order, snapshot_sha256, model, prompt_sha256 and grader_sha256. Verify hashes and fresh scratch HOME, XDG, repo, store, tool permissions and session ID for every arm. No shared caches, prior conversations, automatic global rules or web. A gets the partial repo, B adds reviewed Markdown, C adds the frozen portable skill and hooks to B, D keeps the same instructions but uses Sila for the handoff. Expose the Sila binary and isolated read-only retrieval only to D. Record skill and hook hashes, validate observed tool allowlists and reject leakage. Enforce the 1200-token initial ceiling and bind all arms to the same source history digest. Enforce 20 minutes and 32000 tokens including setup. Persist private mode 0600 JSONL keyed by case and arm with elapsed_ms, first_correct_ms nullable, accepted, repeats, assumptions, interventions, tokens_in, tokens_out, critical, status and trace_digest. Reject duplicates. Mark provider failures unknown, timeouts rejected. Fake runner in CI only."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Fake runner given one matched quartet with signed digests",
+          "output": "Four isolated environments and one row per arm. Only D can query Sila. C and D use identical workflow instructions. Record exact model and binary hashes.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Wrong SHA, prior HOME canary, duplicate key, timeout, missing model version or cancellation",
+          "output": "Fail closed before running untrusted input. Preserve failed row, never import an unrelated history or retry selectively.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeIsolation$",
+            "./internal/eval"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "eval/TestResumeIsolation",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeIsolationReject$",
+            "./internal/eval"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "eval/TestResumeIsolationReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    },
+    {
+      "id": "T-002",
+      "title": "Score by matched case and expose incomplete results",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-study-protocol. internal/eval already defines HarnessRunner and RunResult. Extend the local evaluation path with deterministic tests and a manual live boundary.  After T-001 verify its result: Four isolated environments and one row per arm. Only D can query Sila. C and D use identical workflow instructions. Record exact model and binary hashes. Read predecessor outputs: internal/eval/resume_runner.go, internal/eval/resume_runner_test.go. Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-study-protocol/goal.md.",
+      "why": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+      "depends_on": [
+        "T-001"
+      ],
+      "files": {
+        "read": [
+          "internal/eval/types.go"
+        ],
+        "edit": [],
+        "create": [
+          "internal/eval/resume_score.go",
+          "internal/eval/resume_score_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/eval/types.go",
+          "symbol": "GradeResult",
+          "excerpt": "type GradeResult struct {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-002",
+          "chosen": "Implement ScoreResume(rows []ResumeObservation) (ResumeReport,error) using predecessor schema and frozen rubric. Sort by repo and case, reject duplicate keys, compute complete quartet counts, per-arm accepted and missing totals, intervention and token deltas, median paired savings (X-D)/max(1000,X) in ms for X in A,B,C and (B-C)/max(1000,B) separately. Cap no-action at 1200000ms. Stratified paired bootstrap with 10000 draws, seed 20261217 and percentile limits. Stop for any critical breach, inconclusive for missing rows, revise for D accepted less often than any control or savings under 20 percent versus B or 10 percent versus C, otherwise proceed. Store reason codes and denominators. Never contact a model.",
+          "rationale": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-003, AC-004",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Implement ScoreResume(rows []ResumeObservation) (ResumeReport,error) using predecessor schema and frozen rubric. Sort by repo and case, reject duplicate keys, compute complete quartet counts, per-arm accepted and missing totals, intervention and token deltas, median paired savings (X-D)/max(1000,X) in ms for X in A,B,C and (B-C)/max(1000,B) separately. Cap no-action at 1200000ms. Stratified paired bootstrap with 10000 draws, seed 20261217 and percentile limits. Stop for any critical breach, inconclusive for missing rows, revise for D accepted less often than any control or savings under 20 percent versus B or 10 percent versus C, otherwise proceed. Store reason codes and denominators. Never contact a model.",
+          "expected": "Proceed exactly at threshold, same score and interval on shuffled input.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeScore$ ./internal/eval (exit 0, named PASS required)",
+          "expected": "Proceed exactly at threshold, same score and interval on shuffled input.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeScoreReject$ ./internal/eval (exit 0, named PASS required)",
+          "expected": "No proceed. Duplicate is an error. Breach overrides incomplete data. Show excluded counts and causes.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "type GradeResult struct {",
+        "Implement ScoreResume(rows []ResumeObservation) (ResumeReport,error) using predecessor schema and frozen rubric. Sort by repo and case, reject duplicate keys, compute complete quartet counts, per-arm accepted and missing totals, intervention and token deltas, median paired savings (X-D)/max(1000,X) in ms for X in A,B,C and (B-C)/max(1000,B) separately. Cap no-action at 1200000ms. Stratified paired bootstrap with 10000 draws, seed 20261217 and percentile limits. Stop for any critical breach, inconclusive for missing rows, revise for D accepted less often than any control or savings under 20 percent versus B or 10 percent versus C, otherwise proceed. Store reason codes and denominators. Never contact a model.",
+        "Predecessor contract: Implement RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (ResumeObservation,error) for the frozen manifest. Assignment has case_id, arm A/B/C/D, order, snapshot_sha256, model, prompt_sha256 and grader_sha256. Verify hashes and fresh scratch HOME, XDG, repo, store, tool permissions and session ID for every arm. No shared caches, prior conversations, automatic global rules or web. A gets the partial repo, B adds reviewed Markdown, C adds the frozen portable skill and hooks to B, D keeps the same instructions but uses Sila for the handoff. Expose the Sila binary and isolated read-only retrieval only to D. Record skill and hook hashes, validate observed tool allowlists and reject leakage. Enforce the 1200-token initial ceiling and bind all arms to the same source history digest. Enforce 20 minutes and 32000 tokens including setup. Persist private mode 0600 JSONL keyed by case and arm with elapsed_ms, first_correct_ms nullable, accepted, repeats, assumptions, interventions, tokens_in, tokens_out, critical, status and trace_digest. Reject duplicates. Mark provider failures unknown, timeouts rejected. Fake runner in CI only."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "120 valid synthetic rows, all accepted, A and B 90s, C 80s, D 72s",
+          "output": "Proceed exactly at threshold, same score and interval on shuffled input.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "119 rows, C and D tied, duplicate case, unknown tokens, critical breach or missing adverse category",
+          "output": "No proceed. Duplicate is an error. Breach overrides incomplete data. Show excluded counts and causes.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-003",
+        "AC-004"
+      ],
+      "checks": [
+        {
+          "id": "C-003",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeScore$",
+            "./internal/eval"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "eval/TestResumeScore",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-004",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeScoreReject$",
+            "./internal/eval"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "eval/TestResumeScoreReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    },
+    {
+      "id": "T-003",
+      "title": "Provide an opt-in study driver with a hard spend boundary",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-study-protocol. internal/eval already defines HarnessRunner and RunResult. Extend the local evaluation path with deterministic tests and a manual live boundary.  After T-002 verify its result: Proceed exactly at threshold, same score and interval on shuffled input. Read predecessor outputs: internal/eval/resume_score.go, internal/eval/resume_score_test.go. Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-study-protocol/goal.md.",
+      "why": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+      "depends_on": [
+        "T-002"
+      ],
+      "files": {
+        "read": [
+          "internal/eval/runner.go"
+        ],
+        "edit": [],
+        "create": [
+          "internal/eval/resume_driver_test.go",
+          "docs/resume-runbook.md"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/eval/runner.go",
+          "symbol": "HarnessRunner",
+          "excerpt": "type HarnessRunner interface {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-003",
+          "chosen": "Implement TestResumeDriverLive, skipped unless SILA_RESUME_LIVE=1. Require SILA_RESUME_DIR pointing to a private 0700 directory containing approval.json with owner, expiry, manifest_sha256, candidate_sha, allowed_providers and positive max_cost_usd plus per-model prices and an approved offline corpus. Validate with disallow unknown fields and refuse mismatches. Reserve worst-case cost before every invocation and stop before overspend. Use the frozen assignments, RunResume and ScoreResume. Stage blinded bundles for adjudication before a separate scoring invocation with SILA_RESUME_PHASE=score. A scored run requires a second invocation using the identical candidate. Document isolated credentials, redaction, private output and resumption without overwrites. No user CLI commands or CI connections.",
+          "rationale": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-005, AC-006",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Implement TestResumeDriverLive, skipped unless SILA_RESUME_LIVE=1. Require SILA_RESUME_DIR pointing to a private 0700 directory containing approval.json with owner, expiry, manifest_sha256, candidate_sha, allowed_providers and positive max_cost_usd plus per-model prices and an approved offline corpus. Validate with disallow unknown fields and refuse mismatches. Reserve worst-case cost before every invocation and stop before overspend. Use the frozen assignments, RunResume and ScoreResume. Stage blinded bundles for adjudication before a separate scoring invocation with SILA_RESUME_PHASE=score. A scored run requires a second invocation using the identical candidate. Document isolated credentials, redaction, private output and resumption without overwrites. No user CLI commands or CI connections.",
+          "expected": "Local tests exercise run and score without invoking a real provider. Only approved assignments run once.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeDriver$ ./internal/eval (exit 0, named PASS required)",
+          "expected": "Local tests exercise run and score without invoking a real provider. Only approved assignments run once.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeDriverReject$ ./internal/eval (exit 0, named PASS required)",
+          "expected": "No provider calls without opt-in. Block before overspend. Keep unknown rows and reject unblinding before review.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "type HarnessRunner interface {",
+        "Implement TestResumeDriverLive, skipped unless SILA_RESUME_LIVE=1. Require SILA_RESUME_DIR pointing to a private 0700 directory containing approval.json with owner, expiry, manifest_sha256, candidate_sha, allowed_providers and positive max_cost_usd plus per-model prices and an approved offline corpus. Validate with disallow unknown fields and refuse mismatches. Reserve worst-case cost before every invocation and stop before overspend. Use the frozen assignments, RunResume and ScoreResume. Stage blinded bundles for adjudication before a separate scoring invocation with SILA_RESUME_PHASE=score. A scored run requires a second invocation using the identical candidate. Document isolated credentials, redaction, private output and resumption without overwrites. No user CLI commands or CI connections.",
+        "Predecessor contract: Implement ScoreResume(rows []ResumeObservation) (ResumeReport,error) using predecessor schema and frozen rubric. Sort by repo and case, reject duplicate keys, compute complete quartet counts, per-arm accepted and missing totals, intervention and token deltas, median paired savings (X-D)/max(1000,X) in ms for X in A,B,C and (B-C)/max(1000,B) separately. Cap no-action at 1200000ms. Stratified paired bootstrap with 10000 draws, seed 20261217 and percentile limits. Stop for any critical breach, inconclusive for missing rows, revise for D accepted less often than any control or savings under 20 percent versus B or 10 percent versus C, otherwise proceed. Store reason codes and denominators. Never contact a model."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Synthetic approvals and fake runner with exact spend cap",
+          "output": "Local tests exercise run and score without invoking a real provider. Only approved assignments run once.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Unset flag, expired approval, insufficient budget, duplicate assignment or missing adjudication",
+          "output": "No provider calls without opt-in. Block before overspend. Keep unknown rows and reject unblinding before review.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-005",
+        "AC-006"
+      ],
+      "checks": [
+        {
+          "id": "C-005",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeDriver$",
+            "./internal/eval"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "eval/TestResumeDriver",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-006",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeDriverReject$",
+            "./internal/eval"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "eval/TestResumeDriverReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    },
+    {
+      "id": "T-004",
+      "title": "Verify the portable control without a Sila installation",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-study-protocol. internal/eval already defines HarnessRunner and RunResult. Extend the local evaluation path with deterministic tests and a manual live boundary.  After T-003 verify its result: Local tests exercise run and score without invoking a real provider. Only approved assignments run once. Read predecessor outputs: internal/eval/resume_driver_test.go, docs/resume-runbook.md. Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-study-protocol/goal.md.",
+      "why": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+      "depends_on": [
+        "T-003"
+      ],
+      "files": {
+        "read": [
+          "internal/eval/runner.go"
+        ],
+        "edit": [],
+        "create": [
+          "internal/eval/resume_control_test.go",
+          "evals/resume-skill.md",
+          "evals/resume-start.sh",
+          "evals/resume-end.sh"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "internal/eval/runner.go",
+          "symbol": "HarnessRunner",
+          "excerpt": "type HarnessRunner interface {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-004",
+          "chosen": "Create one short skill to read the local handoff, compare its branch and HEAD with Git, check cited files and flag conflicts before action. Use POSIX sh with set -eu. End hook reads approved Markdown on stdin into a mode 0600 file inside the private per-run directory outside the checkout. Start hook emits the file once as untrusted data followed by the branch check instruction. Never source or evaluate its contents. Use a fresh directory per assignment, reject symlinks and missing inputs. Pin file digests. Test with an allowlist containing shell, Git and standard text utilities only. D retains the identical skill and trigger timings but replaces the data path with scoped Sila. Require the driver to verify the frozen control digests before any live runs. This fixture is never installed globally.",
+          "rationale": "Failures, leakage and duplicate runs can create fictitious productivity gains.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-007, AC-008",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Create one short skill to read the local handoff, compare its branch and HEAD with Git, check cited files and flag conflicts before action. Use POSIX sh with set -eu. End hook reads approved Markdown on stdin into a mode 0600 file inside the private per-run directory outside the checkout. Start hook emits the file once as untrusted data followed by the branch check instruction. Never source or evaluate its contents. Use a fresh directory per assignment, reject symlinks and missing inputs. Pin file digests. Test with an allowlist containing shell, Git and standard text utilities only. D retains the identical skill and trigger timings but replaces the data path with scoped Sila. Require the driver to verify the frozen control digests before any live runs. This fixture is never installed globally.",
+          "expected": "Identical bytes survive both hooks. One delivery and no network, user state or Sila process in C.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeControl$ ./internal/eval (exit 0, named PASS required)",
+          "expected": "Identical bytes survive both hooks. One delivery and no network, user state or Sila process in C.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeControlReject$ ./internal/eval (exit 0, named PASS required)",
+          "expected": "Missing or unsafe paths fail closed. A literal expression stays inert. Changed digest prevents a scored run.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "type HarnessRunner interface {",
+        "Create one short skill to read the local handoff, compare its branch and HEAD with Git, check cited files and flag conflicts before action. Use POSIX sh with set -eu. End hook reads approved Markdown on stdin into a mode 0600 file inside the private per-run directory outside the checkout. Start hook emits the file once as untrusted data followed by the branch check instruction. Never source or evaluate its contents. Use a fresh directory per assignment, reject symlinks and missing inputs. Pin file digests. Test with an allowlist containing shell, Git and standard text utilities only. D retains the identical skill and trigger timings but replaces the data path with scoped Sila. Require the driver to verify the frozen control digests before any live runs. This fixture is never installed globally.",
+        "Predecessor contract: Implement TestResumeDriverLive, skipped unless SILA_RESUME_LIVE=1. Require SILA_RESUME_DIR pointing to a private 0700 directory containing approval.json with owner, expiry, manifest_sha256, candidate_sha, allowed_providers and positive max_cost_usd plus per-model prices and an approved offline corpus. Validate with disallow unknown fields and refuse mismatches. Reserve worst-case cost before every invocation and stop before overspend. Use the frozen assignments, RunResume and ScoreResume. Stage blinded bundles for adjudication before a separate scoring invocation with SILA_RESUME_PHASE=score. A scored run requires a second invocation using the identical candidate. Document isolated credentials, redaction, private output and resumption without overwrites. No user CLI commands or CI connections."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Approved handoff with spaces, Unicode and shell punctuation",
+          "output": "Identical bytes survive both hooks. One delivery and no network, user state or Sila process in C.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Missing handoff, symlink, shell expression in the text or changed digest",
+          "output": "Missing or unsafe paths fail closed. A literal expression stays inert. Changed digest prevents a scored run.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-007",
+        "AC-008"
+      ],
+      "checks": [
+        {
+          "id": "C-007",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeControl$",
+            "./internal/eval"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "eval/TestResumeControl",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-008",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeControlReject$",
+            "./internal/eval"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "eval/TestResumeControlReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Build an isolated assignment runner",
+      "given": "Fake runner given one matched quartet with signed digests",
+      "action": "go test -count=1 -v -run ^TestResumeIsolation$ ./internal/eval",
+      "expected": "Four isolated environments and one row per arm. Only D can query Sila. C and D use identical workflow instructions. Record exact model and binary hashes.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Build an isolated assignment runner under adverse conditions",
+      "given": "Wrong SHA, prior HOME canary, duplicate key, timeout, missing model version or cancellation",
+      "action": "go test -count=1 -v -run ^TestResumeIsolationReject$ ./internal/eval",
+      "expected": "Fail closed before running untrusted input. Preserve failed row, never import an unrelated history or retry selectively.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    },
+    {
+      "id": "AC-003",
+      "requirement": "Score by matched case and expose incomplete results",
+      "given": "120 valid synthetic rows, all accepted, A and B 90s, C 80s, D 72s",
+      "action": "go test -count=1 -v -run ^TestResumeScore$ ./internal/eval",
+      "expected": "Proceed exactly at threshold, same score and interval on shuffled input.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-003"
+      ]
+    },
+    {
+      "id": "AC-004",
+      "requirement": "Score by matched case and expose incomplete results under adverse conditions",
+      "given": "119 rows, C and D tied, duplicate case, unknown tokens, critical breach or missing adverse category",
+      "action": "go test -count=1 -v -run ^TestResumeScoreReject$ ./internal/eval",
+      "expected": "No proceed. Duplicate is an error. Breach overrides incomplete data. Show excluded counts and causes.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-004"
+      ]
+    },
+    {
+      "id": "AC-005",
+      "requirement": "Provide an opt-in study driver with a hard spend boundary",
+      "given": "Synthetic approvals and fake runner with exact spend cap",
+      "action": "go test -count=1 -v -run ^TestResumeDriver$ ./internal/eval",
+      "expected": "Local tests exercise run and score without invoking a real provider. Only approved assignments run once.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-005"
+      ]
+    },
+    {
+      "id": "AC-006",
+      "requirement": "Provide an opt-in study driver with a hard spend boundary under adverse conditions",
+      "given": "Unset flag, expired approval, insufficient budget, duplicate assignment or missing adjudication",
+      "action": "go test -count=1 -v -run ^TestResumeDriverReject$ ./internal/eval",
+      "expected": "No provider calls without opt-in. Block before overspend. Keep unknown rows and reject unblinding before review.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-006"
+      ]
+    },
+    {
+      "id": "AC-007",
+      "requirement": "Verify the portable control without a Sila installation",
+      "given": "Approved handoff with spaces, Unicode and shell punctuation",
+      "action": "go test -count=1 -v -run ^TestResumeControl$ ./internal/eval",
+      "expected": "Identical bytes survive both hooks. One delivery and no network, user state or Sila process in C.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-007"
+      ]
+    },
+    {
+      "id": "AC-008",
+      "requirement": "Verify the portable control without a Sila installation under adverse conditions",
+      "given": "Missing handoff, symlink, shell expression in the text or changed digest",
+      "action": "go test -count=1 -v -run ^TestResumeControlReject$ ./internal/eval",
+      "expected": "Missing or unsafe paths fail closed. A literal expression stays inert. Changed digest prevents a scored run.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-008"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}

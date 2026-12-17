@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "f7d345544fda7036a69b568dee8b804b89c3a986bd0309cf3f2bd8e06731be35",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:57+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Count only independent goals",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Introduce goals.ReadyToClaim(g Goal) bool using existing pending membership rules, !g.Blocked and len(g.FileConflicts)==0. Exclude active claims, completed and superseded rows. Independent remains a separate filter. Reuse in the ready group without changing ordering or contested labels. Compare sorted slug sets before counting. Required observation: Both appear once in ready. Independent filter still returns one."
+    },
+    {
+      "incorrect_implementation": "Ignore competing file claims",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Introduce goals.ReadyToClaim(g Goal) bool using existing pending membership rules, !g.Blocked and len(g.FileConflicts)==0. Exclude active claims, completed and superseded rows. Independent remains a separate filter. Reuse in the ready group without changing ordering or contested labels. Compare sorted slug sets before counting. Required observation: No such slug is ready. Contested remains visible in its own group."
+    },
+    {
+      "incorrect_implementation": "Compare totals without checking membership",
+      "excluded_by_ids": [
+        "T-002",
+        "AC-004"
+      ],
+      "resolution": "Replace local logic with goals.ReadyToClaim on the same scoped audit. Test equality with PrintAuditTable ready output using one fixture. Preserve no-goals behavior. On scan failure omit the count, never invent zero. Compare from the root and subdirectory. Required observation: The exact set changes together. A count-only test must fail the swapped-slug mutant."
+    }
+  ],
+  "unresolved_blockers": []
+}

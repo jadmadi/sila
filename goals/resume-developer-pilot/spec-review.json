@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "3591483bb833b0590e821c7942bdf5226a37606305382c9f7922630793cb5c1c",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:58+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Coach participants through the five-minute task",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Prepare an invitation for review only. Recruit only after explicit outreach approval. Screen ten consenting developers using at least two coding agents weekly, excluding maintainers and study authors. Give each an anonymous ID P01..P10. Freeze candidate, task script and clock before sessions. Start after binary installation and record installation failures separately. Ask for prior decision and next action without hints by minute five. Then observe two consecutive real switches across three fresh agents without requiring governance, remote services or a second installation on a disposable approved repo. A demo is insufficient. No screen capture or telemetry. Keep consent separate, allow withdrawal and delete raw notes within 14 days of final follow-up or sooner on request. Required observation: Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only."
+    },
+    {
+      "incorrect_implementation": "Count prompted reuse as voluntary",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Prepare an invitation for review only. Recruit only after explicit outreach approval. Screen ten consenting developers using at least two coding agents weekly, excluding maintainers and study authors. Give each an anonymous ID P01..P10. Freeze candidate, task script and clock before sessions. Start after binary installation and record installation failures separately. Ask for prior decision and next action without hints by minute five. Then observe two consecutive real switches across three fresh agents without requiring governance, remote services or a second installation on a disposable approved repo. A demo is insufficient. No screen capture or telemetry. Keep consent separate, allow withdrawal and delete raw notes within 14 days of final follow-up or sooner on request. Required observation: Do not ingest logs. Stop observation, delete affected notes, report missing count without identity."
+    },
+    {
+      "incorrect_implementation": "Commit participant contact data",
+      "excluded_by_ids": [
+        "T-002",
+        "AC-004"
+      ],
+      "resolution": "Use the preceding guide. Record ten starts without coaching. Count first correct explanation by 300s, correct real handoffs without help and voluntary second use within seven days by one approved follow-up. Count a handoff success only if both switches work without a recap. Require at least 8/10 first successes, 7/10 real handoffs and 5/10 voluntary repeats to recommend broader testing. Never count silence as success. Record attrition separately. After the unaided exercise, ask which additional capability participants chose, what triggered discovery and whether any unwanted policy blocked work. Record optional uptake separately from success. Report top three observed friction points, participant counts and reproducible steps. Stop for privacy harm. These are proposed gates for a small convenience sample. Required observation: Exclude from successes. Show missingness and mark incomplete when fewer than ten eligible starts remain."
+    }
+  ],
+  "unresolved_blockers": []
+}

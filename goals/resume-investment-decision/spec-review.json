@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "c8d29fefd8ff453bca444dbde406fdcff62ca24f0b9cf1f86a9455502d95c2de",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:58+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Combine incompatible revisions",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Bind all input digests, candidate commits and dates. Reject incompatible builds unless the intervening diff is shown irrelevant by replay. Summarize correctness, p95, time, tokens, repeated work, retention and governance cost separately. A critical breach means stop. Missing or incompatible evidence means inconclusive. A valid missed trial or pilot threshold means narrow to the most frequent verified failure and repeat that study under a new protocol. Require the independent three-agent switch proof to pass first. Expand one capability only when trial, pilot and performance targets all pass and it addresses observed demand. Keep the single binary and local store as the default design. For each mapped component record retain, optional, simplify, investigate or defer with producer, consumer, measured benefit, cost and evidence limits. Check D versus C separately. If skills explain the gains, simplify the default workflow and investigate engine value in longer histories. Do not infer redundancy from coupled failures or an untested seam. Preserve safety invariants and supported interfaces. A separate product requires a separate decision. Keep receipt reuse a separate safety decision. Record owner, next review date and strongest contrary evidence. No automatic release, roadmap mutation or extension of the pause. Required observation: Recommend one bounded change with measurable acceptance and explicit maintainer approval."
+    },
+    {
+      "incorrect_implementation": "Use tool-call counts as a proxy for success",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Bind all input digests, candidate commits and dates. Reject incompatible builds unless the intervening diff is shown irrelevant by replay. Summarize correctness, p95, time, tokens, repeated work, retention and governance cost separately. A critical breach means stop. Missing or incompatible evidence means inconclusive. A valid missed trial or pilot threshold means narrow to the most frequent verified failure and repeat that study under a new protocol. Require the independent three-agent switch proof to pass first. Expand one capability only when trial, pilot and performance targets all pass and it addresses observed demand. Keep the single binary and local store as the default design. For each mapped component record retain, optional, simplify, investigate or defer with producer, consumer, measured benefit, cost and evidence limits. Check D versus C separately. If skills explain the gains, simplify the default workflow and investigate engine value in longer histories. Do not infer redundancy from coupled failures or an untested seam. Preserve safety invariants and supported interfaces. A separate product requires a separate decision. Keep receipt reuse a separate safety decision. Record owner, next review date and strongest contrary evidence. No automatic release, roadmap mutation or extension of the pause. Required observation: Narrow on regression. Inconclusive on missing live evidence. Never convert forecast into a published claim."
+    },
+    {
+      "incorrect_implementation": "Automatically lift the pause on favorable numbers",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Bind all input digests, candidate commits and dates. Reject incompatible builds unless the intervening diff is shown irrelevant by replay. Summarize correctness, p95, time, tokens, repeated work, retention and governance cost separately. A critical breach means stop. Missing or incompatible evidence means inconclusive. A valid missed trial or pilot threshold means narrow to the most frequent verified failure and repeat that study under a new protocol. Require the independent three-agent switch proof to pass first. Expand one capability only when trial, pilot and performance targets all pass and it addresses observed demand. Keep the single binary and local store as the default design. For each mapped component record retain, optional, simplify, investigate or defer with producer, consumer, measured benefit, cost and evidence limits. Check D versus C separately. If skills explain the gains, simplify the default workflow and investigate engine value in longer histories. Do not infer redundancy from coupled failures or an untested seam. Preserve safety invariants and supported interfaces. A separate product requires a separate decision. Keep receipt reuse a separate safety decision. Record owner, next review date and strongest contrary evidence. No automatic release, roadmap mutation or extension of the pause. Required observation: Narrow on regression. Inconclusive on missing live evidence. Never convert forecast into a published claim."
+    }
+  ],
+  "unresolved_blockers": []
+}

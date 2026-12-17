@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "ee50f015ca12c0e43baddee26f3d2f3ef52bf868b7f7808829d5dd04115b4a4a",
+  "reviewer": "Codex (author and planner, self-review only)",
+  "reviewed_at": "2026-12-17T20:22:58+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Infer learning from a receipt",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Inventory ingestion, shared store, lineage, recall, handoffs, rules and skills, goals, ownership, gates, evaluations, CLI, MCP, conversational aliases, registry and cloud bridge. For each row require id, role, producer path and symbol, input, output, consumer path and symbol, scope, default, disabled_behavior, cost_metric, quality_metric, evidence and status. Allowed roles are core, optional, delivery. Status is exercised, source_only, absent or unknown. Identify boundaries outside this checkout without importing sibling content. Trace a decision from an isolated session through recall and use, then a rejected or accepted change back to the next session. Cite an executable test or explicitly mark each missing link. A call graph alone cannot imply learning. Use one installation and one store. Never disable enforced policy or propose a split from feature count. Required observation: Trace the exact source, project-scoped record and consuming function. Mark exercised only with a repeatable test result."
+    },
+    {
+      "incorrect_implementation": "Count undocumented external paths as verified",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Inventory ingestion, shared store, lineage, recall, handoffs, rules and skills, goals, ownership, gates, evaluations, CLI, MCP, conversational aliases, registry and cloud bridge. For each row require id, role, producer path and symbol, input, output, consumer path and symbol, scope, default, disabled_behavior, cost_metric, quality_metric, evidence and status. Allowed roles are core, optional, delivery. Status is exercised, source_only, absent or unknown. Identify boundaries outside this checkout without importing sibling content. Trace a decision from an isolated session through recall and use, then a rejected or accepted change back to the next session. Cite an executable test or explicitly mark each missing link. A call graph alone cannot imply learning. Use one installation and one store. Never disable enforced policy or propose a split from feature count. Required observation: Mark the feedback edge absent or unknown. Do not infer learning from receipt creation."
+    },
+    {
+      "incorrect_implementation": "Leave a component without a named consumer",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Inventory ingestion, shared store, lineage, recall, handoffs, rules and skills, goals, ownership, gates, evaluations, CLI, MCP, conversational aliases, registry and cloud bridge. For each row require id, role, producer path and symbol, input, output, consumer path and symbol, scope, default, disabled_behavior, cost_metric, quality_metric, evidence and status. Allowed roles are core, optional, delivery. Status is exercised, source_only, absent or unknown. Identify boundaries outside this checkout without importing sibling content. Trace a decision from an isolated session through recall and use, then a rejected or accepted change back to the next session. Cite an executable test or explicitly mark each missing link. A call graph alone cannot imply learning. Use one installation and one store. Never disable enforced policy or propose a split from feature count. Required observation: Mark the feedback edge absent or unknown. Do not infer learning from receipt creation."
+    }
+  ],
+  "unresolved_blockers": []
+}

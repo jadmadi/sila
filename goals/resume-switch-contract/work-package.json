@@ -1,0 +1,356 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-switch-contract",
+  "revision": 1,
+  "purpose": "Claude starts a task, Codex changes the plan and OpenCode finishes from the updated evidence.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits.",
+    "Manual evidence only. A local UNMET_CAPABILITY is not success. Attach per-case human review with the exact observation and artifact digest."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Define the smallest useful handoff for participating agents",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-switch-freshness resume-trust-next. The CLI already records summary, decisions, open items and files. Auto-generated file counts cannot establish why work stopped. A session may be resumed through either CLI or MCP.  Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-switch-freshness/goal.md, goals/resume-trust-next/goal.md.",
+      "why": "Claude starts a task, Codex changes the plan and OpenCode finishes from the updated evidence.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "cmd/sila/handoff.go"
+        ],
+        "edit": [],
+        "create": [
+          "docs/resume-switch.md",
+          "evals/resume-switch.json"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "cmd/sila/handoff.go",
+          "symbol": "runHandoff",
+          "excerpt": "func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisions, files string, jsonOut, verbose bool, args []string) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Use the existing agent-issued sila handoff command with summary, --decisions, --open, --files, --agent and --session. Never require the developer to author a summary. Freeze a synthetic local parser repo with one failing test, a rejected workaround and a deliberate uncommitted edit. Capture intent, current branch and HEAD, changed paths, latest test command and actual exit, decision with reason, failed approach, outstanding action and blocker using those fields. Have the receiver read prime or prime_context and check evidence against Git before acting. Explicitly claim then resolve only the consumed ID after verifying progress, issue a successor before ending the session and preserve prior history. Treat a missing close as incomplete and inspect Git rather than invent a pass. Use no cloud, goal registration or mandatory governance. Document the exact reproduction commands, field mapping and recovery steps.",
+          "rationale": "Claude starts a task, Codex changes the plan and OpenCode finishes from the updated evidence.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Freeze the input list and decision rule before inspecting results. Record missing inputs separately.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Use the existing agent-issued sila handoff command with summary, --decisions, --open, --files, --agent and --session. Never require the developer to author a summary. Freeze a synthetic local parser repo with one failing test, a rejected workaround and a deliberate uncommitted edit. Capture intent, current branch and HEAD, changed paths, latest test command and actual exit, decision with reason, failed approach, outstanding action and blocker using those fields. Have the receiver read prime or prime_context and check evidence against Git before acting. Explicitly claim then resolve only the consumed ID after verifying progress, issue a successor before ending the session and preserve prior history. Treat a missing close as incomplete and inspect Git rather than invent a pass. Use no cloud, goal registration or mandatory governance. Document the exact reproduction commands, field mapping and recovery steps.",
+          "expected": "OpenCode sees run complete suite, the leading-zero constraint and new result. The previous failing test is historical. The developer supplies only Continue.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "Review docs/resume-switch.md, evals/resume-switch.json against the dated evidence for this task. Run test -s docs/resume-switch.md \u0026\u0026 test -s evals/resume-switch.json before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "OpenCode sees run complete suite, the leading-zero constraint and new result. The previous failing test is historical. The developer supplies only Continue.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "Review docs/resume-switch.md, evals/resume-switch.json against the dated evidence for this task. Run test -s docs/resume-switch.md \u0026\u0026 test -s evals/resume-switch.json before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "Return an explicit verification step grounded in current files. Never infer completion, replay an obsolete command as current or ask for a full recap.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisions, files string, jsonOut, verbose bool, args []string) {",
+        "Use the existing agent-issued sila handoff command with summary, --decisions, --open, --files, --agent and --session. Never require the developer to author a summary. Freeze a synthetic local parser repo with one failing test, a rejected workaround and a deliberate uncommitted edit. Capture intent, current branch and HEAD, changed paths, latest test command and actual exit, decision with reason, failed approach, outstanding action and blocker using those fields. Have the receiver read prime or prime_context and check evidence against Git before acting. Explicitly claim then resolve only the consumed ID after verifying progress, issue a successor before ending the session and preserve prior history. Treat a missing close as incomplete and inspect Git rather than invent a pass. Use no cloud, goal registration or mandatory governance. Document the exact reproduction commands, field mapping and recovery steps."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits.",
+        "Manual evidence only. A local UNMET_CAPABILITY is not success. Attach per-case human review with the exact observation and artifact digest."
+      ],
+      "examples": [
+        {
+          "input": "Claude records preserve leading zeros and failing test TestCode. Codex fixes parsing, records TestCode now passes and asks to run the complete suite.",
+          "output": "OpenCode sees run complete suite, the leading-zero constraint and new result. The previous failing test is historical. The developer supplies only Continue.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Kill Codex before recording progress, remove cited file, change branch or invalidate the checkout",
+          "output": "Return an explicit verification step grounded in current files. Never infer completion, replay an obsolete command as current or ask for a full recap.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-001",
+              "expected": "OpenCode sees run complete suite, the leading-zero constraint and new result. The previous failing test is historical. The developer supplies only Continue."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-002",
+              "expected": "Return an explicit verification step grounded in current files. Never infer completion, replay an obsolete command as current or ask for a full recap."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    },
+    {
+      "id": "T-002",
+      "title": "Run isolated CLI and MCP round trips across fresh processes",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-switch-freshness resume-trust-next. The CLI already records summary, decisions, open items and files. Auto-generated file counts cannot establish why work stopped. A session may be resumed through either CLI or MCP. Read also internal/mcp/handlers_project.go internal/store/handoffs.go After T-001 verify its result: OpenCode sees run complete suite, the leading-zero constraint and new result. The previous failing test is historical. The developer supplies only Continue. Read predecessor outputs: docs/resume-switch.md, evals/resume-switch.json. Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-switch-freshness/goal.md, goals/resume-trust-next/goal.md.",
+      "why": "Claude starts a task, Codex changes the plan and OpenCode finishes from the updated evidence.",
+      "depends_on": [
+        "T-001"
+      ],
+      "files": {
+        "read": [
+          "cmd/sila/hook_session.go",
+          "internal/mcp/handlers_project.go",
+          "internal/store/handoffs.go"
+        ],
+        "edit": [],
+        "create": [
+          "cmd/sila/resume_switch_test.go",
+          "cmd/sila/resume_switch_fixture_test.go"
+        ],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "cmd/sila/hook_session.go",
+          "symbol": "runHookSessionStart",
+          "excerpt": "func runHookSessionStart(ui render.UI, st *store.Store, project, cwd, sessionID, harnessAgent string, budget int, jsonOut bool) (receipt loaders.PrimeReceipt) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-002",
+          "chosen": "Use the frozen parser scenario from T-001. Build a candidate into t.TempDir. Launch three processes with separate homes, session IDs and transcripts sharing only the approved repository and one temporary Sila database. Exercise CLI handoff to MCP prime_context to CLI prime and reverse the transports. Assert exact latest record, reason, uncommitted diff, failed attempt, command result and remaining action. Repeat close twice then switch in under an hour. Confirm source logs unchanged, no foreign canary in any payload and no duplicate actionable instruction. Include a closed final record and verify a fourth read has no remaining task. These are deterministic transport tests only.",
+          "rationale": "Claude starts a task, Codex changes the plan and OpenCode finishes from the updated evidence.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Write the two named regression tests before changing behavior. Reproduce the adverse case.",
+          "expected": "Record baseline for AC-003, AC-004",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Use the frozen parser scenario from T-001. Build a candidate into t.TempDir. Launch three processes with separate homes, session IDs and transcripts sharing only the approved repository and one temporary Sila database. Exercise CLI handoff to MCP prime_context to CLI prime and reverse the transports. Assert exact latest record, reason, uncommitted diff, failed attempt, command result and remaining action. Repeat close twice then switch in under an hour. Confirm source logs unchanged, no foreign canary in any payload and no duplicate actionable instruction. Include a closed final record and verify a fourth read has no remaining task. These are deterministic transport tests only.",
+          "expected": "Both receivers recover the correct instruction and evidence. Final test succeeds, the inspected diff preserves unrelated work and no action remains.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "go test -count=1 -v -run ^TestResumeRoundTrip$ ./cmd/sila (exit 0, named PASS required)",
+          "expected": "Both receivers recover the correct instruction and evidence. Final test succeeds, the inspected diff preserves unrelated work and no action remains.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "go test -count=1 -v -run ^TestResumeRoundTripReject$ ./cmd/sila (exit 0, named PASS required)",
+          "expected": "Never expose unrelated context or present stale work as actionable. Preserve uncommitted files and identify unknown results explicitly.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func runHookSessionStart(ui render.UI, st *store.Store, project, cwd, sessionID, harnessAgent string, budget int, jsonOut bool) (receipt loaders.PrimeReceipt) {",
+        "Use the frozen parser scenario from T-001. Build a candidate into t.TempDir. Launch three processes with separate homes, session IDs and transcripts sharing only the approved repository and one temporary Sila database. Exercise CLI handoff to MCP prime_context to CLI prime and reverse the transports. Assert exact latest record, reason, uncommitted diff, failed attempt, command result and remaining action. Repeat close twice then switch in under an hour. Confirm source logs unchanged, no foreign canary in any payload and no duplicate actionable instruction. Include a closed final record and verify a fourth read has no remaining task. These are deterministic transport tests only.",
+        "Predecessor contract: Use the existing agent-issued sila handoff command with summary, --decisions, --open, --files, --agent and --session. Never require the developer to author a summary. Freeze a synthetic local parser repo with one failing test, a rejected workaround and a deliberate uncommitted edit. Capture intent, current branch and HEAD, changed paths, latest test command and actual exit, decision with reason, failed approach, outstanding action and blocker using those fields. Have the receiver read prime or prime_context and check evidence against Git before acting. Explicitly claim then resolve only the consumed ID after verifying progress, issue a successor before ending the session and preserve prior history. Treat a missing close as incomplete and inspect Git rather than invent a pass. Use no cloud, goal registration or mandatory governance. Document the exact reproduction commands, field mapping and recovery steps."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits."
+      ],
+      "examples": [
+        {
+          "input": "Two successive switches with only Continue as user input",
+          "output": "Both receivers recover the correct instruction and evidence. Final test succeeds, the inspected diff preserves unrelated work and no action remains.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "Inject wrong-project canary, stale branch, superseded decision, crash before close and duplicate hook delivery",
+          "output": "Never expose unrelated context or present stale work as actionable. Preserve uncommitted files and identify unknown results explicitly.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-003",
+        "AC-004"
+      ],
+      "checks": [
+        {
+          "id": "C-003",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeRoundTrip$",
+            "./cmd/sila"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "sila/TestResumeRoundTrip",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        },
+        {
+          "id": "C-004",
+          "executable": "go",
+          "args": [
+            "test",
+            "-count=1",
+            "-v",
+            "-run",
+            "^TestResumeRoundTripReject$",
+            "./cmd/sila"
+          ],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "integration",
+          "assertions": [
+            {
+              "kind": "go_test_pass",
+              "target": "sila/TestResumeRoundTripReject",
+              "expected": true
+            }
+          ],
+          "capability": "local",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Define the smallest useful handoff for participating agents",
+      "given": "Claude records preserve leading zeros and failing test TestCode. Codex fixes parsing, records TestCode now passes and asks to run the complete suite.",
+      "action": "Review docs/resume-switch.md, evals/resume-switch.json against the dated evidence for this task. Run test -s docs/resume-switch.md \u0026\u0026 test -s evals/resume-switch.json before inspection",
+      "expected": "OpenCode sees run complete suite, the leading-zero constraint and new result. The previous failing test is historical. The developer supplies only Continue.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Define the smallest useful handoff for participating agents under adverse conditions",
+      "given": "Kill Codex before recording progress, remove cited file, change branch or invalidate the checkout",
+      "action": "Review docs/resume-switch.md, evals/resume-switch.json against the dated evidence for this task. Run test -s docs/resume-switch.md \u0026\u0026 test -s evals/resume-switch.json before inspection",
+      "expected": "Return an explicit verification step grounded in current files. Never infer completion, replay an obsolete command as current or ask for a full recap.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    },
+    {
+      "id": "AC-003",
+      "requirement": "Run isolated CLI and MCP round trips across fresh processes",
+      "given": "Two successive switches with only Continue as user input",
+      "action": "go test -count=1 -v -run ^TestResumeRoundTrip$ ./cmd/sila",
+      "expected": "Both receivers recover the correct instruction and evidence. Final test succeeds, the inspected diff preserves unrelated work and no action remains.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-003"
+      ]
+    },
+    {
+      "id": "AC-004",
+      "requirement": "Run isolated CLI and MCP round trips across fresh processes under adverse conditions",
+      "given": "Inject wrong-project canary, stale branch, superseded decision, crash before close and duplicate hook delivery",
+      "action": "go test -count=1 -v -run ^TestResumeRoundTripReject$ ./cmd/sila",
+      "expected": "Never expose unrelated context or present stale work as actionable. Preserve uncommitted files and identify unknown results explicitly.",
+      "required_scope": "integration",
+      "mandatory": true,
+      "check_ids": [
+        "C-004"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}
