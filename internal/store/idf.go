@@ -102,7 +102,7 @@ func (s *Store) DocumentFrequency(projectID, term string) (int, error) {
 	}
 	dfCache.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), idfQueryTimeout)
 	defer cancel()
 	ftsQuery := FormatFTS5Query(term)
 	if ftsQuery == "" {

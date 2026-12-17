@@ -7,6 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+- CI race flake: tag the document-frequency query timeout for `-race` builds (20ms production, 5s race) and raise the race `EvaluateOOD` budget to 60s so parallel package tests under `-race` do not trip the production fail-open guards and flake OOD fixture classification (`internal/store/idf.go`, `internal/store/idf_timeout_default.go`, `internal/store/idf_timeout_race.go`, `internal/dream/ood_budget_race.go`).
+
 ## [1.2.3] - 2026-12-14
 
 ### Added
