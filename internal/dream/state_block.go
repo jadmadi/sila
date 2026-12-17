@@ -130,7 +130,7 @@ func stateSections(in StateBlockInput) map[string]string {
 			sections["delta"] = line
 		}
 	}
-	next := nextAction(in.Cards, in.Facts)
+	next := nextAction(in.Cards, in.Facts, in.Now)
 	if next != "" {
 		sections["next"] = "- Next: " + clipRunes(next, 120) + "\n"
 	}
@@ -179,9 +179,12 @@ func newestCard(cards []store.SessionCard) *store.SessionCard {
 	return &newest
 }
 
-func nextAction(cards []store.SessionCard, facts []store.Fact) string {
+func nextAction(cards []store.SessionCard, facts []store.Fact, now time.Time) string {
 	if card := newestCard(cards); card != nil && card.NextAction.Text != "" && card.NextAction.Text != "none" {
-		return redactCardText(card.NextAction.Text, "")
+		staleCard := !now.IsZero() && !card.CreatedAt.IsZero() && now.Sub(card.CreatedAt) > store.DefaultHandoffTTL
+		if !staleCard {
+			return redactCardText(card.NextAction.Text, "")
+		}
 	}
 	sorted := sortedFacts(facts)
 	for _, f := range sorted {
@@ -368,13 +371,9 @@ func LoadStateBlock(ctx context.Context, st *store.Store, projectID, projectDir 
 	var goalList []goals.Goal
 	ready := 0
 	if projectDir != "" {
-		if audit, err := goals.ScanGoals(projectDir); err == nil && audit != nil {
+		if audit, err := goals.ScanGoalsReadOnly(projectDir); err == nil && audit != nil {
 			goalList = audit.Goals
-			for _, g := range goalList {
-				if isReadyGoal(g) {
-					ready++
-				}
-			}
+			ready = audit.ReadyCount
 		}
 	}
 
@@ -398,8 +397,5 @@ func LoadStateBlock(ctx context.Context, st *store.Store, projectID, projectDir 
 }
 
 func isReadyGoal(g goals.Goal) bool {
-	if strings.ToLower(g.Status) != "pending" {
-		return false
-	}
-	return g.Independent && !g.Blocked
+	return strings.ToLower(g.Status) == "pending" && !g.Blocked
 }

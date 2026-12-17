@@ -44,6 +44,7 @@ type PrimeOptions struct {
 	CodebaseMapChars   int                  `json:"codebase_map_chars,omitempty"`
 	Context            *RecallContext       `json:"context,omitempty"`
 	IncludeArchived    bool                 `json:"include_archived,omitempty"`
+	IncludeStale       bool                 `json:"include_stale,omitempty"`
 }
 
 // RecallContext scopes ranking to the task at hand. Paths are
@@ -108,6 +109,8 @@ type PrimeSummary struct {
 	ProjectDir          string                      `json:"project_dir,omitempty"`
 	Git                 GitContext                  `json:"git"`
 	ActiveHandoff       *store.Handoff              `json:"active_handoff,omitempty"`
+	StaleHandoff        *store.Handoff              `json:"stale_handoff,omitempty"`
+	StaleHandoffIgnored bool                        `json:"stale_handoff_ignored,omitempty"`
 	ActiveGoal          *goals.Goal                 `json:"active_goal,omitempty"`
 	ActiveContract      *goals.VerificationContract `json:"active_contract,omitempty"`
 	CompletedGoals      []goals.Goal                `json:"completed_goals,omitempty"`

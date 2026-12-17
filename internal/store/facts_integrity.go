@@ -113,12 +113,17 @@ type VerifyFirstDivergence struct {
 
 // FileGroundingSummary reports on-disk file reference existence for a project's facts.
 type FileGroundingSummary struct {
-	ProjectID      string   `json:"project_id,omitempty"`
-	ProjectDir     string   `json:"project_dir,omitempty"`
-	FactsWithFiles int      `json:"facts_with_files"`
-	GroundedFacts  int      `json:"grounded_facts"`
-	StaleFacts     int      `json:"stale_facts"`
-	MissingFiles   []string `json:"missing_files,omitempty"`
+	ProjectID              string   `json:"project_id,omitempty"`
+	ProjectDir             string   `json:"project_dir,omitempty"`
+	FactsWithFiles         int      `json:"facts_with_files"`
+	GroundedFacts          int      `json:"grounded_facts"`
+	StaleFacts             int      `json:"stale_facts"`
+	MissingFiles           []string `json:"missing_files,omitempty"`
+	ActiveFactsWithFiles   int      `json:"active_facts_with_files,omitempty"`
+	ActiveGroundedFacts    int      `json:"active_grounded_facts,omitempty"`
+	ActiveMissingFiles     []string `json:"active_missing_files,omitempty"`
+	ArchivedFactsWithFiles int      `json:"archived_facts_with_files,omitempty"`
+	ArchivedMissingFiles   []string `json:"archived_missing_files,omitempty"`
 }
 
 // ChainAuditResult represents the verification report of the hash-chained fact ledger.
@@ -554,7 +559,40 @@ func (s *Store) QuarantineCorruptFacts(projectSel string, dryRun bool) (*Quarant
 	return report, nil
 }
 
-// AuditFileGrounding checks whether referenced repo_files exist on disk for the selected project.
+// isHistoricalFactStatus reports whether a fact status marks it as historical/non-active.
+func isHistoricalFactStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "archived", "superseded", "retired", "retracted", "stale", "rejected":
+		return true
+	default:
+		return false
+	}
+}
+
+// isArchivedGoalRefPath reports whether a missing goals/<slug>/... path points
+// to a goal that was moved under goals/.archive/<slug>.
+func isArchivedGoalRefPath(projDir, rf string) bool {
+	norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rf)), "./")
+	if !strings.HasPrefix(norm, "goals/") || strings.HasPrefix(norm, "goals/.archive/") {
+		return false
+	}
+	rest := strings.TrimPrefix(norm, "goals/")
+	slug := rest
+	if idx := strings.Index(rest, "/"); idx > 0 {
+		slug = rest[:idx]
+	}
+	if slug == "" || slug == "." || slug == ".." {
+		return false
+	}
+	archivedDir := filepath.Join(projDir, "goals", ".archive", slug)
+	if fi, err := os.Stat(archivedDir); err == nil && fi.IsDir() {
+		return true
+	}
+	return false
+}
+
+// AuditFileGrounding checks whether referenced repo_files exist on disk for the selected project,
+// separating active grounding from archived/historical references.
 func (s *Store) AuditFileGrounding(projectSel, fallbackDir string) *FileGroundingSummary {
 	p, err := s.ResolveScope(projectSel, fallbackDir)
 	projID := p.ID
@@ -580,30 +618,65 @@ func (s *Store) AuditFileGrounding(projectSel, fallbackDir string) *FileGroundin
 	if err != nil {
 		return nil
 	}
+	nonCurrent, _ := s.NonCurrentMemoryFactIDs()
+	_, currentBranch := DetectGitHeadBranch(projDir)
+
 	summary := &FileGroundingSummary{
 		ProjectID:  projID,
 		ProjectDir: projDir,
 	}
 	seenMissing := make(map[string]bool)
+	seenActiveMissing := make(map[string]bool)
+	seenArchivedMissing := make(map[string]bool)
 	for _, f := range facts {
 		if len(f.RepoFiles) == 0 {
 			continue
 		}
 		summary.FactsWithFiles++
+		archivedFact := nonCurrent[f.ID] || f.CompactedAt != "" || isHistoricalFactStatus(f.ReviewStatus) || (currentBranch != "" && f.Branch != "" && f.Branch != currentBranch)
+
 		existCount := 0
+		archivedRefCount := 0
+		activeMissingForFact := 0
 		for _, rf := range f.RepoFiles {
 			full := filepath.Join(projDir, rf)
 			if fi, statErr := os.Stat(full); statErr == nil && !fi.IsDir() {
 				existCount++
-			} else if !seenMissing[rf] {
+				continue
+			}
+			if !seenMissing[rf] {
 				seenMissing[rf] = true
 				summary.MissingFiles = append(summary.MissingFiles, rf)
 			}
+			if archivedFact || isArchivedGoalRefPath(projDir, rf) {
+				archivedRefCount++
+				if !seenArchivedMissing[rf] {
+					seenArchivedMissing[rf] = true
+					summary.ArchivedMissingFiles = append(summary.ArchivedMissingFiles, rf)
+				}
+			} else {
+				activeMissingForFact++
+				if !seenActiveMissing[rf] {
+					seenActiveMissing[rf] = true
+					summary.ActiveMissingFiles = append(summary.ActiveMissingFiles, rf)
+				}
+			}
 		}
-		if float64(existCount)/float64(len(f.RepoFiles)) >= 0.5 {
+
+		isGrounded := float64(existCount)/float64(len(f.RepoFiles)) >= 0.5
+		if isGrounded {
 			summary.GroundedFacts++
 		} else {
 			summary.StaleFacts++
+		}
+
+		if archivedFact || (existCount == 0 && archivedRefCount == len(f.RepoFiles)) {
+			summary.ArchivedFactsWithFiles++
+		} else {
+			summary.ActiveFactsWithFiles++
+			if activeMissingForFact == 0 || isGrounded {
+				summary.ActiveGroundedFacts++
+			}
 		}
 	}
 	return summary

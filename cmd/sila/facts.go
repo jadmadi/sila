@@ -255,20 +255,41 @@ func runFactsVerify(ui render.UI, st *store.Store, project string, jsonOut, verb
 	}
 
 	if res.Grounding != nil && res.Grounding.FactsWithFiles > 0 {
-		if len(res.Grounding.MissingFiles) == 0 {
-			fmt.Fprintf(os.Stdout, "  Grounding:  %s %d/%d file-referenced fact(s) verified on disk (%s)\n",
-				ui.Green("✔"), res.Grounding.GroundedFacts, res.Grounding.FactsWithFiles, res.Grounding.ProjectID)
-		} else {
-			missing := res.Grounding.MissingFiles
-			shown := missing
-			more := ""
-			if !verbose && len(shown) > 5 {
-				shown = shown[:5]
-				more = fmt.Sprintf(", … %d more (use --verbose to list all)", len(missing)-5)
+		g := res.Grounding
+		activeTotal := g.ActiveFactsWithFiles
+		activeGrounded := g.ActiveGroundedFacts
+		if activeTotal == 0 && g.ArchivedFactsWithFiles == 0 {
+			activeTotal = g.FactsWithFiles
+			activeGrounded = g.GroundedFacts
+		}
+		activeMissing := g.ActiveMissingFiles
+		archivedMissing := g.ArchivedMissingFiles
+		if len(activeMissing) == 0 && len(archivedMissing) == 0 && len(g.MissingFiles) > 0 {
+			activeMissing = g.MissingFiles
+		}
+
+		switch {
+		case len(activeMissing) == 0 && len(archivedMissing) == 0:
+			fmt.Fprintf(os.Stdout, "  Grounding:  %s active %d/%d file-referenced fact(s) verified on disk (%s)\n",
+				ui.Green("✔"), activeGrounded, activeTotal, g.ProjectID)
+		case len(activeMissing) == 0:
+			fmt.Fprintf(os.Stdout, "  Grounding:  %s active %d/%d grounded; archived/historical refs: %d (pass --verbose to list)\n",
+				ui.Green("✔"), activeGrounded, activeTotal, len(archivedMissing))
+		default:
+			archPart := ""
+			if len(archivedMissing) > 0 {
+				archPart = fmt.Sprintf("; archived/historical refs: %d", len(archivedMissing))
 			}
-			fmt.Fprintf(os.Stdout, "  Grounding:  %s %d/%d file-referenced fact(s) grounded; %d missing file(s) on disk: %s%s (run `sila dream --reconcile`)\n",
-				ui.Yellow("▲"), res.Grounding.GroundedFacts, res.Grounding.FactsWithFiles,
-				len(missing), strings.Join(shown, ", "), more)
+			fmt.Fprintf(os.Stdout, "  Grounding:  %s active %d/%d grounded (%d missing active ref(s)%s; pass --verbose to list or run `sila dream --reconcile`)\n",
+				ui.Yellow("▲"), activeGrounded, activeTotal, len(activeMissing), archPart)
+		}
+		if verbose {
+			if len(activeMissing) > 0 {
+				fmt.Fprintf(os.Stdout, "    Active missing (%d):   %s\n", len(activeMissing), strings.Join(activeMissing, ", "))
+			}
+			if len(archivedMissing) > 0 {
+				fmt.Fprintf(os.Stdout, "    Archived refs (%d):    %s\n", len(archivedMissing), strings.Join(archivedMissing, ", "))
+			}
 		}
 	}
 

@@ -10,10 +10,33 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"uuid"
 )
+
+var claimHeartbeatLiveness atomic.Bool
+
+// SetClaimHeartbeatLiveness configures whether newly created/refreshed claims
+// in this process use heartbeat-only liveness instead of recording os.Getppid().
+// One-shot CLI invocations enable this so ephemeral shell wrapper PIDs never
+// cause false dead-process stale warnings 15 minutes after claiming a goal.
+// Returns the previous setting for test restoration.
+func SetClaimHeartbeatLiveness(enabled bool) bool {
+	return claimHeartbeatLiveness.Swap(enabled)
+}
+
+func claimOwnerPID() (int, string) {
+	if claimHeartbeatLiveness.Load() {
+		return 0, "heartbeat"
+	}
+	pid := os.Getppid()
+	if pid <= 1 {
+		pid = os.Getpid()
+	}
+	return pid, ""
+}
 
 // Default timeouts and thresholds for claim locking and staleness heuristics.
 const (
@@ -34,6 +57,7 @@ type GoalClaim struct {
 	UpdatedAt           time.Time `json:"updated_at"`
 	Hostname            string    `json:"hostname,omitempty"`
 	PID                 int       `json:"pid,omitempty"`
+	LivenessMode        string    `json:"liveness_mode,omitempty"` // "heartbeat" for CLI/session claims; ""/"process" for long-lived processes
 	SessionID           string    `json:"session_id,omitempty"`
 	WorktreePath        string    `json:"worktree_path,omitempty"`
 	Status              string    `json:"status,omitempty"`         // "in_progress", "evaluating", "blocked"
@@ -150,13 +174,13 @@ func (c *GoalClaim) CheckStale() (bool, string, time.Duration) {
 
 	currHost, _ := os.Hostname()
 	isLocalHost := c.Hostname == "" || c.Hostname == currHost
+	heartbeatOnly := strings.EqualFold(strings.TrimSpace(c.LivenessMode), "heartbeat") || strings.TrimSpace(c.SessionID) != ""
 
-	// Tier 1: Local PID liveness with a 15-minute claim grace period.
-	// If the recorded process has exited, allow a grace window (15m) from the last
-	// heartbeat/claim update before declaring the claim dead/stale. This avoids
-	// false-positives when CLI commands exit immediately after claim/report.
+	// Tier 1: Local PID liveness for process-bound claims (skipped for
+	// heartbeat-mode CLI claims and session-bound claims whose originating
+	// shell wrapper exits immediately after running `sila goals claim`).
 	const DeadPIDGracePeriod = 15 * time.Minute
-	if isLocalHost && c.PID > 0 {
+	if !heartbeatOnly && isLocalHost && c.PID > 0 {
 		if !isProcessAlive(c.PID) {
 			if !tRef.IsZero() && time.Since(tRef) > DeadPIDGracePeriod {
 				c.Stale = true

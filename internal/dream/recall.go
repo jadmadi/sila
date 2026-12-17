@@ -191,11 +191,31 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 		}
 		return tools[0]
 	}
-	currentHEAD, _ := store.DetectGitHeadBranch(opts.ProjectDir)
+	currentHEAD, currentBranch := store.DetectGitHeadBranch(opts.ProjectDir)
 	if ctx != nil && ctx.Head != "" {
 		currentHEAD = ctx.Head
 	}
-	const recallStalePenalty = 150.0
+	if ctx != nil && ctx.Branch != "" {
+		currentBranch = ctx.Branch
+	}
+	const (
+		recallStalePenalty = 600.0
+		recallBranchBoost  = 35.0
+		recallHeadBoost    = 25.0
+	)
+	freshGitBoost := func(branch, head string, stale bool) float64 {
+		if stale {
+			return 0
+		}
+		b := 0.0
+		if currentBranch != "" && branch != "" && branch == currentBranch {
+			b += recallBranchBoost
+		}
+		if currentHEAD != "" && head != "" && store.SameCommitPrefix(head, currentHEAD) {
+			b += recallHeadBoost
+		}
+		return b
+	}
 
 	// Tier 1: deliberate solution lessons (project-scoped when scopeProject != "").
 	if lessons, err := st.LessonFacts(scopeProject, 200); err == nil {
@@ -228,7 +248,7 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			seen[l.ID] = true
 			grounded := l.FileRefsExist || l.Verified
 			recencyBoost, isRecent := recallRecencyScore(l.FirstSeen, now)
-			finalScore := boost(l.ProjectID, recallLessonBase+float64(score)) + recencyBoost
+			finalScore := boost(l.ProjectID, recallLessonBase+float64(score)) + recencyBoost + freshGitBoost(l.Branch, l.HeadSHA, stale)
 			if grounded && !stale {
 				finalScore += recallVerifiedBoost
 			}
@@ -296,7 +316,7 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			seen[c.ID] = true
 			grounded := c.FileRefsExist || c.Verified
 			recencyBoost, isRecent := recallRecencyScore(c.FirstSeen, now)
-			finalScore := boost(c.ProjectID, recallLessonBase+float64(score)) + recencyBoost
+			finalScore := boost(c.ProjectID, recallLessonBase+float64(score)) + recencyBoost + freshGitBoost(c.Branch, c.HeadSHA, stale)
 			if grounded && !stale {
 				finalScore += recallVerifiedBoost
 			}
@@ -364,7 +384,7 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			}
 			grounded := f.FileRefsExist || f.Verified
 			recencyBoost, isRecent := recallRecencyScore(f.FirstSeen, now)
-			finalScore := recallFactBase + float64(match) + projectBoost + recencyBoost
+			finalScore := recallFactBase + float64(match) + projectBoost + recencyBoost + freshGitBoost(f.Branch, f.HeadSHA, stale)
 			if grounded && !stale {
 				finalScore += recallVerifiedBoost
 			}

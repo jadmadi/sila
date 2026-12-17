@@ -248,6 +248,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 			DisableCodebaseMap: *rf.noMapFlag,
 			CodebaseMapChars:   *rf.mapCharsFlag,
 			IncludeArchived:    *rf.includeArchivedFlag,
+			IncludeStale:       *rf.staleOnly || *rf.allGoalsFlag,
 		})
 	case "preflight":
 		runPreflight(ui, *rf.dbPath, effProject, fs.Args(), *rf.jsonOut)

@@ -8,11 +8,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
-- `goals create` preview & sub-verb help (`#37`, `#39`): add `--dry-run` planning (`--json` returns planned files and contents without writing, exiting non-zero on validation errors), dedicated `sila goals create --help` and `sila goals certify --help` surfaces, and explicit `--reviewer=<name>` / `--self-certify --reason="..."` certification flags (`internal/goals/create_plan.go`, `cmd/sila/usage_goals_sub.go`, `cmd/sila/goals_create_update.go`, `cmd/sila/goals_ops.go`).
+- `goals create` preview & sub-verb help (`#37`, `#39`): add `--dry-run` planning (`--json`), dedicated `sila goals create|certify --help`, and explicit `--reviewer` / `--self-certify --reason` flags (`internal/goals/create_plan.go`, `cmd/sila/usage_goals_sub.go`, `cmd/sila/goals_ops.go`).
 
 ### Fixed
-- Goal create/certify guards (`#37`, `#38`, `#42`): include required `--files`/`--touch` in goals help, emit warnings + `requested_slug`/`slug_normalized` whenever slugs are normalized, and enforce producer independence even when `--agent` is omitted or generic (`internal/goals/goals.go`, `internal/goals/certify_commit.go`, `internal/goals/certify.go`, `cmd/sila/usage_ops.go`).
-- CI race flake: tag the document-frequency query timeout for `-race` builds (20ms production, 5s race) and raise the race `EvaluateOOD` budget to 60s so parallel package tests under `-race` do not trip the production fail-open guards and flake OOD fixture classification (`internal/store/idf.go`, `internal/store/idf_timeout_default.go`, `internal/store/idf_timeout_race.go`, `internal/dream/ood_budget_race.go`).
+- Stale context & readiness parity (`#43`): hide stale/off-branch handoffs from `sila prime` and session-start briefs by default (`--stale` to inspect), add a fresh-workspace hint, unify `prime` readiness with `goals.ReadyCount` (skip >24h card next actions), use heartbeat liveness for CLI/session claims, separate active vs. archived/off-branch refs in `sila facts verify` (`--verbose` lists paths), and demote stale hits in `sila recall` (`internal/dream/`, `internal/goals/claim.go`, `internal/store/facts_integrity.go`, `cmd/sila/facts.go`, `cmd/sila/prime.go`).
+- Goal create/certify guards (`#37`, `#38`, `#42`): document `--files`/`--touch` in goals help, report normalized slugs (`requested_slug`/`slug_normalized`), and enforce producer independence when `--agent` is omitted or generic (`internal/goals/`, `cmd/sila/usage_ops.go`).
+- CI race flake: tag document-frequency query timeout for `-race` builds (20ms prod, 5s race) and raise race `EvaluateOOD` budget to 60s (`internal/store/idf.go`, `internal/dream/ood_budget_race.go`).
 
 ## [1.2.3] - 2026-12-14
 

@@ -41,7 +41,7 @@ func TestPrimeContextWithHandoffAndFacts(t *testing.T) {
 		Summary:   "Refactored token refresh mechanism",
 		OpenItems: []string{"- [ ] Add unit tests for edge cases"},
 		Decisions: []string{"Token TTL = 15m"},
-		CreatedAt: "2026-08-15T12:00:00Z",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		Status:    "open",
 	})
 	if err != nil {
@@ -347,7 +347,7 @@ func TestBuildPrimeBriefCustomIDDiffersFromBasename(t *testing.T) {
 		Agent:     "antigravity",
 		Summary:   "Continuity handoff for custom-proj-id",
 		Status:    "open",
-		CreatedAt: "2026-09-24T12:00:00Z",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +562,7 @@ func TestPrimeSerializedBudgetAndProjections(t *testing.T) {
 		OpenItems: openItems,
 		Decisions: decisions,
 		RepoFiles: []string{"cmd/sila/main.go", "internal/dream/prime.go"},
-		CreatedAt: "2026-10-02T12:00:00Z",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		Status:    "open",
 	})
 	if err != nil {
@@ -894,19 +894,43 @@ func TestPrimeHandoffExistingDirAndStaleBehindHEAD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrimeContext: %v", err)
 	}
-	if brief.ActiveHandoff == nil {
-		t.Fatal("expected active handoff")
+	// Default prime suppresses stale handoffs from ActiveHandoff so agents do not follow expired work.
+	if brief.ActiveHandoff != nil {
+		t.Fatalf("expected stale handoff to be suppressed from ActiveHandoff by default, got %+v", brief.ActiveHandoff)
+	}
+	if !brief.StaleHandoffIgnored || brief.StaleHandoff == nil || !brief.StaleHandoff.Stale {
+		t.Fatalf("expected StaleHandoffIgnored=true with StaleHandoff metadata, got ignored=%v stale=%+v", brief.StaleHandoffIgnored, brief.StaleHandoff)
 	}
 	// AC-F6-a: a handoff whose referenced path (.sila/) exists is not listed as missing.
-	if !brief.ActiveHandoff.FileRefsExist {
+	if !brief.StaleHandoff.FileRefsExist {
 		t.Fatalf("expected FileRefsExist=true when .sila/ exists on disk")
 	}
-	if strings.Contains(brief.Markdown, "unverified or missing on disk") {
-		t.Fatalf("expected existing .sila/ not to be listed as missing:\n%s", brief.Markdown)
+	if strings.Contains(brief.Markdown, "**Active Session Handoff") {
+		t.Fatalf("stale handoff must not be foregrounded as Active Session Handoff:\n%s", brief.Markdown)
 	}
-	// AC-F6-b: a handoff behind HEAD carries an explicit stale marker.
-	if !brief.ActiveHandoff.Stale || !strings.Contains(brief.Markdown, "[STALE:") {
-		t.Fatalf("expected handoff behind HEAD to carry [STALE: ...] marker, got:\n%s", brief.Markdown)
+	if !strings.Contains(brief.Markdown, "[STALE:") || !strings.Contains(brief.Markdown, "sila prime --stale") {
+		t.Fatalf("expected compact stale-handoff ignored notice in Markdown, got:\n%s", brief.Markdown)
+	}
+
+	// Explicit --stale opt-in exposes the stale handoff for inspection.
+	withStale, err := BuildPrimeBriefWithOptions(st, PrimeOptions{
+		ProjectSel:      proj.ID,
+		ProjectDir:      repo,
+		MaxFacts:        5,
+		IncludeMarkdown: true,
+		IncludeStale:    true,
+	})
+	if err != nil {
+		t.Fatalf("BuildPrimeBriefWithOptions(IncludeStale): %v", err)
+	}
+	if withStale.ActiveHandoff == nil || !withStale.ActiveHandoff.Stale {
+		t.Fatalf("expected stale handoff under IncludeStale=true, got %+v", withStale.ActiveHandoff)
+	}
+	if strings.Contains(withStale.Markdown, "unverified or missing on disk") {
+		t.Fatalf("expected existing .sila/ not to be listed as missing:\n%s", withStale.Markdown)
+	}
+	if !strings.Contains(withStale.Markdown, "[STALE:") {
+		t.Fatalf("expected handoff behind HEAD to carry [STALE: ...] marker, got:\n%s", withStale.Markdown)
 	}
 }
 
