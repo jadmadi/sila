@@ -53,7 +53,9 @@ func resolveSyncProjectScope(st *store.Store, project string, isGlobal bool) (st
 			}
 		}
 	} else if project != "" {
-		if fi, err := os.Stat(project); err == nil && fi.IsDir() {
+		if ingest.IsSyntheticNoProjectSelector(project) {
+			project = ingest.SyntheticNoProjectPath()
+		} else if fi, err := os.Stat(project); err == nil && fi.IsDir() {
 			if abs, aErr := filepath.Abs(project); aErr == nil {
 				project = store.CanonicalProjectPath(abs)
 			} else {

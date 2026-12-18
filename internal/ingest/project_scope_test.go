@@ -120,3 +120,72 @@ func TestProjectScopedPreviewAndIngestExcludesUnrelatedAndUnscoped(t *testing.T)
 		t.Fatalf("messages in store = %d, want 3", totalMsgs)
 	}
 }
+
+func TestScopedIngestHomeSilaRepoDoesNotAbsorbNoProject(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	homeSilaRepo := filepath.Join(home, "sila")
+	if err := os.MkdirAll(filepath.Join(homeSilaRepo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noProjSel := filepath.Join(homeSilaRepo, "no-project")
+
+	baseTS := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	stubMsgs := []loaders.Message{
+		{Role: "user", Content: "scoped sila msg", ProjectDir: homeSilaRepo, SessionID: "s1", TS: baseTS},
+		{Role: "user", Content: "unscoped empty project msg", ProjectDir: "", SessionID: "s2", TS: baseTS.Add(time.Minute)},
+	}
+	srcMap := map[string]*loaders.Source{
+		"claude-code": {
+			Name:    "claude-code",
+			DataDir: home,
+			New:     func(_ string) loaders.Loader { return &stubScopedLoader{name: "claude-code", msgs: stubMsgs} },
+		},
+	}
+
+	// 1. Scoped ingest for $HOME/sila must include ONLY homeSilaRepo and exclude empty-ProjectDir messages.
+	stRepo, err := store.Open(filepath.Join(t.TempDir(), "repo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stRepo.Close()
+	repoRes, err := runWithSources(stRepo, srcMap, Options{ProjectSel: homeSilaRepo})
+	if err != nil || len(repoRes) != 1 || repoRes[0].Error != nil {
+		t.Fatalf("runWithSources(homeSilaRepo): res=%+v err=%v", repoRes, err)
+	}
+	if repoRes[0].NewRecords != 1 {
+		t.Fatalf("homeSilaRepo NewRecords = %d, want 1", repoRes[0].NewRecords)
+	}
+
+	// 2. Explicit --project=$HOME/sila/no-project must survive resolveProjectFilter and select ONLY empty-ProjectDir messages.
+	stNoProj, err := store.Open(filepath.Join(t.TempDir(), "noproj.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stNoProj.Close()
+	noProjRes, err := runWithSources(stNoProj, srcMap, Options{ProjectSel: noProjSel})
+	if err != nil || len(noProjRes) != 1 || noProjRes[0].Error != nil {
+		t.Fatalf("runWithSources(noProjSel): res=%+v err=%v", noProjRes, err)
+	}
+	if noProjRes[0].NewRecords != 1 {
+		t.Fatalf("noProjSel NewRecords = %d, want 1", noProjRes[0].NewRecords)
+	}
+	var content, storedProjID string
+	if err := stNoProj.DB.QueryRow(`SELECT content, project_id FROM messages LIMIT 1`).Scan(&content, &storedProjID); err != nil {
+		t.Fatal(err)
+	}
+	if content != "unscoped empty project msg" {
+		t.Fatalf("noProjSel stored content = %q, want %q", content, "unscoped empty project msg")
+	}
+	if storedProjID == store.ProjectID(store.CanonicalProjectPath(homeSilaRepo)) {
+		t.Fatalf("no-project message was wrongly assigned to real repo ID %q", storedProjID)
+	}
+	storedProjs, err := stNoProj.Projects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(storedProjs) != 1 || filepath.Base(storedProjs[0].Path) != "no-project" {
+		t.Fatalf("expected stored synthetic no-project entry, got %+v", storedProjs)
+	}
+}
