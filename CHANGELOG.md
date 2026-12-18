@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-18
+
 ### Added
 - `goals create` preview & sub-verb help (`#37`, `#39`): add `--dry-run` planning (`--json`), `sila goals create|certify --help`, and explicit `--reviewer` / `--self-certify --reason` flags (`internal/goals/create_plan.go`, `cmd/sila/usage_goals_sub.go`, `cmd/sila/goals_ops.go`).
 
