@@ -370,7 +370,7 @@ func loadTool(st *store.Store, src *loaders.Source, opts Options) loaded {
 		ld.wmKey = wmKey
 		projSel = &repoDir
 	} else if isSyntheticNoProj {
-		ld.wmKey = src.Name + ":no-project"
+		ld.wmKey = src.Name + ":synthetic:no-project"
 	} else if opts.ProjectSel != "" {
 		ld.wmKey = src.Name + ":" + opts.ProjectSel
 	}

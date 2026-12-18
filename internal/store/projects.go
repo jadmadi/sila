@@ -197,16 +197,38 @@ func isSyntheticNoProjectPath(normalized string) bool {
 	if home == "" {
 		return false
 	}
-	raw := config.NormalizePath(filepath.Join(home, "sila", "no-project"))
-	if normalized == raw {
+	rawPath := filepath.Join(home, "sila", "no-project")
+	if normalized == config.NormalizePath(rawPath) {
 		return true
 	}
-	if resolvedHome, err := filepath.EvalSymlinks(home); err == nil {
-		if normalized == config.NormalizePath(filepath.Join(resolvedHome, "sila", "no-project")) {
-			return true
-		}
+	if resolved := resolveSymlinksPreserveLeaf(rawPath); resolved != "" && normalized == config.NormalizePath(resolved) {
+		return true
 	}
 	return false
+}
+
+func resolveSymlinksPreserveLeaf(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	cur := clean
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := []string{resolved}
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Clean(filepath.Join(parts...))
+		}
+	}
 }
 
 func hasWorkspaceBoundaryBetween(start, stop string) bool {
