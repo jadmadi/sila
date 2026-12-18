@@ -524,16 +524,46 @@ func (s *Store) LatestHandoffForBranch(projectSel, branch string) (*Handoff, err
 }
 
 func (s *Store) latestOpenHandoffOnBranch(projectSel, branch string) (*Handoff, error) {
-	all, err := s.HandoffsByProject(projectSel, 0)
-	if err != nil {
+	matching, err := s.MatchingProjectIDs(projectSel)
+	if err != nil || len(matching) == 0 {
 		return nil, err
 	}
-	for i := range all {
-		if (all[i].Status == string(HandoffPending) || all[i].Status == "open") && all[i].Branch == branch {
-			return &all[i], nil
-		}
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(matching)), ",")
+	args := make([]any, 0, len(matching))
+	for _, m := range matching {
+		args = append(args, m)
 	}
-	return nil, nil
+	args = append(args, branch)
+	query := `
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
+		FROM handoffs
+		WHERE project_id IN (` + placeholders + `) AND (status='pending' OR status='open') AND branch = ?
+		ORDER BY created_at DESC, rowid DESC
+		LIMIT 1`
+	h, found, err := s.QueryOne(context.Background(), query, scanHandoffRow, args...)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &h, nil
+}
+
+// LatestClaimedHandoffForBranch returns the newest claimed handoff for an exact
+// project ID and branch without truncating across unrelated branches.
+func (s *Store) LatestClaimedHandoffForBranch(projectID, branch string) (*Handoff, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return nil, nil
+	}
+	query := `
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
+		FROM handoffs
+		WHERE project_id = ? AND status = 'claimed' AND branch = ?
+		ORDER BY created_at DESC, rowid DESC
+		LIMIT 1`
+	h, found, err := s.QueryOne(context.Background(), query, scanHandoffRow, projectID, branch)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &h, nil
 }
 
 func scanHandoff(rows *sql.Rows) (Handoff, error) {

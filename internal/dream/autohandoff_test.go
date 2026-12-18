@@ -4,9 +4,23 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jadmadi/sila/internal/store"
 )
+
+func withAutoHandoffClock(t *testing.T, fn func() time.Time) {
+	t.Helper()
+	autoHandoffClockMu.Lock()
+	prev := autoHandoffClock
+	autoHandoffClock = fn
+	autoHandoffClockMu.Unlock()
+	t.Cleanup(func() {
+		autoHandoffClockMu.Lock()
+		autoHandoffClock = prev
+		autoHandoffClockMu.Unlock()
+	})
+}
 
 func TestBuildAutoHandoffWritesOnceAndIsIdempotent(t *testing.T) {
 	tmp := t.TempDir()
