@@ -7,7 +7,7 @@ sila gate  -  verify engineering discipline (scoped changed-package race tests b
 
 Usage
   sila gate [--json] [--toon]                     Run scoped verification gate (goal contract or changed packages + go build ./...)
-  sila gate --pre-commit [--json] [--toon]        Fast pre-commit gate (<<duration> changed-package tests without -race, format, secrets)
+  sila gate --pre-commit [--json] [--toon]        Fast pre-commit gate (changed-package tests without -race, format, secrets; cached warm runs <<duration>)
   sila gate --full [--json] [--toon]              Full engineering discipline verification (all packages -race, global coverage, SLSA)
   sila gate --scar-tissue [--json] [--toon]       Audit git diff against historical architectural scar tissue and outlawed patterns
   sila gate --doc-coverage [--json] [--toon]      Audit exported Go declarations for complete Go doc comments
@@ -18,7 +18,7 @@ Usage
   sila gate run-remote [--branch=] [--forward=]   Run gate in worktree and forward push to target
 
 Options
-  --pre-commit, --quick    Fast pre-commit gate (<<duration> changed-package tests without -race, format, secrets) (gate)
+  --pre-commit, --quick    Fast pre-commit gate (changed-package tests without -race, format, secrets; cached warm runs <<duration>) (gate)
   --full                   Full quality gate verification with whole-repo race detector, SLSA, and coverage (gate)
   --scar-tissue            Audit git diff against historical architectural scar tissue and outlawed patterns (gate)
   --doc-coverage           Audit exported Go declarations for complete Go doc comments (gate)

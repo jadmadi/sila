@@ -1,8 +1,9 @@
 sila · gate (pre-commit)
-  ✔ PASS tests
+  ✔ PASS tests (1.2s)
     go test ./cmd/sila passed in 1.2s
-  ✔ PASS format
+  ✔ PASS format (40ms)
     all files are gofmt clean
-  ✔ PASS changelog
+  ✔ PASS changelog (5ms)
     CHANGELOG.md has an [Unreleased] entry
-✔ all pre-commit checks pass (<3s fast path). Full race/SLSA checks deferred to pre-push.
+  slowest: tests 1.2s, format 40ms, changelog 5ms
+✔ all pre-commit checks pass (fast path; cached warm runs <1s). Full race/SLSA checks deferred to pre-push.

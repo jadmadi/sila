@@ -8,12 +8,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
-- `goals create` preview & sub-verb help (`#37`, `#39`): add `--dry-run` planning (`--json`), dedicated `sila goals create|certify --help`, and explicit `--reviewer` / `--self-certify --reason` flags (`internal/goals/create_plan.go`, `cmd/sila/usage_goals_sub.go`, `cmd/sila/goals_ops.go`).
+- `goals create` preview & sub-verb help (`#37`, `#39`): add `--dry-run` planning (`--json`), `sila goals create|certify --help`, and explicit `--reviewer` / `--self-certify --reason` flags (`internal/goals/create_plan.go`, `cmd/sila/usage_goals_sub.go`, `cmd/sila/goals_ops.go`).
 
 ### Fixed
-- Stale context & readiness parity (`#43`): hide stale/off-branch handoffs from `sila prime` and session-start briefs by default (`--stale` to inspect), add a fresh-workspace hint, unify `prime` readiness with `goals.ReadyCount` (skip >24h card next actions), use heartbeat liveness for CLI/session claims, separate active vs. archived/off-branch refs in `sila facts verify` (`--verbose` lists paths), and demote stale hits in `sila recall` (`internal/dream/`, `internal/goals/claim.go`, `internal/store/facts_integrity.go`, `cmd/sila/facts.go`, `cmd/sila/prime.go`).
-- Goal create/certify guards (`#37`, `#38`, `#42`): document `--files`/`--touch` in goals help, report normalized slugs (`requested_slug`/`slug_normalized`), and enforce producer independence when `--agent` is omitted or generic (`internal/goals/`, `cmd/sila/usage_ops.go`).
-- CI race flake: tag document-frequency query timeout for `-race` builds (20ms prod, 5s race) and raise race `EvaluateOOD` budget to 60s (`internal/store/idf.go`, `internal/dream/ood_budget_race.go`).
+- Pre-commit gate timings & caching (`#44`): record real millisecond `duration_ms` and `slowest_checks` on every gate check/receipt/compact summary, move `prime-canary` out of `--pre-commit` (stays in `--full`/pre-push), cache `just check`/`just lint` via green receipts (skipping docs-only/no-source diffs), exclude `.sila/gate/` logs from tree hashes, and refresh README/help (`cmd/sila/gate.go`, `cmd/sila/gate_compact.go`, `cmd/sila/gate_receipt.go`, `README.md`).
+- Stale context & readiness parity (`#43`): hide stale/off-branch handoffs from `sila prime` and session briefs by default (`--stale` to inspect), add a fresh-workspace hint, unify `prime` readiness with `goals.ReadyCount` (skip >24h cards), use heartbeat liveness for CLI/session claims, separate active vs. archived refs in `sila facts verify` (`--verbose` lists paths), and demote stale hits in `sila recall` (`internal/dream/`, `internal/goals/claim.go`, `internal/store/facts_integrity.go`, `cmd/sila/facts.go`).
+- Goal create/certify guards (`#37`, `#38`, `#42`): document `--files`/`--touch` in help, report normalized slugs (`requested_slug`/`slug_normalized`), and enforce producer independence when `--agent` is omitted/generic (`internal/goals/`, `cmd/sila/usage_ops.go`).
+- CI race flake: tag IDF timeout for `-race` builds (20ms prod, 5s race) and raise race `EvaluateOOD` budget to 60s (`internal/store/idf.go`, `internal/dream/ood_budget_race.go`).
 
 ## [1.2.3] - 2026-12-14
 

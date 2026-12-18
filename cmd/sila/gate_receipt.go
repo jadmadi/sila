@@ -116,10 +116,14 @@ func saveGateGreenReceipt(dir, cmdKey, detail string) {
 	_ = pruneExpiredGateReceipts(receiptDir, time.Now().UTC())
 }
 
-// isExcludedGateReceiptPath returns true strictly for goals/<slug>/baseline.json
-// runtime baselines so writing or updating a baseline never invalidates a green receipt.
+// isExcludedGateReceiptPath returns true for runtime gate artifacts
+// (goals/<slug>/baseline.json and .sila/gate/* run logs) so writing a gate
+// receipt or baseline never invalidates a cached green receipt.
 func isExcludedGateReceiptPath(rel string) bool {
 	norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel))), "./")
+	if norm == ".sila/gate" || strings.HasPrefix(norm, ".sila/gate/") {
+		return true
+	}
 	return strings.HasPrefix(norm, "goals/") &&
 		strings.HasSuffix(norm, "/baseline.json") &&
 		strings.Count(norm, "/") == 2
@@ -247,12 +251,12 @@ func gateTreeStateHash(dir, cmdKey string) (treeHash, headSHA, gitDir string, er
 	}
 	headTree := strings.TrimSpace(string(treeOut))
 
-	stagedDiff, err := runGitBytes(ctx, dir, "diff", "--cached", "--binary", "HEAD", "--", ":(exclude)goals/*/baseline.json")
+	stagedDiff, err := runGitBytes(ctx, dir, "diff", "--cached", "--binary", "HEAD", "--", ":(exclude)goals/*/baseline.json", ":(exclude).sila/gate")
 	if err != nil {
 		return "", "", "", fmt.Errorf("diff cached: %w", err)
 	}
 
-	workNamesOut, err := runGitBytes(ctx, dir, "diff", "--name-only", "--", ":(exclude)goals/*/baseline.json")
+	workNamesOut, err := runGitBytes(ctx, dir, "diff", "--name-only", "--", ":(exclude)goals/*/baseline.json", ":(exclude).sila/gate")
 	if err != nil {
 		return "", "", "", fmt.Errorf("diff worktree names: %w", err)
 	}
@@ -272,14 +276,14 @@ func gateTreeStateHash(dir, cmdKey string) (treeHash, headSHA, gitDir string, er
 
 	h := sha256.New()
 	if !partialIndex {
-		combinedDiff, diffErr := runGitBytes(ctx, dir, "diff", "--binary", "HEAD", "--", ":(exclude)goals/*/baseline.json")
+		combinedDiff, diffErr := runGitBytes(ctx, dir, "diff", "--binary", "HEAD", "--", ":(exclude)goals/*/baseline.json", ":(exclude).sila/gate")
 		if diffErr != nil {
 			return "", "", "", fmt.Errorf("diff combined: %w", diffErr)
 		}
 		_, _ = fmt.Fprintf(h, "cmd:%s\ntree:%s\nmode:worktree\ndiff:%d\n", cmdKey, headTree, len(combinedDiff))
 		_, _ = h.Write(combinedDiff)
 	} else {
-		workDiff, diffErr := runGitBytes(ctx, dir, "diff", "--binary", "--", ":(exclude)goals/*/baseline.json")
+		workDiff, diffErr := runGitBytes(ctx, dir, "diff", "--binary", "--", ":(exclude)goals/*/baseline.json", ":(exclude).sila/gate")
 		if diffErr != nil {
 			return "", "", "", fmt.Errorf("diff worktree: %w", diffErr)
 		}

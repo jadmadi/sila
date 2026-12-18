@@ -53,15 +53,17 @@ type gateCheck struct {
 
 // gateReport is the machine-readable gate verdict.
 type gateReport struct {
-	Clean       bool        `json:"clean"`
-	Tier        string      `json:"tier,omitempty"`
-	Checks      []gateCheck `json:"checks"`
-	Blockers    []gateCheck `json:"blockers"`
-	Warnings    []gateCheck `json:"warnings"`
-	Advisory    []gateCheck `json:"advisory"`
-	Skipped     []gateCheck `json:"skipped"`
-	ExitCode    int         `json:"exit_code"`
-	ReceiptPath string      `json:"receipt_path,omitempty"`
+	Clean         bool              `json:"clean"`
+	Tier          string            `json:"tier,omitempty"`
+	Checks        []gateCheck       `json:"checks"`
+	Blockers      []gateCheck       `json:"blockers"`
+	Warnings      []gateCheck       `json:"warnings"`
+	Advisory      []gateCheck       `json:"advisory"`
+	Skipped       []gateCheck       `json:"skipped"`
+	ExitCode      int               `json:"exit_code"`
+	ReceiptPath   string            `json:"receipt_path,omitempty"`
+	DurationMS    int64             `json:"duration_ms,omitempty"`
+	SlowestChecks []gateCheckTiming `json:"slowest_checks,omitempty"`
 }
 
 // gateVerdict is the single attribution model used by text, JSON, TOON, and
@@ -288,155 +290,166 @@ func runGate(ui render.UI, jsonOut, toonOut, hookFlag, remoteFlag, scarTissueFla
 
 // evaluateGateFull runs the full engineering discipline check suite without exiting.
 func evaluateGateFull(cwd string, skipArch, requireTests, strict bool) (gateReport, gateVerdict) {
+	started := time.Now()
 	if os.Getenv("SILA_SKIP_GATE") == "1" || os.Getenv("SILA_NO_GATE") == "1" || os.Getenv("SKIP_GATE") == "1" {
 		rep := gateReport{Clean: true, Tier: "full", Checks: []gateCheck{{Name: "gate", Status: "skip", Detail: "skipped via SILA_SKIP_GATE"}}}
 		return rep, gateVerdict{Clean: true, ExitCode: 0}
 	}
 	proj := store.ProjectID(cwd)
+	tcStart := time.Now()
 	tc, refusal := trustCheck(cwd)
+	tc.DurationMS = durMS(time.Since(tcStart))
 	if tc.Status == "fail" {
 		if refusal != "" {
 			tc.Output = refusal
 		}
 		v := gateVerdict{Clean: false, Blockers: []gateCheck{tc}, Warnings: []gateCheck{}, Advisory: []gateCheck{}, Skipped: []gateCheck{}, ExitCode: 2}
-		return gateReport{Clean: false, Tier: "full", Checks: []gateCheck{tc}, Blockers: v.Blockers, Warnings: v.Warnings, Advisory: v.Advisory, Skipped: v.Skipped, ExitCode: 2}, v
+		return gateReport{Clean: false, Tier: "full", Checks: []gateCheck{tc}, Blockers: v.Blockers, Warnings: v.Warnings, Advisory: v.Advisory, Skipped: v.Skipped, ExitCode: 2, DurationMS: durMS(time.Since(started)), SlowestChecks: slowestGateChecks([]gateCheck{tc}, 5)}, v
 	}
 	var checks []gateCheck
 	if onboard.IsSilaSourceRepo(cwd) {
 		checks = []gateCheck{
 			tc,
-			gateTests(),
-			gateCoverage(),
-			gateReportCard(),
-			gateFormat(),
-			gateChangelog(),
-			gateBinary(),
-			gateReadme(),
-			gateParity(),
-			gateTelemetry(),
-			gateKnowledge(),
-			gateConcurrency(),
-			gateLicense(),
-			gateScarTissue(),
-			gateDocCoverage(),
-			gateSmokeAB(),
-			gateConstantGuard(),
+			timedGateCheck(gateTests),
+			timedGateCheck(gateCoverage),
+			timedGateCheck(gateReportCard),
+			timedGateCheck(gateFormat),
+			timedGateCheck(gateChangelog),
+			timedGateCheck(gateBinary),
+			timedGateCheck(gateReadme),
+			timedGateCheck(gateParity),
+			timedGateCheck(gateTelemetry),
+			timedGateCheck(gateKnowledge),
+			timedGateCheck(gateConcurrency),
+			timedGateCheck(gateLicense),
+			timedGateCheck(gateScarTissue),
+			timedGateCheck(gateDocCoverage),
+			timedGateCheck(gateSmokeAB),
+			timedGateCheck(gateConstantGuard),
 		}
 	} else {
 		checks = gateExternalChecks(cwd)
 	}
 	if hasOxlint(cwd) {
-		checks = append(checks, gateEdgeOxlint(cwd))
+		checks = append(checks, timedGateCheck(func() gateCheck { return gateEdgeOxlint(cwd) }))
 	}
 	checks = append(checks,
-		gateCharterSentry(cwd),
-		gateSurfaceSentry(cwd),
-		gateReviewerVetoSentry(cwd),
-		gateRuleOfFiveCompletion(cwd),
-		gateRebaseDriftSentry(cwd),
-		gateDecisionSentry(cwd),
-		gateContractSentry(cwd),
-		gateHarnessContract(cwd),
-		gateTestSelectorSentry(cwd),
-		gateArchSentry(cwd, skipArch),
-		gateRTLSentry(cwd),
-		gateCFWorkerSentry(cwd),
-		gateCFCleanSentry(cwd),
-		gateRuleBudget(cwd),
-		gateProvenanceSentry(cwd),
-		gateSilenceSentry(cwd),
-		gateFreshnessSentry(cwd),
-		gateMemoryWriteSentry(cwd),
-		gatePrimeCanary(cwd),
+		timedGateCheck(func() gateCheck { return gateCharterSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateSurfaceSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateReviewerVetoSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateRuleOfFiveCompletion(cwd) }),
+		timedGateCheck(func() gateCheck { return gateRebaseDriftSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateDecisionSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateContractSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateHarnessContract(cwd) }),
+		timedGateCheck(func() gateCheck { return gateTestSelectorSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateArchSentry(cwd, skipArch) }),
+		timedGateCheck(func() gateCheck { return gateRTLSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateCFWorkerSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateCFCleanSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateRuleBudget(cwd) }),
+		timedGateCheck(func() gateCheck { return gateProvenanceSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateSilenceSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateFreshnessSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateMemoryWriteSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gatePrimeCanary(cwd) }),
 	)
-	checks = append(checks, gateJustfileChecks(cwd)...)
+	checks = append(checks, gateJustfileChecksForTier(cwd, false)...)
 	if provider := assist.ActiveProviderFor("gate", proj); provider != nil {
-		checks = append(checks, gateSentry(provider))
+		checks = append(checks, timedGateCheck(func() gateCheck { return gateSentry(provider) }))
 	}
 	verdict := computeGateVerdict(checks, requireTests, strict)
 	persistGateBaselineIfClean(cwd, verdict.Clean)
 	emitGateHeartbeats(cwd, checks)
 	return gateReport{
-		Clean:    verdict.Clean,
-		Tier:     "full",
-		Checks:   checks,
-		Blockers: verdict.Blockers,
-		Warnings: verdict.Warnings,
-		Advisory: verdict.Advisory,
-		Skipped:  verdict.Skipped,
-		ExitCode: verdict.ExitCode,
+		Clean:         verdict.Clean,
+		Tier:          "full",
+		Checks:        checks,
+		Blockers:      verdict.Blockers,
+		Warnings:      verdict.Warnings,
+		Advisory:      verdict.Advisory,
+		Skipped:       verdict.Skipped,
+		ExitCode:      verdict.ExitCode,
+		DurationMS:    durMS(time.Since(started)),
+		SlowestChecks: slowestGateChecks(checks, 5),
 	}, verdict
 }
 
 // evaluateGatePreCommit runs the fast pre-commit check suite without exiting.
+// Heavy full-tier checks (whole-repo race detector, SLSA provenance, coverage,
+// report card, and the hermetic prime-canary subprocess) run on pre-push / --full.
 func evaluateGatePreCommit(cwd string, skipArch, requireTests, strict bool) (gateReport, gateVerdict) {
+	started := time.Now()
 	if os.Getenv("SILA_SKIP_GATE") == "1" || os.Getenv("SILA_NO_GATE") == "1" || os.Getenv("SKIP_GATE") == "1" {
 		rep := gateReport{Clean: true, Tier: "pre-commit", Checks: []gateCheck{{Name: "gate", Status: "skip", Detail: "skipped via SILA_SKIP_GATE"}}}
 		return rep, gateVerdict{Clean: true, ExitCode: 0}
 	}
 	proj := store.ProjectID(cwd)
+	tcStart := time.Now()
 	tc, refusal := trustCheck(cwd)
+	tc.DurationMS = durMS(time.Since(tcStart))
 	if tc.Status == "fail" {
 		if refusal != "" {
 			tc.Output = refusal
 		}
 		v := gateVerdict{Clean: false, Blockers: []gateCheck{tc}, Warnings: []gateCheck{}, Advisory: []gateCheck{}, Skipped: []gateCheck{}, ExitCode: 2}
-		return gateReport{Clean: false, Tier: "pre-commit", Checks: []gateCheck{tc}, Blockers: v.Blockers, Warnings: v.Warnings, Advisory: v.Advisory, Skipped: v.Skipped, ExitCode: 2}, v
+		return gateReport{Clean: false, Tier: "pre-commit", Checks: []gateCheck{tc}, Blockers: v.Blockers, Warnings: v.Warnings, Advisory: v.Advisory, Skipped: v.Skipped, ExitCode: 2, DurationMS: durMS(time.Since(started)), SlowestChecks: slowestGateChecks([]gateCheck{tc}, 5)}, v
 	}
 	var checks []gateCheck
 	if onboard.IsSilaSourceRepo(cwd) {
 		checks = []gateCheck{
 			tc,
-			gateTestsPreCommit(),
-			gateFormat(),
-			gateChangelog(),
-			gateScarTissue(),
+			timedGateCheck(gateTestsPreCommit),
+			timedGateCheck(gateFormat),
+			timedGateCheck(gateChangelog),
+			timedGateCheck(gateScarTissue),
 		}
 	} else {
 		checks = gateExternalChecksPreCommit(cwd)
 	}
 	if hasOxlint(cwd) {
-		checks = append(checks, gateEdgeOxlint(cwd))
+		checks = append(checks, timedGateCheck(func() gateCheck { return gateEdgeOxlint(cwd) }))
 	}
 	checks = append(checks,
-		gateCharterSentry(cwd),
-		gateSurfaceSentry(cwd),
-		gateReviewerVetoSentry(cwd),
-		gateRuleOfFiveCompletion(cwd),
-		gateRebaseDriftSentry(cwd),
-		gateDecisionSentry(cwd),
-		gateContractSentry(cwd),
-		gateHarnessContract(cwd),
-		gateTestSelectorSentry(cwd),
-		gateArchSentry(cwd, skipArch),
-		gateRTLSentry(cwd),
-		gateCFWorkerSentry(cwd),
-		gateCFCleanSentry(cwd),
-		gateRuleBudget(cwd),
-		gateProvenanceSentry(cwd),
-		gateSilenceSentry(cwd),
-		gateFreshnessSentry(cwd),
-		gateMemoryWritePreCommit(cwd),
-		gatePrimeCanary(cwd),
+		timedGateCheck(func() gateCheck { return gateCharterSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateSurfaceSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateReviewerVetoSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateRuleOfFiveCompletion(cwd) }),
+		timedGateCheck(func() gateCheck { return gateRebaseDriftSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateDecisionSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateContractSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateHarnessContract(cwd) }),
+		timedGateCheck(func() gateCheck { return gateTestSelectorSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateArchSentry(cwd, skipArch) }),
+		timedGateCheck(func() gateCheck { return gateRTLSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateCFWorkerSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateCFCleanSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateRuleBudget(cwd) }),
+		timedGateCheck(func() gateCheck { return gateProvenanceSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateSilenceSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateFreshnessSentry(cwd) }),
+		timedGateCheck(func() gateCheck { return gateMemoryWritePreCommit(cwd) }),
 	)
-	checks = append(checks, gateJustfileChecks(cwd)...)
+	checks = append(checks, gateJustfileChecksForTier(cwd, true)...)
 	if provider := assist.ActiveProviderFor("gate", proj); provider != nil {
-		checks = append(checks, gateSentry(provider))
+		checks = append(checks, timedGateCheck(func() gateCheck { return gateSentry(provider) }))
 	}
 	verdict := computeGateVerdict(checks, requireTests, strict)
 	persistGateBaselineIfClean(cwd, verdict.Clean)
 	emitGateHeartbeats(cwd, checks)
 	receiptPath := writeGateRunReceipt(cwd, checks, verdict)
 	return gateReport{
-		Clean:       verdict.Clean,
-		Tier:        "pre-commit",
-		Checks:      checks,
-		Blockers:    verdict.Blockers,
-		Warnings:    verdict.Warnings,
-		Advisory:    verdict.Advisory,
-		Skipped:     verdict.Skipped,
-		ExitCode:    verdict.ExitCode,
-		ReceiptPath: receiptPath,
+		Clean:         verdict.Clean,
+		Tier:          "pre-commit",
+		Checks:        checks,
+		Blockers:      verdict.Blockers,
+		Warnings:      verdict.Warnings,
+		Advisory:      verdict.Advisory,
+		Skipped:       verdict.Skipped,
+		ExitCode:      verdict.ExitCode,
+		ReceiptPath:   receiptPath,
+		DurationMS:    durMS(time.Since(started)),
+		SlowestChecks: slowestGateChecks(checks, 5),
 	}, verdict
 }
 
@@ -468,10 +481,10 @@ func runGateDiscipline(ui render.UI, jsonOut, toonOut, skipArch, requireTests, s
 	}
 }
 
-// runGatePreCommit executes the fast-path pre-commit checks (<3s target latency):
+// runGatePreCommit executes the fast-path pre-commit checks:
 // changed-package unit tests (without -race), format check, changelog check, secret sentry,
 // and deterministic architectural sentry (SRP file weights, edge anti-patterns, fact grounding).
-// Heavy checks (25-package full race detector, SLSA provenance, statement coverage, 194-file report card)
+// Heavy checks (full race detector, SLSA provenance, coverage, report card, prime canary)
 // are deferred to pre-push and CI.
 func runGatePreCommit(ui render.UI, jsonOut, toonOut, skipArch, requireTests, strict, compactFlag, verboseFlag bool) {
 	started := time.Now()
@@ -521,7 +534,11 @@ func printGatePreCommit(ui render.UI, checks []gateCheck, verdict gateVerdict) {
 		case "partial":
 			icon, status = ui.Yellow("▲"), ui.Yellow("PARTIAL")
 		}
-		fmt.Fprintf(os.Stdout, "  %s %s %s\n", icon, status, ui.Bold(c.Name))
+		durSuffix := ""
+		if c.DurationMS > 0 {
+			durSuffix = " " + ui.Dim("("+gateCheckDuration(c.DurationMS)+")")
+		}
+		fmt.Fprintf(os.Stdout, "  %s %s %s%s\n", icon, status, ui.Bold(c.Name), durSuffix)
 		fmt.Fprintf(os.Stdout, "    %s\n", ui.Dim(c.Detail))
 		if c.Warning != "" {
 			fmt.Fprintf(os.Stdout, "    %s %s: %s\n", ui.Yellow("▲"), ui.Bold("WARN"), ui.Yellow(c.Warning))
@@ -540,8 +557,11 @@ func printGatePreCommit(ui render.UI, checks []gateCheck, verdict gateVerdict) {
 		}
 		fmt.Fprintf(os.Stdout, "    %s %s\n", ui.Dim("fix:"), fix)
 	}
+	if slowest := formatSlowestChecks(slowestGateChecks(checks, 3)); slowest != "" {
+		fmt.Fprintf(os.Stdout, "  %s %s\n", ui.Dim("slowest:"), slowest)
+	}
 	if verdict.Clean {
-		fmt.Fprintln(os.Stdout, ui.Bold(ui.Green("✔ all pre-commit checks pass (<3s fast path). Full race/SLSA checks deferred to pre-push.")))
+		fmt.Fprintln(os.Stdout, ui.Bold(ui.Green("✔ all pre-commit checks pass (fast path; cached warm runs <1s). Full race/SLSA checks deferred to pre-push.")))
 	} else {
 		fmt.Fprintln(os.Stdout, ui.Bold(ui.Red(fmt.Sprintf("✖ %d blocking check(s) — resolve before committing.", len(verdict.Blockers)))))
 	}
@@ -1095,10 +1115,10 @@ func parsePorcelainPath(line string) string {
 // gateExternalChecksPreCommit returns fast pre-commit checks for external repositories.
 func gateExternalChecksPreCommit(cwd string) []gateCheck {
 	return []gateCheck{
-		gateExternalTestsPreCommit(cwd),
-		gateExternalFormat(cwd),
-		gateExternalChangelog(cwd),
-		gateScarTissue(),
+		timedGateCheck(func() gateCheck { return gateExternalTestsPreCommit(cwd) }),
+		timedGateCheck(func() gateCheck { return gateExternalFormat(cwd) }),
+		timedGateCheck(func() gateCheck { return gateExternalChangelog(cwd) }),
+		timedGateCheck(gateScarTissue),
 	}
 }
 
@@ -1121,14 +1141,14 @@ func gateExternalTestsPreCommit(cwd string) gateCheck {
 		cmd := exec.Command("go", args...)
 		cmd.Dir = cwd
 		out, err := cmd.CombinedOutput()
-		dur := time.Since(start).Round(time.Millisecond)
+		dur := time.Since(start)
 		if err == nil {
-			detail := fmt.Sprintf("go test %s passed in %s", strings.Join(pkgs, " "), dur)
+			detail := fmt.Sprintf("go test %s passed in %s", strings.Join(pkgs, " "), dur.Round(time.Millisecond))
 			saveGateGreenReceipt(cwd, cmdKey, detail)
-			return gateCheck{Name: "tests", Status: "pass", Detail: detail}
+			return gateCheck{Name: "tests", Status: "pass", Detail: detail, DurationMS: durMS(dur)}
 		}
-		detail := fmt.Sprintf("go test %s failed in %s:\n%s", strings.Join(pkgs, " "), dur, tailStr(string(out), 600))
-		return gateCheck{Name: "tests", Status: "fail", Detail: detail}
+		detail := fmt.Sprintf("go test %s failed in %s:\n%s", strings.Join(pkgs, " "), dur.Round(time.Millisecond), tailStr(string(out), 600))
+		return gateCheck{Name: "tests", Status: "fail", Detail: detail, DurationMS: durMS(dur)}
 	}
 	if !hasExternalSourceChanges(cwd) {
 		return gateCheck{Name: "tests", Status: "pass", Detail: "skipped tests (no source code or manifest files modified)"}
@@ -2330,11 +2350,11 @@ func gateTelemetry() gateCheck {
 // using auto-detected or documented runbooks instead of Sila's internal requirements.
 func gateExternalChecks(cwd string) []gateCheck {
 	return []gateCheck{
-		gateExternalTests(cwd),
-		gateExternalFormat(cwd),
-		gateExternalChangelog(cwd),
-		gateKnowledge(),
-		gateScarTissue(),
+		timedGateCheck(func() gateCheck { return gateExternalTests(cwd) }),
+		timedGateCheck(func() gateCheck { return gateExternalFormat(cwd) }),
+		timedGateCheck(func() gateCheck { return gateExternalChangelog(cwd) }),
+		timedGateCheck(gateKnowledge),
+		timedGateCheck(gateScarTissue),
 	}
 }
 
@@ -2373,16 +2393,18 @@ func gateExternalTests(cwd string) gateCheck {
 		return cached
 	}
 
+	start := time.Now()
 	cmd := exec.Command("sh", "-c", testCmd)
 	cmd.Dir = cwd
 	out, err := cmd.CombinedOutput()
+	dur := time.Since(start)
 	if err == nil {
 		detail := fmt.Sprintf("%s passed (%s)", testCmd, source)
 		saveGateGreenReceipt(cwd, testCmd, detail)
-		return gateCheck{Name: "tests", Status: "pass", Detail: detail}
+		return gateCheck{Name: "tests", Status: "pass", Detail: detail, DurationMS: durMS(dur)}
 	}
 	detail := fmt.Sprintf("%s failed:\n%s", testCmd, tailStr(string(out), 600))
-	return gateCheck{Name: "tests", Status: "fail", Detail: detail}
+	return gateCheck{Name: "tests", Status: "fail", Detail: detail, DurationMS: durMS(dur)}
 }
 
 // gateExternalFormat validates formatting using toolchains relevant to the external project.
@@ -2901,28 +2923,63 @@ func gateCFWorkerSentry(cwd string) gateCheck {
 // gateJustfileChecks runs the repository's just check / just lint recipes when
 // a justfile defines them. Only those two allowlisted recipes ever execute.
 func gateJustfileChecks(cwd string) []gateCheck {
+	return gateJustfileChecksForTier(cwd, false)
+}
+
+func gateJustfileChecksForTier(cwd string, preCommit bool) []gateCheck {
+	detectStart := time.Now()
 	info, ok := silagate.DetectJustfile(cwd)
 	if !ok {
-		return []gateCheck{{Name: "justfile", Status: "skip", Detail: "no justfile detected"}}
+		return []gateCheck{{Name: "justfile", Status: "skip", Detail: "no justfile detected", DurationMS: durMS(time.Since(detectStart))}}
 	}
 	if !info.HasCheck && !info.HasLint {
-		return []gateCheck{{Name: "justfile", Status: "skip", Detail: "justfile defines neither check nor lint recipe"}}
+		return []gateCheck{{Name: "justfile", Status: "skip", Detail: "justfile defines neither check nor lint recipe", DurationMS: durMS(time.Since(detectStart))}}
 	}
 	if _, err := exec.LookPath("just"); err != nil {
-		return []gateCheck{{Name: "justfile", Status: "warn", Detail: fmt.Sprintf("justfile defines check/lint but 'just' is not on PATH (%s)", info.Path)}}
+		return []gateCheck{{Name: "justfile", Status: "warn", Detail: fmt.Sprintf("justfile defines check/lint but 'just' is not on PATH (%s)", info.Path), DurationMS: durMS(time.Since(detectStart))}}
 	}
 	var checks []gateCheck
 	run := func(checkName, recipe string) gateCheck {
+		start := time.Now()
+		if preCommit {
+			if isDocs, count := isDocsOnlyDiffForDir(cwd); isDocs {
+				return gateCheck{
+					Name:       checkName,
+					Status:     "pass",
+					Detail:     fmt.Sprintf("skipped just %s (docs-only diff: %d file(s) modified)", recipe, count),
+					DurationMS: durMS(time.Since(start)),
+				}
+			}
+			if !onboard.IsSilaSourceRepo(cwd) && !hasExternalSourceChanges(cwd) {
+				return gateCheck{
+					Name:       checkName,
+					Status:     "pass",
+					Detail:     fmt.Sprintf("skipped just %s (no source code or manifest files modified)", recipe),
+					DurationMS: durMS(time.Since(start)),
+				}
+			}
+		}
+		cmdKey := "just " + recipe
+		if cached, hit := checkGateGreenReceipt(cwd, cmdKey, ""); hit {
+			cached.Name = checkName
+			cached.DurationMS = durMS(time.Since(start))
+			return cached
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		out, dur, err := silagate.RunJustRecipe(ctx, cwd, recipe)
 		if err != nil {
 			logPath := saveGateJustLogInDir(cwd, checkName, []byte(out))
-			return gateCheck{Name: checkName, Status: "fail", Detail: fmt.Sprintf("just %s failed in %s: %v\n%s\nfull log: %s", recipe, dur.Round(time.Millisecond), err, tailStr(out, 600), logPath)}
+			return gateCheck{
+				Name:       checkName,
+				Status:     "fail",
+				Detail:     fmt.Sprintf("just %s failed in %s: %v\n%s\nfull log: %s", recipe, dur.Round(time.Millisecond), err, tailStr(out, 600), logPath),
+				DurationMS: durMS(dur),
+			}
 		}
 		detail := fmt.Sprintf("just %s passed in %s", recipe, dur.Round(time.Millisecond))
-		saveGateGreenReceipt(cwd, "just "+recipe, detail)
-		return gateCheck{Name: checkName, Status: "pass", Detail: detail}
+		saveGateGreenReceipt(cwd, cmdKey, detail)
+		return gateCheck{Name: checkName, Status: "pass", Detail: detail, DurationMS: durMS(dur)}
 	}
 	if info.HasCheck {
 		checks = append(checks, run("just-check", "check"))
