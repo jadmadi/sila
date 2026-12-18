@@ -638,7 +638,11 @@ func applyRecallFeedback(st *store.Store, hits []RecallHit, now time.Time) ([]Re
 		}
 		hits[i].Score += adj.Adjustment
 		if base, ok := recallTierBase(hits[i].Kind); ok {
-			if hits[i].Score < base {
+			if hits[i].Stale {
+				if hits[i].Score < 1 {
+					hits[i].Score = 1
+				}
+			} else if hits[i].Score < base {
 				hits[i].Score = base
 			}
 			if ceiling := base + recallTierSpan; hits[i].Score > ceiling {

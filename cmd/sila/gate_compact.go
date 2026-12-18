@@ -137,9 +137,11 @@ func renderGateCompact(ui render.UI, checks []gateCheck, verdict gateVerdict, re
 		}
 	}
 	printedPass := 0
+	var omittedPasses []gateCheck
 	for _, c := range checks {
 		if c.Status != "fail" && c.Status != "skip" && c.Status != "partial" && c.Status != "unavailable" {
 			if printedPass >= passLines {
+				omittedPasses = append(omittedPasses, c)
 				continue
 			}
 			printedPass++
@@ -162,8 +164,8 @@ func renderGateCompact(ui render.UI, checks []gateCheck, verdict gateVerdict, re
 			}
 		}
 	}
-	if remaining := passes - printedPass; remaining > 0 {
-		if slowest := formatSlowestChecks(slowestGateChecks(checks, 3)); slowest != "" {
+	if remaining := len(omittedPasses); remaining > 0 {
+		if slowest := formatSlowestChecks(slowestGateChecks(omittedPasses, 3)); slowest != "" {
 			fmt.Fprintf(os.Stdout, "PASS %d more checks (slowest: %s)\n", remaining, slowest)
 		} else {
 			fmt.Fprintf(os.Stdout, "PASS %d more checks\n", remaining)

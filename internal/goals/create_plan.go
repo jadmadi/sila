@@ -76,7 +76,7 @@ func PlanCreateGoal(params CreateGoalParams) (*CreateGoalPlan, error) {
 }
 
 func buildCreateGoalPlan(params CreateGoalParams, r *goalCreateRendered) *CreateGoalPlan {
-	tasksTotal, tasksMet := countPlannedTasks(r.planContent, params.Tasks)
+	tasksTotal, tasksMet := countPlannedTasks(params, r.planContent, r.goalContent)
 	goalStatus := "pending"
 	taskRef := ""
 	if r.isImplemented {
@@ -123,25 +123,26 @@ func buildCreateGoalPlan(params CreateGoalParams, r *goalCreateRendered) *Create
 	return plan
 }
 
-func countPlannedTasks(planContent string, explicitTasks []string) (int, int) {
-	total, met := 0, 0
-	for line := range strings.SplitSeq(planContent, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !isCheckboxLine(trimmed) {
-			continue
-		}
-		total++
-		if strings.HasPrefix(trimmed, "- [x]") || strings.HasPrefix(trimmed, "- [X]") ||
-			strings.HasPrefix(trimmed, "* [x]") || strings.HasPrefix(trimmed, "* [X]") ||
-			strings.HasPrefix(trimmed, "+ [x]") || strings.HasPrefix(trimmed, "+ [X]") {
-			met++
-		}
+func countPlannedTasks(params CreateGoalParams, planContent, goalContent string) (int, int) {
+	if params.WorkPackage != nil {
+		return len(params.WorkPackage.Tasks), 0
 	}
-	if total > 0 {
-		return total, met
+	tasks := parseTasksFromContent(planContent, "plan.md", 1)
+	if len(tasks) == 0 {
+		tasks = parseTasksFromContent(goalContent, "goal.md", 1)
 	}
-	if len(explicitTasks) > 0 {
-		for _, t := range explicitTasks {
+	if len(tasks) > 0 {
+		met := 0
+		for _, t := range tasks {
+			if t.Completed {
+				met++
+			}
+		}
+		return len(tasks), met
+	}
+	if len(params.Tasks) > 0 {
+		total := 0
+		for _, t := range params.Tasks {
 			if strings.TrimSpace(t) != "" {
 				total++
 			}
@@ -151,14 +152,19 @@ func countPlannedTasks(planContent string, explicitTasks []string) (int, int) {
 	return 4, 0
 }
 
-func plannedFileAction(absPath string, willWrite bool) string {
+func validatePlannedFileAction(absPath string, willWrite bool) (string, error) {
 	if !willWrite {
-		return "keep"
+		return "keep", nil
 	}
-	if fileExists(absPath) {
-		return "overwrite"
+	if fi, err := os.Stat(absPath); err == nil {
+		if fi.IsDir() {
+			return "", fmt.Errorf("planned file path %q is an existing directory", absPath)
+		}
+		return "overwrite", nil
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat planned file %q: %w", absPath, err)
 	}
-	return "create"
+	return "create", nil
 }
 
 func prepareGoalCreate(params CreateGoalParams) (*goalCreateRendered, error) {
@@ -238,6 +244,8 @@ func prepareGoalCreate(params CreateGoalParams) (*goalCreateRendered, error) {
 			if params.WorkPackage.Revision != 1 {
 				return nil, fmt.Errorf("initial work package must have revision 1, got %d", params.WorkPackage.Revision)
 			}
+		} else {
+			return nil, fmt.Errorf("read stored work-package.json: %w", rErr)
 		}
 	}
 
@@ -261,9 +269,9 @@ func prepareGoalCreate(params CreateGoalParams) (*goalCreateRendered, error) {
 		isIndep = false
 	}
 
-	// Validate cycle prevention.
+	// Validate cycle prevention using a read-only scan (safe for dry-run previews).
 	if len(params.DependsOn) > 0 {
-		existingAudit, scanErr := ScanGoals(rootDir)
+		existingAudit, scanErr := ScanGoalsReadOnly(rootDir)
 		if scanErr == nil && len(existingAudit.Goals) > 0 {
 			graph := BuildDependencyGraphFromSlice(existingAudit.Goals)
 			if err := graph.ValidateNoCycle(slug, params.DependsOn); err != nil {
@@ -356,42 +364,79 @@ func prepareGoalCreate(params CreateGoalParams) (*goalCreateRendered, error) {
 		planContent = string(existingPlan)
 	}
 
+	plannedFactsContent := factsContent
+	plannedWriteFacts := writeFacts
+	if sha := CurrentShortSHA(rootDir); sha != "" {
+		merged := mergeGitPinPoints(ParseGitPinPoints(plannedFactsContent), GitPinPoints{Created: sha})
+		if !merged.IsZero() {
+			updated := replaceGitPinPointsSection(plannedFactsContent, renderGitPinPoints(merged))
+			if updated != plannedFactsContent {
+				plannedFactsContent = updated
+				plannedWriteFacts = true
+			}
+		}
+	}
+
 	relDir := filepath.ToSlash(filepath.Join("goals", slug))
+	goalAction, err := validatePlannedFileAction(filepath.Join(goalDir, "goal.md"), true)
+	if err != nil {
+		return nil, err
+	}
+	factsAction, err := validatePlannedFileAction(factsPath, plannedWriteFacts)
+	if err != nil {
+		return nil, err
+	}
+	planAction, err := validatePlannedFileAction(planPath, writePlan)
+	if err != nil {
+		return nil, err
+	}
 	files := []PlannedGoalFile{
 		{
 			Path:    relDir + "/goal.md",
-			Action:  plannedFileAction(filepath.Join(goalDir, "goal.md"), true),
+			Action:  goalAction,
 			Content: goalContent,
 		},
 		{
 			Path:    relDir + "/facts.md",
-			Action:  plannedFileAction(factsPath, writeFacts),
-			Content: factsContent,
+			Action:  factsAction,
+			Content: plannedFactsContent,
 		},
 		{
 			Path:    relDir + "/plan.md",
-			Action:  plannedFileAction(planPath, writePlan),
+			Action:  planAction,
 			Content: planContent,
 		},
 	}
 
 	if params.WorkPackage != nil {
-		if wpBytes, err := json.MarshalIndent(params.WorkPackage, "", "  "); err == nil {
-			files = append(files, PlannedGoalFile{
-				Path:    relDir + "/work-package.json",
-				Action:  plannedFileAction(filepath.Join(goalDir, "work-package.json"), true),
-				Content: string(append(wpBytes, '\n')),
-			})
+		wpBytes, err := json.MarshalIndent(params.WorkPackage, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("marshal work-package.json: %w", err)
 		}
+		wpAction, err := validatePlannedFileAction(filepath.Join(goalDir, "work-package.json"), true)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, PlannedGoalFile{
+			Path:    relDir + "/work-package.json",
+			Action:  wpAction,
+			Content: string(append(wpBytes, '\n')),
+		})
 	}
 	if params.SpecReview != nil {
-		if revBytes, err := json.MarshalIndent(params.SpecReview, "", "  "); err == nil {
-			files = append(files, PlannedGoalFile{
-				Path:    relDir + "/spec-review.json",
-				Action:  plannedFileAction(filepath.Join(goalDir, "spec-review.json"), true),
-				Content: string(append(revBytes, '\n')),
-			})
+		revBytes, err := json.MarshalIndent(params.SpecReview, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("marshal spec-review.json: %w", err)
 		}
+		revAction, err := validatePlannedFileAction(filepath.Join(goalDir, "spec-review.json"), true)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, PlannedGoalFile{
+			Path:    relDir + "/spec-review.json",
+			Action:  revAction,
+			Content: string(append(revBytes, '\n')),
+		})
 	}
 
 	var retroBytes []byte
@@ -402,14 +447,20 @@ func prepareGoalCreate(params CreateGoalParams) (*goalCreateRendered, error) {
 			Commit:     commitSha,
 			RecordedAt: time.Now().UTC(),
 		}
-		if data, err := json.MarshalIndent(retro, "", "  "); err == nil {
-			retroBytes = data
-			files = append(files, PlannedGoalFile{
-				Path:    relDir + "/retrospective.json",
-				Action:  plannedFileAction(filepath.Join(goalDir, "retrospective.json"), true),
-				Content: string(data),
-			})
+		data, err := json.MarshalIndent(retro, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("marshal retrospective.json: %w", err)
 		}
+		retroBytes = data
+		retroAction, err := validatePlannedFileAction(filepath.Join(goalDir, "retrospective.json"), true)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, PlannedGoalFile{
+			Path:    relDir + "/retrospective.json",
+			Action:  retroAction,
+			Content: string(data),
+		})
 	}
 
 	return &goalCreateRendered{
@@ -634,12 +685,12 @@ func renderDefaultPlanMD(params CreateGoalParams, slug, title, commitSha string,
 				pb.WriteString("- [ ] **Phase 1 — Discovery & Reconnaissance**: Investigate target systems, constraints, and dependencies.\n")
 				pb.WriteString("- [ ] **Phase 2 — Analysis & Evidence Gathering**: Collect empirical facts, benchmark outputs, and audit findings.\n")
 				pb.WriteString("- [ ] **Phase 3 — Documentation & Evidence**: Synthesize findings into actionable specs, guides, or reports; any markdown evidence file (e.g. `goals/" + slug + "/evidence.md`) MUST include an explicit standalone `Verdict: PASS` declaration (or `## Verdict` followed by `PASS`) to satisfy `EVIDENCE_VERDICT_REQUIRED`.\n")
-				pb.WriteString("- [ ] **Phase 4 — Attribution & Registry Closure**: (1) check all completed tasks in `goals/" + slug + "/plan.md`; (2) commit with `(goals/" + slug + "/goal.md)` or `[goal: " + slug + "]` using a `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` subject (docs/test commits are ignored); (3) certify via `sila goals certify " + slug + " --evidence=goals/" + slug + "/evidence.md` (with `Verdict: PASS`) or `sila goals audit " + slug + "`; (4) reconcile via `sila goals` and commit the updated `goals/README.md` and certification receipts; verify `sila goals --json` reports `unverified_count: 0` for delivered goals.\n")
+				pb.WriteString("- [ ] **Phase 4 — Attribution & Registry Closure**: (1) check all completed tasks in `goals/" + slug + "/plan.md`; (2) commit with `(goals/" + slug + "/goal.md)` or `[goal: " + slug + "]` using a `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` subject (docs/test commits are ignored); (3) certify via `sila goals certify " + slug + " --reviewer=<independent-name> --evidence=goals/" + slug + "/evidence.md` (with `Verdict: PASS`, or explicit `--self-certify --reason=\"...\"` for solo opt-in) or `sila goals audit " + slug + "`; (4) reconcile via `sila goals` and commit the updated `goals/README.md` and certification receipts; verify `sila goals --json` reports `unverified_count: 0` for delivered goals.\n")
 			} else {
 				pb.WriteString("- [ ] **Phase 1 — Contracts & Schemas**: Define models, data structures, and signatures.\n")
 				pb.WriteString("- [ ] **Phase 2 — Core Implementation**: Implement business logic, routes, and error handling.\n")
 				pb.WriteString("- [ ] **Phase 3 — Verification & Evidence**: Write unit tests, run end-to-end verification, and write markdown evidence with an explicit standalone `Verdict: PASS` declaration (or `## Verdict` followed by `PASS`) to satisfy `EVIDENCE_VERDICT_REQUIRED`.\n")
-				pb.WriteString("- [ ] **Phase 4 — Attribution & Registry Closure**: (1) check all completed tasks in `goals/" + slug + "/plan.md`; (2) commit with `(goals/" + slug + "/goal.md)` or `[goal: " + slug + "]` using a `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` subject (docs/test commits are ignored); (3) certify via `sila goals certify " + slug + " --evidence=goals/" + slug + "/evidence.md` (with `Verdict: PASS`) or `sila goals audit " + slug + "`; (4) reconcile via `sila goals` and commit the updated `goals/README.md` and certification receipts; verify `sila goals --json` reports `unverified_count: 0` for delivered goals.\n")
+				pb.WriteString("- [ ] **Phase 4 — Attribution & Registry Closure**: (1) check all completed tasks in `goals/" + slug + "/plan.md`; (2) commit with `(goals/" + slug + "/goal.md)` or `[goal: " + slug + "]` using a `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` subject (docs/test commits are ignored); (3) certify via `sila goals certify " + slug + " --reviewer=<independent-name> --evidence=goals/" + slug + "/evidence.md` (with `Verdict: PASS`, or explicit `--self-certify --reason=\"...\"` for solo opt-in) or `sila goals audit " + slug + "`; (4) reconcile via `sila goals` and commit the updated `goals/README.md` and certification receipts; verify `sila goals --json` reports `unverified_count: 0` for delivered goals.\n")
 			}
 		}
 	}

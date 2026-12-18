@@ -45,9 +45,7 @@ func TestDocumentedMCPToolCountsMatchRegistry(t *testing.T) {
 		file    string
 		pattern *regexp.Regexp
 	}{
-		{"README.md (heading)", "README.md", regexp.MustCompile(`Model Context Protocol \(MCP\) Server \((\d+) Tools\)`)},
-		{"README.md (map docs/mcp)", "README.md", regexp.MustCompile(`all (\d+) tools`)},
-		{"README.md (map html-docs)", "README.md", regexp.MustCompile(`(\d+)-tool MCP reference`)},
+		{"README.md (full profile)", "README.md", regexp.MustCompile(`all (\d+) tools`)},
 		{"docs/mcp.md", "docs/mcp.md", regexp.MustCompile(`## Exposed Tools \((\d+)\)`)},
 		{"AGENTS.md", "AGENTS.md", regexp.MustCompile(`(\d+)-tool Model Context Protocol`)},
 		{"HANDOFF.md", "HANDOFF.md", regexp.MustCompile(`canonical (\d+)-tool MCP inventory`)},

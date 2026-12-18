@@ -14,9 +14,23 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 	prevHeartbeat := goals.SetClaimHeartbeatLiveness(true)
 	defer goals.SetClaimHeartbeatLiveness(prevHeartbeat)
 
-	st, _ := store.OpenRO(dbPath)
-	if st != nil {
-		defer st.Close()
+	isCreateDryRun := len(opts) > 0 && opts[0].dryRun && len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "create")
+	needStore := true
+	if isCreateDryRun {
+		pTrim := strings.TrimSpace(project)
+		if pTrim == "" || pTrim == "." {
+			needStore = false
+		} else if fi, statErr := os.Stat(pTrim); statErr == nil && fi.IsDir() {
+			needStore = false
+		}
+	}
+
+	var st *store.Store
+	if needStore {
+		st, _ = store.OpenRO(dbPath)
+		if st != nil {
+			defer st.Close()
+		}
 	}
 
 	noBuild := false

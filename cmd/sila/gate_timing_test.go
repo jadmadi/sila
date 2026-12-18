@@ -31,13 +31,17 @@ func TestEvaluateGatePreCommitRecordsTimingsAndCachesAcrossReceiptWrites(t *test
 	repo := t.TempDir()
 	initGateTimingRepo(t, repo)
 
-	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Agents\n\nRun `python3 -m unittest` before committing.\n"), 0o644); err != nil {
+	binDir := t.TempDir()
+	pytestShim := filepath.Join(binDir, "pytest")
+	if err := os.WriteFile(pytestShim, []byte("#!/bin/sh\necho ok\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Agents\n\nRun `pytest` before committing.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, "app.py"), []byte("def f():\n    return 1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "test_app.py"), []byte("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("git", "-C", repo, "add", ".")

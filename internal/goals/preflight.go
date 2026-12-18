@@ -77,8 +77,8 @@ func PreFlightGoalCheck(rootDir string, params CreateGoalParams) (*PreFlightRepo
 		report.Errors = append(report.Errors, fmt.Sprintf("goal %q already exists in goals/%s", slug, slug))
 	}
 
-	// Scan existing repository goals
-	audit, err := ScanGoals(rootDir)
+	// Scan existing repository goals without side effects (safe for dry-run previews).
+	audit, err := ScanGoalsReadOnly(rootDir)
 	if err != nil && !strings.Contains(err.Error(), "no goals directory") {
 		// Non-fatal, but record if scan failed
 		report.Warnings = append(report.Warnings, fmt.Sprintf("failed to scan existing goals: %v", err))

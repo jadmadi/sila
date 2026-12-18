@@ -200,11 +200,11 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 	}
 	const (
 		recallStalePenalty = 600.0
-		recallBranchBoost  = 35.0
-		recallHeadBoost    = 25.0
+		recallBranchBoost  = 20.0
+		recallHeadBoost    = 15.0
 	)
 	freshGitBoost := func(branch, head string, stale bool) float64 {
-		if stale {
+		if stale || ctx != nil {
 			return 0
 		}
 		b := 0.0
@@ -254,6 +254,9 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			}
 			if stale {
 				finalScore -= recallStalePenalty
+				if finalScore < 1 {
+					finalScore = 1
+				}
 			}
 			reasons := buildRecallMatchReasons(score, matchedProj, grounded, stale, isRecent, matchedRepoFilesForTerms(l.RepoFiles, terms))
 			opts.Trace.Add(RecallTraceEntry{Stage: "lesson", ID: l.ID, Kind: "lesson", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, FinalScore: finalScore, Decision: "kept"})
@@ -322,6 +325,9 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			}
 			if stale {
 				finalScore -= recallStalePenalty
+				if finalScore < 1 {
+					finalScore = 1
+				}
 			}
 			reasons := buildRecallMatchReasons(score, matchedProj, grounded, stale, isRecent, matchedRepoFilesForTerms(c.RepoFiles, terms))
 			opts.Trace.Add(RecallTraceEntry{Stage: "case", ID: c.ID, Kind: "case", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, FinalScore: finalScore, Decision: "kept"})
@@ -390,6 +396,9 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			}
 			if stale {
 				finalScore -= recallStalePenalty
+				if finalScore < 1 {
+					finalScore = 1
+				}
 			}
 			if ceiling := recallFactBase + recallTierSpan; finalScore > ceiling {
 				finalScore = ceiling

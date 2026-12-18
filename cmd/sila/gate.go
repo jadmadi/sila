@@ -1952,7 +1952,7 @@ var codeExtensions = map[string]bool{
 }
 
 var manifestFiles = map[string]bool{
-	"go.mod": true, "go.sum": true, "build.sh": true, "makefile": true,
+	"go.mod": true, "go.sum": true, "build.sh": true, "makefile": true, "justfile": true, ".justfile": true,
 	"package.json": true, "pnpm-lock.yaml": true, "package-lock.json": true, "yarn.lock": true, "bun.lockb": true,
 	"tsconfig.json": true,
 	"cargo.toml":    true, "cargo.lock": true,

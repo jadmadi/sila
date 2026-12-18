@@ -2860,6 +2860,7 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 
 	var originalClaimedAt time.Time
 	existingSession := ""
+	existingHeartbeat := false
 	if existing, err := LoadEffectiveClaim(rootDir, slug); err == nil && existing != nil {
 		existingSession = existing.SessionID
 		existingAgent := strings.TrimPrefix(existing.ClaimedBy, "@")
@@ -2872,6 +2873,9 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 			// Cleanly reclaim stale claim, or refresh active claim idempotently for the holding agent
 			if isSameAgent && !existing.ClaimedAt.IsZero() {
 				originalClaimedAt = existing.ClaimedAt
+			}
+			if isSameAgent && existing.LivenessMode == "heartbeat" {
+				existingHeartbeat = true
 			}
 		} else if !force {
 			dur := "recently"
@@ -2896,7 +2900,10 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 	}
 
 	claimPID, livenessMode := claimOwnerPID()
-	if sessionID != "" && livenessMode == "" {
+	if existingHeartbeat {
+		claimPID = 0
+		livenessMode = "heartbeat"
+	} else if sessionID != "" && livenessMode == "" {
 		livenessMode = "heartbeat"
 	}
 	claim := &GoalClaim{

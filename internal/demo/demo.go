@@ -574,7 +574,7 @@ func gitInitDemoRepo(dir string) error {
 		)
 		return cmd.Run()
 	}
-	if err := run("init", "-q"); err != nil {
+	if err := run("init", "-q", "-b", "feat/payment-idempotency"); err != nil {
 		return err
 	}
 	// Stage the whole tree so the sandbox looks like a real checked-out repo.
