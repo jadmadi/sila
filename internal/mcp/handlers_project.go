@@ -469,13 +469,28 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 			s.sendError(req.ID, -32602, "Invalid params", err.Error())
 			return true
 		}
+		targetDir, _ := s.resolveTargetProjectDir(args.Project)
+		if s.store != nil && targetDir != "" {
+			rawProj := strings.TrimSpace(args.Project)
+			isDirTarget := rawProj == ""
+			if !isDirTarget {
+				if fi, statErr := os.Stat(rawProj); statErr == nil && fi.IsDir() {
+					isDirTarget = true
+				}
+			}
+			if isDirTarget {
+				if ensured, eErr := s.store.EnsureProject(targetDir); eErr == nil && ensured.ID != "" {
+					projectID = ensured.ID
+				}
+			}
+		}
 		branch := args.Branch
 		if branch == "" {
-			targetDir, _ := s.resolveTargetProjectDir(args.Project)
-			if targetDir == "" {
-				targetDir = "."
+			dirForGit := targetDir
+			if dirForGit == "" {
+				dirForGit = "."
 			}
-			gitCtx := dream.DetectGitContext(targetDir)
+			gitCtx := dream.DetectGitContext(dirForGit)
 			branch = gitCtx.Branch
 		}
 		h := store.Handoff{
