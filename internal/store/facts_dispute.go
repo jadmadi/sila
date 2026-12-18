@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -17,12 +18,12 @@ type DisputedFactRecord struct {
 	Branch         string `json:"branch,omitempty"`
 	PromotedAt     string `json:"promoted_at,omitempty"`
 	IsStale        bool   `json:"is_stale"`
-	Classification string `json:"classification"` // "active" or "stale"
+	Classification string `json:"classification"` // "active", "pending", or "stale"
 	Reason         string `json:"reason,omitempty"`
 }
 
 // DisputedFactsSummary splits disputed facts into actionable current-branch
-// disputes versus stale, expired, orphaned, or other-branch conflicts.
+// disputes versus stale, expired, orphaned, pending, or other-branch conflicts.
 type DisputedFactsSummary struct {
 	ProjectID   string               `json:"project"`
 	Branch      string               `json:"branch,omitempty"`
@@ -113,8 +114,10 @@ func normalizeDisputeClaim(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(s)), " "))
 }
 
+const maxTTLSecondsDuration = math.MaxInt64 / int64(time.Second)
+
 func isTTLTimestampExpired(promotedAt string, ttlSeconds int64, now time.Time) bool {
-	if ttlSeconds <= 0 || strings.TrimSpace(promotedAt) == "" {
+	if ttlSeconds <= 0 || ttlSeconds > maxTTLSecondsDuration || strings.TrimSpace(promotedAt) == "" {
 		return false
 	}
 	t, err := time.Parse(time.RFC3339, strings.TrimSpace(promotedAt))
@@ -163,6 +166,74 @@ func (s *Store) ResolveDispute(winner, loser string) error {
 	return tx.Commit()
 }
 
+// resolveDisputeChecked atomically verifies both facts are still non-archived
+// and still paired with each other before archiving loser and clearing winner.
+// Returns applied=false when a concurrent update already changed the pair.
+func (s *Store) resolveDisputeChecked(winner, loser string) (bool, error) {
+	if winner == "" || loser == "" || winner == loser {
+		return false, fmt.Errorf("resolve needs two different fact ids")
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	resWinner, err := tx.Exec(`UPDATE facts SET disputed_by = ''
+		WHERE id = ? AND disputed_by = ? AND COALESCE(review_status, '') != 'archived'`, winner, loser)
+	if err != nil {
+		return false, err
+	}
+	nWin, err := resWinner.RowsAffected()
+	if err != nil || nWin != 1 {
+		return false, err
+	}
+	resLoser, err := tx.Exec(`UPDATE facts SET review_status = 'archived', is_stale = 1,
+		stale_reason = 'superseded by ' || ?, disputed_by = ''
+		WHERE id = ? AND disputed_by = ? AND COALESCE(review_status, '') != 'archived'`, winner, loser, winner)
+	if err != nil {
+		return false, err
+	}
+	nLose, err := resLoser.RowsAffected()
+	if err != nil || nLose != 1 {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// clearOrphanDisputeChecked clears disputed_by only if the fact still points to
+// expectedPeer and expectedPeer is still archived or missing.
+func (s *Store) clearOrphanDisputeChecked(id, expectedPeer string) (bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var peerStatus string
+	err = tx.QueryRow(`SELECT COALESCE(review_status, '') FROM facts WHERE id = ?`, expectedPeer).Scan(&peerStatus)
+	if err == nil && peerStatus != "archived" {
+		return false, nil
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return false, err
+	}
+	res, err := tx.Exec(`UPDATE facts SET disputed_by = ''
+		WHERE id = ? AND disputed_by = ? AND COALESCE(review_status, '') != 'archived'`, id, expectedPeer)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n != 1 {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 type rawDisputedRow struct {
 	id           string
 	disputedBy   string
@@ -170,6 +241,7 @@ type rawDisputedRow struct {
 	scopeKey     string
 	branch       string
 	promotedAt   string
+	validFrom    string
 	validUntil   string
 	ttlSeconds   int64
 	isStale      bool
@@ -178,7 +250,7 @@ type rawDisputedRow struct {
 }
 
 // ListDisputedFacts classifies every non-archived disputed fact in projectID
-// into active current-branch disputes versus stale/archived-branch conflicts.
+// into active current-branch disputes versus stale/pending/other-branch conflicts.
 func (s *Store) ListDisputedFacts(projectID, currentBranch string, now time.Time) (*DisputedFactsSummary, error) {
 	summary := &DisputedFactsSummary{
 		ProjectID: projectID,
@@ -191,7 +263,7 @@ func (s *Store) ListDisputedFacts(projectID, currentBranch string, now time.Time
 	}
 	nowUTC := now.UTC()
 	rows, err := s.DB.Query(`SELECT f.id, f.disputed_by, f.claim, f.scope_key, f.branch,
-			f.promoted_at, f.valid_until, f.ttl_seconds, f.is_stale, f.review_status,
+			f.promoted_at, f.valid_from, f.valid_until, f.ttl_seconds, f.is_stale, f.review_status,
 			EXISTS (
 				SELECT 1 FROM facts s
 				WHERE s.supersedes_id = f.id
@@ -213,7 +285,7 @@ func (s *Store) ListDisputedFacts(projectID, currentBranch string, now time.Time
 		var staleInt int
 		var supInt int
 		if err := rows.Scan(&r.id, &r.disputedBy, &r.claim, &r.scopeKey, &r.branch,
-			&r.promotedAt, &r.validUntil, &r.ttlSeconds, &staleInt, &r.reviewStatus, &supInt); err != nil {
+			&r.promotedAt, &r.validFrom, &r.validUntil, &r.ttlSeconds, &staleInt, &r.reviewStatus, &supInt); err != nil {
 			return nil, err
 		}
 		r.isStale = staleInt != 0
@@ -224,10 +296,12 @@ func (s *Store) ListDisputedFacts(projectID, currentBranch string, now time.Time
 		return nil, err
 	}
 
-	// Lookup partner status for any disputed_by peer so orphaned disputes are caught.
+	// Lookup partner status and valid_from so orphaned or not-yet-valid pairs are caught.
 	partnerStatus := make(map[string]string, len(all))
+	partnerValidFrom := make(map[string]string, len(all))
 	for _, r := range all {
 		partnerStatus[r.id] = r.reviewStatus
+		partnerValidFrom[r.id] = r.validFrom
 	}
 	for _, r := range all {
 		peer := strings.TrimSpace(r.disputedBy)
@@ -237,18 +311,19 @@ func (s *Store) ListDisputedFacts(projectID, currentBranch string, now time.Time
 		if _, seen := partnerStatus[peer]; seen {
 			continue
 		}
-		var status string
-		err := s.DB.QueryRow(`SELECT COALESCE(review_status, '') FROM facts WHERE id = ?`, peer).Scan(&status)
+		var status, vf string
+		err := s.DB.QueryRow(`SELECT COALESCE(review_status, ''), COALESCE(valid_from, '') FROM facts WHERE id = ?`, peer).Scan(&status, &vf)
 		if err == sql.ErrNoRows {
 			partnerStatus[peer] = "__missing__"
 		} else if err == nil {
 			partnerStatus[peer] = status
+			partnerValidFrom[peer] = vf
 		}
 	}
 
 	curBranch := strings.TrimSpace(currentBranch)
 	for _, r := range all {
-		reason := classifyDisputeStaleness(r, curBranch, nowUTC, partnerStatus)
+		reason := classifyDisputeStaleness(r, curBranch, nowUTC, partnerStatus, partnerValidFrom)
 		rec := DisputedFactRecord{
 			ID:         r.id,
 			DisputedBy: r.disputedBy,
@@ -256,13 +331,17 @@ func (s *Store) ListDisputedFacts(projectID, currentBranch string, now time.Time
 			ScopeKey:   r.scopeKey,
 			Branch:     strings.TrimSpace(r.branch),
 			PromotedAt: r.promotedAt,
-			IsStale:    r.isStale || reason != "",
+			IsStale:    r.isStale || (reason != "" && reason != "not_yet_valid" && !strings.HasPrefix(reason, "other_branch:")),
 			Reason:     reason,
 		}
-		if reason == "" {
+		switch {
+		case reason == "":
 			rec.Classification = "active"
 			summary.Active = append(summary.Active, rec)
-		} else {
+		case reason == "not_yet_valid":
+			rec.Classification = "pending"
+			summary.Stale = append(summary.Stale, rec)
+		default:
 			rec.Classification = "stale"
 			summary.Stale = append(summary.Stale, rec)
 		}
@@ -272,7 +351,21 @@ func (s *Store) ListDisputedFacts(projectID, currentBranch string, now time.Time
 	return summary, nil
 }
 
-func classifyDisputeStaleness(r rawDisputedRow, currentBranch string, now time.Time, partnerStatus map[string]string) string {
+func isFutureTimestamp(ts string, now time.Time) bool {
+	ts = strings.TrimSpace(ts)
+	if ts == "" {
+		return false
+	}
+	if t, err := time.Parse(time.RFC3339, ts); err == nil {
+		return t.After(now)
+	}
+	if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+		return t.After(now)
+	}
+	return false
+}
+
+func classifyDisputeStaleness(r rawDisputedRow, currentBranch string, now time.Time, partnerStatus, partnerValidFrom map[string]string) string {
 	if r.superseded {
 		return "superseded"
 	}
@@ -294,6 +387,12 @@ func classifyDisputeStaleness(r rawDisputedRow, currentBranch string, now time.T
 		case "archived":
 			return "partner_archived"
 		}
+		if isFutureTimestamp(partnerValidFrom[peer], now) {
+			return "not_yet_valid"
+		}
+	}
+	if isFutureTimestamp(r.validFrom, now) {
+		return "not_yet_valid"
 	}
 	if fb := strings.TrimSpace(r.branch); currentBranch != "" && fb != "" && fb != currentBranch {
 		return "other_branch:" + fb
@@ -301,9 +400,21 @@ func classifyDisputeStaleness(r rawDisputedRow, currentBranch string, now time.T
 	return ""
 }
 
+// isAutoCleanableReason returns true only for genuinely stale, expired,
+// superseded, or orphaned disputes. Fresh other-branch and not-yet-valid
+// disputes are hidden from the active banner but never auto-archived.
+func isAutoCleanableReason(reason string) bool {
+	switch reason {
+	case "stale", "expired", "superseded", "partner_archived", "partner_missing":
+		return true
+	default:
+		return false
+	}
+}
+
 // AutoSupersedeStaleDisputes deterministically resolves stale, expired,
-// orphaned, and off-branch disputes while leaving active current-branch
-// conflict pairs untouched for explicit triage.
+// superseded, and orphaned disputes while leaving active current-branch,
+// pending (not_yet_valid), and fresh other-branch conflict pairs untouched.
 func (s *Store) AutoSupersedeStaleDisputes(projectID, currentBranch string, now time.Time, dryRun bool) (*BatchDisputeResolution, error) {
 	summary, err := s.ListDisputedFacts(projectID, currentBranch, now)
 	if err != nil {
@@ -329,24 +440,27 @@ func (s *Store) AutoSupersedeStaleDisputes(projectID, currentBranch string, now 
 	sort.Slice(staleSorted, func(i, j int) bool { return staleSorted[i].ID < staleSorted[j].ID })
 
 	for _, r := range staleSorted {
-		if handled[r.ID] {
+		if handled[r.ID] || !isAutoCleanableReason(r.Reason) {
 			continue
 		}
 		peerID := strings.TrimSpace(r.DisputedBy)
 		peer, hasPeer := byID[peerID]
 		if !hasPeer || r.Reason == "partner_archived" || r.Reason == "partner_missing" {
 			handled[r.ID] = true
-			action := BatchDisputeAction{
+			if !dryRun {
+				applied, err := s.clearOrphanDisputeChecked(r.ID, peerID)
+				if err != nil {
+					return nil, err
+				}
+				if !applied {
+					continue
+				}
+			}
+			res.Actions = append(res.Actions, BatchDisputeAction{
 				Action: "clear_orphan",
 				Winner: r.ID,
 				Reason: r.Reason,
-			}
-			if !dryRun {
-				if _, err := s.DB.Exec(`UPDATE facts SET disputed_by = '' WHERE id = ?`, r.ID); err != nil {
-					return nil, err
-				}
-			}
-			res.Actions = append(res.Actions, action)
+			})
 			continue
 		}
 		if handled[peer.ID] {
@@ -357,11 +471,12 @@ func (s *Store) AutoSupersedeStaleDisputes(projectID, currentBranch string, now 
 
 		var winner, loser DisputedFactRecord
 		var reason string
-		if peer.Classification == "active" {
+		if !isAutoCleanableReason(peer.Reason) {
+			// Peer is fresh (active or fresh other-branch/pending); archive the truly stale side.
 			winner, loser = peer, r
 			reason = fmt.Sprintf("loser %s (%s)", loser.ID, r.Reason)
 		} else {
-			// Both sides are stale/off-branch: keep the newer promoted_at, tie-break by id.
+			// Both sides are genuinely stale/expired/superseded: keep newer promoted_at, tie-break by id.
 			if r.PromotedAt > peer.PromotedAt || (r.PromotedAt == peer.PromotedAt && r.ID > peer.ID) {
 				winner, loser = r, peer
 			} else {
@@ -370,8 +485,12 @@ func (s *Store) AutoSupersedeStaleDisputes(projectID, currentBranch string, now 
 			reason = fmt.Sprintf("both stale (%s vs %s); kept newer", r.Reason, peer.Reason)
 		}
 		if !dryRun {
-			if err := s.ResolveDispute(winner.ID, loser.ID); err != nil {
+			applied, err := s.resolveDisputeChecked(winner.ID, loser.ID)
+			if err != nil {
 				return nil, err
+			}
+			if !applied {
+				continue
 			}
 		}
 		res.Actions = append(res.Actions, BatchDisputeAction{
@@ -393,9 +512,10 @@ func (s *Store) AutoSupersedeStaleDisputes(projectID, currentBranch string, now 
 		res.RemainingActive = remaining
 	} else {
 		after, err := s.ListDisputedFacts(projectID, currentBranch, now)
-		if err == nil {
-			res.RemainingActive = after.ActiveCount
+		if err != nil {
+			return nil, fmt.Errorf("recount remaining disputes: %w", err)
 		}
+		res.RemainingActive = after.ActiveCount
 	}
 	return res, nil
 }
@@ -407,7 +527,7 @@ func (s *Store) DisputedFactLine(projectID string) (string, error) {
 }
 
 // DisputedFactLineForBranch renders active current-branch disputes only,
-// suppressing stale, expired, orphaned, and other-branch conflicts from prime.
+// suppressing stale, expired, orphaned, pending, and other-branch conflicts from prime.
 func (s *Store) DisputedFactLineForBranch(projectID, currentBranch string) (string, error) {
 	summary, err := s.ListDisputedFacts(projectID, currentBranch, time.Now().UTC())
 	if err != nil {

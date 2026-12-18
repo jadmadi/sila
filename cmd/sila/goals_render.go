@@ -94,7 +94,7 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 	commitMsg := gc.commitMsg
 
 	machineRead := jsonOut || toonOut || outModes.porcelain
-	readOnly := (machineRead && !outModes.sync) || noSync || checkMode || statsMode || filterMode != "" || sessionID != ""
+	readOnly := ((machineRead && !outModes.sync) || noSync || checkMode || statsMode || filterMode != "" || sessionID != "") && !gc.resolveMode
 	if readOnly {
 		targetDir = gc.resolveCanonicalReadDir(targetDir)
 	} else if targetDir == "" {

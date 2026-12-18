@@ -287,6 +287,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 			visibility: *rf.visibilityFlag,
 			jsonOut:    *rf.jsonOut,
 			toonOut:    *rf.toonOut,
+			dryRun:     *rf.dryRunFlag,
 		}, fs.Args())
 	case "note", "notes":
 		noteArgs := fs.Args()

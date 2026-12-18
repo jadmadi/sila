@@ -751,20 +751,29 @@ func (s *Server) handleGoalsTool(req JSONRPCRequest, name string, rawArgs json.R
 			s.sendError(req.ID, -32603, "Archive error", err.Error())
 			return true
 		}
+		var syncWarning string
 		if !args.DryRun {
-			if audit, err := goals.ScanGoals(targetDir); err == nil {
-				_ = goals.SyncReadme(targetDir, audit)
+			if audit, scanErr := goals.ScanGoals(targetDir); scanErr != nil {
+				syncWarning = fmt.Sprintf("goals archived, but scanning goals for README sync failed: %v (run `sila goals` to reconcile)", scanErr)
+			} else if syncErr := goals.SyncReadme(targetDir, audit); syncErr != nil {
+				syncWarning = fmt.Sprintf("goals archived, but updating goals/README.md failed: %v (run `sila goals` to reconcile)", syncErr)
 			}
 		}
 		msg := fmt.Sprintf("✔ Archived %d goal(s) into goals/GOALS_LOG.md", len(entries))
 		if args.DryRun {
 			msg = fmt.Sprintf("· Archive dry run: %d goal(s) eligible", len(entries))
+		} else if syncWarning != "" {
+			msg += " (warning: " + syncWarning + ")"
 		}
-		s.sendToolResult(req.ID, map[string]any{
+		payload := map[string]any{
 			"dry_run":  args.DryRun,
 			"count":    len(entries),
 			"archived": entries,
-		}, msg)
+		}
+		if syncWarning != "" {
+			payload["sync_warning"] = syncWarning
+		}
+		s.sendToolResult(req.ID, payload, msg)
 		return true
 
 	case "validate_goals":

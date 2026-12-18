@@ -314,7 +314,14 @@ func loadTool(st *store.Store, src *loaders.Source, opts Options) loaded {
 			return ld
 		}
 		if wm == "" && opts.ProjectSel != "" && src.Name != "git" {
-			wm, _ = st.GetWatermark(opts.RunID, src.Name)
+			// Preserve legacy <tool>:<projectID> scoped cursors when selector was
+			// canonicalized from a project ID to a directory path.
+			if p, ok, pErr := st.ProjectForDir(filterSel); pErr == nil && ok && p.ID != "" && p.ID != opts.ProjectSel {
+				wm, _ = st.GetWatermark(opts.RunID, src.Name+":"+p.ID)
+			}
+			if wm == "" {
+				wm, _ = st.GetWatermark(opts.RunID, src.Name)
+			}
 		}
 	}
 	if opts.Full {

@@ -89,7 +89,15 @@ func ArchiveGoalsWithOptions(repoRoot string, slugs []string, dryRun bool, opts 
 	if len(slugs) == 0 {
 		return nil, fmt.Errorf("at least one goal slug is required")
 	}
-	audit, err := ScanGoals(root)
+	var (
+		audit *AuditResult
+		err   error
+	)
+	if dryRun {
+		audit, err = ScanGoalsReadOnly(root)
+	} else {
+		audit, err = ScanGoals(root)
+	}
 	if err != nil {
 		return nil, err
 	}

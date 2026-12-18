@@ -195,3 +195,14 @@ func TestSyncReadmeResolveClearsConflictMarkersAndStages(t *testing.T) {
 		t.Fatalf("expected goals/README.md to be staged after --resolve, got staged=%q", staged)
 	}
 }
+
+func TestHasConflictMarkersPreservesMarkdownSetextPreamble(t *testing.T) {
+	setext := "Project Notes\n=======\nSome notes.\n"
+	if hasConflictMarkers(setext) {
+		t.Fatalf("valid Markdown Setext underline must not be treated as a Git conflict marker")
+	}
+	conflict := "<<<<<<< HEAD\nold\n=======\nnew\n>>>>>>> feat/other\n"
+	if !hasConflictMarkers(conflict) {
+		t.Fatalf("expected real Git conflict block to be detected")
+	}
+}

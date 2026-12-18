@@ -304,11 +304,17 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 	if cards, cerr := st.LatestSessionCards(context.Background(), summary.ProjectID, 3); cerr == nil && md != "" {
 		md += dream.FormatSessionCards(cards, 3)
 	}
-	branchDir := cwd
-	if fi, statErr := os.Stat(project); statErr == nil && fi.IsDir() {
-		branchDir = project
+	curBranch := strings.TrimSpace(summary.Git.Branch)
+	if curBranch == "" {
+		branchDir := summary.ProjectDir
+		if branchDir == "" {
+			branchDir = cwd
+		}
+		if fi, statErr := os.Stat(project); statErr == nil && fi.IsDir() {
+			branchDir = project
+		}
+		curBranch = dream.DetectGitContext(branchDir).Branch
 	}
-	curBranch := dream.DetectGitContext(branchDir).Branch
 	if disputedLine, derr := st.DisputedFactLineForBranch(summary.ProjectID, curBranch); derr == nil && disputedLine != "" {
 		md = disputedLine + "\n\n" + md
 	}

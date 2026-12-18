@@ -27,26 +27,26 @@ type jsonSourcesTool struct {
 	Guidance        string        `json:"guidance"`
 }
 
-func resolvePreviewProjectScope(st *store.Store, sel string) string {
+func resolvePreviewProjectScope(st *store.Store, sel string) (string, error) {
 	sel = strings.TrimSpace(sel)
 	if sel == "" {
-		return ""
+		return "", nil
 	}
 	if fi, err := os.Stat(sel); err == nil && fi.IsDir() {
 		if abs, aErr := filepath.Abs(sel); aErr == nil {
-			return store.CanonicalProjectPath(abs)
+			return store.CanonicalProjectPath(abs), nil
 		}
-		return store.CanonicalProjectPath(sel)
+		return store.CanonicalProjectPath(sel), nil
 	}
 	if st != nil {
 		if p, err := st.ResolveProject(sel); err == nil && p.Path != "" {
-			return store.CanonicalProjectPath(p.Path)
+			return store.CanonicalProjectPath(p.Path), nil
 		}
 	}
 	if filepath.IsAbs(sel) {
-		return store.CanonicalProjectPath(sel)
+		return store.CanonicalProjectPath(sel), nil
 	}
-	return sel
+	return "", fmt.Errorf("project %q is not a directory or registered project; pass a path such as --project=.", sel)
 }
 
 // runSources implements `sila sources`: inspect the host OS environment,
@@ -77,7 +77,11 @@ func runSources(ui render.UI, dbPath, project string, jsonOut, verbose bool, arg
 	}
 
 	matrix := sources.Discover(st)
-	projectScope := resolvePreviewProjectScope(st, project)
+	projectScope, scopeErr := resolvePreviewProjectScope(st, project)
+	if scopeErr != nil {
+		fmt.Fprintf(os.Stderr, "sila sources: %v\n", scopeErr)
+		os.Exit(1)
+	}
 	previewByTool := make(map[string]ingest.Result)
 	if projectScope != "" {
 		if prevResults, err := ingest.Preview(st, ingest.Options{

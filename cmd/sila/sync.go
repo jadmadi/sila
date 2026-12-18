@@ -42,7 +42,7 @@ func workspaceStoreScope(st *store.Store, project string, globalRequested bool) 
 // whenever it points to a directory on disk or a registered project with a path.
 // Keeping the full canonical path prevents basename collisions between distinct
 // repositories during project-scoped sync and preview.
-func resolveSyncProjectScope(st *store.Store, project string, isGlobal bool) (string, bool) {
+func resolveSyncProjectScope(st *store.Store, project string, isGlobal bool) (string, bool, error) {
 	project, scoped := workspaceStoreScope(st, project, isGlobal)
 	if !isGlobal && project == "" && st != nil {
 		if p, ok, err := st.ProjectForDir(""); err == nil && ok {
@@ -66,10 +66,18 @@ func resolveSyncProjectScope(st *store.Store, project string, isGlobal bool) (st
 				} else {
 					project = p.ID
 				}
+			} else if filepath.IsAbs(project) {
+				project = store.CanonicalProjectPath(project)
+			} else {
+				return "", scoped, fmt.Errorf("project %q is not a directory or registered project; pass a path such as --project=.", project)
 			}
+		} else if filepath.IsAbs(project) {
+			project = store.CanonicalProjectPath(project)
+		} else {
+			return "", scoped, fmt.Errorf("project %q is not a directory or registered project; pass a path such as --project=.", project)
 		}
 	}
-	return project, scoped
+	return project, scoped, nil
 }
 
 func runIngest(ui render.UI, dbPath, project string, jsonOut, verbose, full bool, since time.Time, tools []string) {
@@ -218,7 +226,12 @@ func runSync(ui render.UI, dbPath, project string, watchMode, forceSync, dryRun,
 				fmt.Fprintf(os.Stderr, "sila: %s\n", friendlyStoreError(statErr))
 				os.Exit(1)
 			}
-			project, _ = resolveSyncProjectScope(st, project, isGlobal)
+			var scopeErr error
+			project, _, scopeErr = resolveSyncProjectScope(st, project, isGlobal)
+			if scopeErr != nil {
+				fmt.Fprintf(os.Stderr, "sila sync: %v\n", scopeErr)
+				os.Exit(1)
+			}
 
 			if err := runSingleSyncCore(ui, st, project, true, full, jsonOut, verbose, since); err != nil {
 				fmt.Fprintf(os.Stderr, "sila: %s\n", friendlyStoreError(err))
@@ -233,7 +246,11 @@ func runSync(ui render.UI, dbPath, project string, watchMode, forceSync, dryRun,
 				return err
 			}
 			defer st.Close()
-			project, _ = resolveSyncProjectScope(st, project, isGlobal)
+			var scopeErr error
+			project, _, scopeErr = resolveSyncProjectScope(st, project, isGlobal)
+			if scopeErr != nil {
+				return scopeErr
+			}
 
 			if !forceSync {
 				if liveInfo, active, _ := store.CheckLiveLockScoped(dbPath, project); active && liveInfo != nil {

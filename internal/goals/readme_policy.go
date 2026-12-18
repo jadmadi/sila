@@ -121,11 +121,25 @@ func detectDefaultGitBranch(dir string) string {
 	return "main"
 }
 
-// hasConflictMarkers reports whether content contains Git merge conflict markers.
+// hasConflictMarkers reports whether content contains a Git merge conflict
+// block (<<<<<<< followed by ======= and >>>>>>>) rather than a lone Markdown
+// Setext heading underline.
 func hasConflictMarkers(content string) bool {
+	state := 0
 	for _, line := range strings.Split(content, "\n") {
-		if strings.HasPrefix(line, "<<<<<<<") || strings.HasPrefix(line, "=======") || strings.HasPrefix(line, ">>>>>>>") {
-			return true
+		switch state {
+		case 0:
+			if strings.HasPrefix(line, "<<<<<<<") {
+				state = 1
+			}
+		case 1:
+			if strings.HasPrefix(line, "=======") {
+				state = 2
+			}
+		case 2:
+			if strings.HasPrefix(line, ">>>>>>>") {
+				return true
+			}
 		}
 	}
 	return false

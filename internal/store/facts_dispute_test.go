@@ -115,7 +115,7 @@ func TestAutoSupersedeStaleDisputesDeterministicAndPreservesActive(t *testing.T)
 	insertDisputeFixtureFact(t, st, "f_old_stale", "old stale", "sc-mix", "main", older, "f_cur_active", 1, "approved", "")
 	insertDisputeFixtureFact(t, st, "f_cur_active", "active rule", "sc-mix", "main", newer, "f_old_stale", 0, "approved", "")
 
-	// 3. Both off-branch -> newer wins deterministically.
+	// 3. Both off-branch but FRESH -> hidden from main banner, NOT auto-archived!
 	insertDisputeFixtureFact(t, st, "f_feat_old", "feat old", "sc-b", "feat/x", older, "f_feat_new", 0, "approved", "")
 	insertDisputeFixtureFact(t, st, "f_feat_new", "feat new", "sc-b", "feat/x", newer, "f_feat_old", 0, "approved", "")
 
@@ -128,8 +128,8 @@ func TestAutoSupersedeStaleDisputesDeterministicAndPreservesActive(t *testing.T)
 	if err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if dry.ResolvedCount != 3 || dry.RemainingActive != 2 {
-		t.Fatalf("dry run = %+v, want resolved=3 remaining_active=2", dry)
+	if dry.ResolvedCount != 2 || dry.RemainingActive != 2 {
+		t.Fatalf("dry run = %+v, want resolved=2 remaining_active=2", dry)
 	}
 
 	// Apply for real.
@@ -137,15 +137,24 @@ func TestAutoSupersedeStaleDisputesDeterministicAndPreservesActive(t *testing.T)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if applied.ResolvedCount != 3 || applied.RemainingActive != 2 {
-		t.Fatalf("applied = %+v, want resolved=3 remaining_active=2", applied)
+	if applied.ResolvedCount != 2 || applied.RemainingActive != 2 {
+		t.Fatalf("applied = %+v, want resolved=2 remaining_active=2", applied)
 	}
 
 	after, err := st.ListDisputedFacts("proj-1", "main", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("ListDisputedFacts after: %v", err)
 	}
-	if after.StaleCount != 0 || after.ActiveCount != 2 {
-		t.Fatalf("after = active=%d stale=%d, want active=2 stale=0", after.ActiveCount, after.StaleCount)
+	// The two fresh feat/x disputes stay preserved as hidden other_branch disputes on main.
+	if after.StaleCount != 2 || after.ActiveCount != 2 {
+		t.Fatalf("after = active=%d stale=%d, want active=2 stale=2 (fresh other-branch preserved)", after.ActiveCount, after.StaleCount)
+	}
+	// Switching back to feat/x shows both fresh feat/x disputes still active for triage.
+	onFeat, err := st.ListDisputedFacts("proj-1", "feat/x", time.Now().UTC())
+	if err != nil {
+		t.Fatalf("ListDisputedFacts feat/x: %v", err)
+	}
+	if onFeat.ActiveCount != 2 {
+		t.Fatalf("expected 2 preserved active disputes on feat/x, got %d", onFeat.ActiveCount)
 	}
 }

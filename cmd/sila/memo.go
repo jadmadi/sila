@@ -488,10 +488,16 @@ func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts 
 					fmt.Fprintf(os.Stderr, "sila memo: supersede: %v\n", resolveErr)
 					os.Exit(1)
 				}
-			} else if conflict, conflictErr := st.FindMemoConflictForBranch(project, scopeKey, fact.ID, fact.Branch, content, time.Now().UTC()); conflictErr == nil && conflict != "" {
-				if markErr := st.MarkDisputed(fact.ID, conflict); markErr == nil {
-					fact.DisputedBy = conflict
-					fmt.Fprintf(os.Stderr, "sila memo: possible conflict with %s; resolve with sila memo resolve %s --supersede=%s\n", conflict, fact.ID, conflict)
+			} else {
+				conflictBranch := strings.TrimSpace(fact.Branch)
+				if conflictBranch == "" {
+					conflictBranch = dream.DetectGitContext(effectiveDir).Branch
+				}
+				if conflict, conflictErr := st.FindMemoConflictForBranch(project, scopeKey, fact.ID, conflictBranch, content, time.Now().UTC()); conflictErr == nil && conflict != "" {
+					if markErr := st.MarkDisputed(fact.ID, conflict); markErr == nil {
+						fact.DisputedBy = conflict
+						fmt.Fprintf(os.Stderr, "sila memo: possible conflict with %s; resolve with sila memo resolve %s --supersede=%s\n", conflict, fact.ID, conflict)
+					}
 				}
 			}
 		}

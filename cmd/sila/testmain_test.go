@@ -26,25 +26,36 @@ func TestMain(m *testing.M) {
 	// cannot wipe the host's Go build cache while other packages compile in
 	// parallel. Export the host GOCACHE under a dedicated variable so read-only
 	// subprocess builds (e.g. TestOutputGoldenContracts) can reuse warm objects.
-	home, err := os.UserHomeDir()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	var hostHome string
+	resolveHostHome := func() string {
+		if hostHome != "" {
+			return hostHome
+		}
+		h, hErr := os.UserHomeDir()
+		if hErr != nil {
+			return root
+		}
+		hostHome = h
+		return hostHome
 	}
 	gopath := os.Getenv("GOPATH")
 	if gopath == "" {
-		gopath = filepath.Join(home, "go")
+		gopath = filepath.Join(resolveHostHome(), "go")
 	}
 	gomodcache := os.Getenv("GOMODCACHE")
 	if gomodcache == "" {
-		gomodcache = filepath.Join(gopath, "pkg", "mod")
+		firstGoPath := gopath
+		if entries := filepath.SplitList(gopath); len(entries) > 0 && entries[0] != "" {
+			firstGoPath = entries[0]
+		}
+		gomodcache = filepath.Join(firstGoPath, "pkg", "mod")
 	}
 	hostGoCache := os.Getenv("GOCACHE")
 	if hostGoCache == "" {
 		if userCache, cErr := os.UserCacheDir(); cErr == nil && userCache != "" {
 			hostGoCache = filepath.Join(userCache, "go-build")
 		} else {
-			hostGoCache = filepath.Join(home, ".cache", "go-build")
+			hostGoCache = filepath.Join(resolveHostHome(), ".cache", "go-build")
 		}
 	}
 	env := map[string]string{
