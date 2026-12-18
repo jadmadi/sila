@@ -336,6 +336,12 @@ func prepareGoalCreate(params CreateGoalParams) (*goalCreateRendered, error) {
 			factsContent = renderDefaultFactsMD(params, title)
 		}
 		writeFacts = true
+	} else {
+		existingFacts, err := os.ReadFile(factsPath)
+		if err != nil {
+			return nil, fmt.Errorf("read existing facts.md: %w", err)
+		}
+		factsContent = string(existingFacts)
 	}
 
 	// 3. Render plan.md

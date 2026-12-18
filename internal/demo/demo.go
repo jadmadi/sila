@@ -575,7 +575,12 @@ func gitInitDemoRepo(dir string) error {
 		return cmd.Run()
 	}
 	if err := run("init", "-q", "-b", "feat/payment-idempotency"); err != nil {
-		return err
+		if err2 := run("init", "-q"); err2 != nil {
+			return err2
+		}
+		if err2 := run("symbolic-ref", "HEAD", "refs/heads/feat/payment-idempotency"); err2 != nil {
+			return err2
+		}
 	}
 	// Stage the whole tree so the sandbox looks like a real checked-out repo.
 	// .gitignore keeps .sila/ and claim files out of history, exactly as a

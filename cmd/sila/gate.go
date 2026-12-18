@@ -2950,14 +2950,6 @@ func gateJustfileChecksForTier(cwd string, preCommit bool) []gateCheck {
 					DurationMS: durMS(time.Since(start)),
 				}
 			}
-			if !onboard.IsSilaSourceRepo(cwd) && !hasExternalSourceChanges(cwd) {
-				return gateCheck{
-					Name:       checkName,
-					Status:     "pass",
-					Detail:     fmt.Sprintf("skipped just %s (no source code or manifest files modified)", recipe),
-					DurationMS: durMS(time.Since(start)),
-				}
-			}
 		}
 		cmdKey := "just " + recipe
 		if cached, hit := checkGateGreenReceipt(cwd, cmdKey, ""); hit {
@@ -2965,6 +2957,7 @@ func gateJustfileChecksForTier(cwd string, preCommit bool) []gateCheck {
 			cached.DurationMS = durMS(time.Since(start))
 			return cached
 		}
+		beforeHash, _, _, _ := gateTreeStateHash(cwd, cmdKey)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		out, dur, err := silagate.RunJustRecipe(ctx, cwd, recipe)
@@ -2978,7 +2971,7 @@ func gateJustfileChecksForTier(cwd string, preCommit bool) []gateCheck {
 			}
 		}
 		detail := fmt.Sprintf("just %s passed in %s", recipe, dur.Round(time.Millisecond))
-		saveGateGreenReceipt(cwd, cmdKey, detail)
+		saveGateGreenReceiptIfUnchanged(cwd, cmdKey, beforeHash, detail)
 		return gateCheck{Name: checkName, Status: "pass", Detail: detail, DurationMS: durMS(dur)}
 	}
 	if info.HasCheck {

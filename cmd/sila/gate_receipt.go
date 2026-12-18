@@ -116,6 +116,19 @@ func saveGateGreenReceipt(dir, cmdKey, detail string) {
 	_ = pruneExpiredGateReceipts(receiptDir, time.Now().UTC())
 }
 
+// saveGateGreenReceiptIfUnchanged persists a verified receipt only when the
+// working tree state still matches expectedTreeHash captured before execution.
+func saveGateGreenReceiptIfUnchanged(dir, cmdKey, expectedTreeHash, detail string) {
+	if expectedTreeHash == "" {
+		return
+	}
+	afterHash, _, _, err := gateTreeStateHash(dir, cmdKey)
+	if err != nil || afterHash != expectedTreeHash {
+		return
+	}
+	saveGateGreenReceipt(dir, cmdKey, detail)
+}
+
 // isExcludedGateReceiptPath returns true for runtime gate artifacts
 // (goals/<slug>/baseline.json and .sila/gate/* run logs) so writing a gate
 // receipt or baseline never invalidates a cached green receipt.
