@@ -171,11 +171,21 @@ func TestScopedIngestHomeSilaRepoDoesNotAbsorbNoProject(t *testing.T) {
 	if noProjRes[0].NewRecords != 1 {
 		t.Fatalf("noProjSel NewRecords = %d, want 1", noProjRes[0].NewRecords)
 	}
-	var content string
-	if err := stNoProj.DB.QueryRow(`SELECT content FROM messages LIMIT 1`).Scan(&content); err != nil {
+	var content, storedProjID string
+	if err := stNoProj.DB.QueryRow(`SELECT content, project_id FROM messages LIMIT 1`).Scan(&content, &storedProjID); err != nil {
 		t.Fatal(err)
 	}
 	if content != "unscoped empty project msg" {
 		t.Fatalf("noProjSel stored content = %q, want %q", content, "unscoped empty project msg")
+	}
+	if storedProjID == store.ProjectID(store.CanonicalProjectPath(homeSilaRepo)) {
+		t.Fatalf("no-project message was wrongly assigned to real repo ID %q", storedProjID)
+	}
+	storedProjs, err := stNoProj.Projects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(storedProjs) != 1 || filepath.Base(storedProjs[0].Path) != "no-project" {
+		t.Fatalf("expected stored synthetic no-project entry, got %+v", storedProjs)
 	}
 }

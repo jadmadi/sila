@@ -356,8 +356,9 @@ func loadTool(st *store.Store, src *loaders.Source, opts Options) loaded {
 		ld.err = err
 		return ld
 	}
+	isSyntheticNoProj := IsSyntheticNoProjectSelector(filterSel)
 	var projSel *string
-	if filterSel != "" {
+	if filterSel != "" && !isSyntheticNoProj {
 		s := filterSel
 		projSel = &s
 	}
@@ -368,6 +369,8 @@ func loadTool(st *store.Store, src *loaders.Source, opts Options) loaded {
 		repoDir, wmKey := gitScopeFor(st, opts.ProjectSel)
 		ld.wmKey = wmKey
 		projSel = &repoDir
+	} else if isSyntheticNoProj {
+		ld.wmKey = src.Name + ":no-project"
 	} else if opts.ProjectSel != "" {
 		ld.wmKey = src.Name + ":" + opts.ProjectSel
 	}
@@ -378,7 +381,7 @@ func loadTool(st *store.Store, src *loaders.Source, opts Options) loaded {
 			ld.err = err
 			return ld
 		}
-		if wm == "" && opts.ProjectSel != "" && src.Name != "git" {
+		if wm == "" && opts.ProjectSel != "" && src.Name != "git" && !isSyntheticNoProj {
 			// Preserve legacy <tool>:<projectID> scoped cursors when selector was
 			// canonicalized from a project ID to a directory path.
 			if p, ok, pErr := st.ProjectForDir(filterSel); pErr == nil && ok && p.ID != "" && p.ID != opts.ProjectSel {

@@ -65,7 +65,7 @@ func BuildAutoHandoff(st *store.Store, projectID, projectDir, sessionID, request
 
 	latest, _ := st.LatestHandoffForBranch(projectID, gitCtx.Branch)
 	sameScope := latest != nil && latest.ProjectID == projectID && latest.Branch == gitCtx.Branch
-	if !sameScope {
+	if !sameScope || !latest.IsPending() {
 		if claimed, err := st.LatestClaimedHandoffForBranch(projectID, gitCtx.Branch); err == nil && claimed != nil {
 			latest = claimed
 			sameScope = true

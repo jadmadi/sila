@@ -108,6 +108,12 @@ func CanonicalProjectPath(path string) string {
 		p = config.NormalizePath(resolved)
 	}
 
+	// Never collapse the synthetic no-project bucket into an enclosing Git repo
+	// (for example when $HOME/sila itself is a Git checkout).
+	if isSyntheticNoProjectPath(p) {
+		return p
+	}
+
 	// 1. Walk up from p checking for .git (file for worktree, dir for repo root)
 	cur := filepath.FromSlash(p)
 	for {
@@ -184,6 +190,23 @@ func CanonicalProjectPath(path string) string {
 	}
 
 	return p
+}
+
+func isSyntheticNoProjectPath(normalized string) bool {
+	home := strings.TrimSpace(os.Getenv("HOME"))
+	if home == "" {
+		return false
+	}
+	raw := config.NormalizePath(filepath.Join(home, "sila", "no-project"))
+	if normalized == raw {
+		return true
+	}
+	if resolvedHome, err := filepath.EvalSymlinks(home); err == nil {
+		if normalized == config.NormalizePath(filepath.Join(resolvedHome, "sila", "no-project")) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasWorkspaceBoundaryBetween(start, stop string) bool {
