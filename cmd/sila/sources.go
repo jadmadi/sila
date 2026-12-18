@@ -3,8 +3,11 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/jadmadi/sila/internal/assess"
+	"github.com/jadmadi/sila/internal/ingest"
 	"github.com/jadmadi/sila/internal/render"
 	"github.com/jadmadi/sila/internal/sources"
 	"github.com/jadmadi/sila/internal/store"
@@ -12,19 +15,43 @@ import (
 
 // jsonSourcesTool is the stable `sila sources --json` per-tool shape.
 type jsonSourcesTool struct {
-	Name     string        `json:"name"`
-	Display  string        `json:"display"`
-	Status   string        `json:"status"`
-	Sessions int64         `json:"sessions"`
-	Messages int64         `json:"messages"`
-	Indexed  bool          `json:"indexed"`
-	Paths    []sources.Hit `json:"paths"`
-	Guidance string        `json:"guidance"`
+	Name            string        `json:"name"`
+	Display         string        `json:"display"`
+	Status          string        `json:"status"`
+	Sessions        int64         `json:"sessions"`
+	Messages        int64         `json:"messages"`
+	ProjectSessions int64         `json:"project_sessions,omitempty"`
+	ProjectMessages int64         `json:"project_messages,omitempty"`
+	Indexed         bool          `json:"indexed"`
+	Paths           []sources.Hit `json:"paths"`
+	Guidance        string        `json:"guidance"`
+}
+
+func resolvePreviewProjectScope(st *store.Store, sel string) string {
+	sel = strings.TrimSpace(sel)
+	if sel == "" {
+		return ""
+	}
+	if fi, err := os.Stat(sel); err == nil && fi.IsDir() {
+		if abs, aErr := filepath.Abs(sel); aErr == nil {
+			return store.CanonicalProjectPath(abs)
+		}
+		return store.CanonicalProjectPath(sel)
+	}
+	if st != nil {
+		if p, err := st.ResolveProject(sel); err == nil && p.Path != "" {
+			return store.CanonicalProjectPath(p.Path)
+		}
+	}
+	if filepath.IsAbs(sel) {
+		return store.CanonicalProjectPath(sel)
+	}
+	return sel
 }
 
 // runSources implements `sila sources`: inspect the host OS environment,
 // discover installed AI coding tools, or manage regulatory source catalogs.
-func runSources(ui render.UI, dbPath string, jsonOut, verbose bool, args []string) {
+func runSources(ui render.UI, dbPath, project string, jsonOut, verbose bool, args []string) {
 	if len(args) > 0 {
 		switch args[0] {
 		case "check":
@@ -50,19 +77,39 @@ func runSources(ui render.UI, dbPath string, jsonOut, verbose bool, args []strin
 	}
 
 	matrix := sources.Discover(st)
+	projectScope := resolvePreviewProjectScope(st, project)
+	previewByTool := make(map[string]ingest.Result)
+	if projectScope != "" {
+		if prevResults, err := ingest.Preview(st, ingest.Options{
+			ProjectSel: projectScope,
+			Full:       true,
+		}); err == nil {
+			for _, r := range prevResults {
+				if r.Error == nil {
+					previewByTool[r.Tool] = r
+				}
+			}
+		}
+	}
 
 	if jsonOut {
 		type jsonSources struct {
-			Host  sources.Host      `json:"host"`
-			Tools []jsonSourcesTool `json:"tools"`
+			Host    sources.Host      `json:"host"`
+			Project string            `json:"project,omitempty"`
+			Tools   []jsonSourcesTool `json:"tools"`
 		}
-		out := jsonSources{Host: matrix.Host}
+		out := jsonSources{Host: matrix.Host, Project: projectScope}
 		for _, t := range matrix.SortedTools() {
-			out.Tools = append(out.Tools, jsonSourcesTool{
+			jt := jsonSourcesTool{
 				Name: t.Name, Display: t.Display, Status: string(t.Status),
 				Sessions: t.Sessions, Messages: t.Messages, Indexed: t.Indexed,
 				Paths: t.Paths, Guidance: t.Guidance,
-			})
+			}
+			if pr, ok := previewByTool[t.Name]; ok {
+				jt.ProjectSessions = int64(pr.Sessions)
+				jt.ProjectMessages = int64(pr.NewRecords)
+			}
+			out.Tools = append(out.Tools, jt)
 		}
 		emitJSON(out)
 		return
@@ -71,15 +118,22 @@ func runSources(ui render.UI, dbPath string, jsonOut, verbose bool, args []strin
 	fmt.Fprintln(os.Stdout, ui.Cyan(ui.Bold("sila · sources")))
 	fmt.Fprintf(os.Stdout, "  %s/%s · home %s · store %s\n",
 		matrix.Host.OS, matrix.Host.Arch, matrix.Host.Home, matrix.Host.Store)
+	if projectScope != "" {
+		fmt.Fprintf(os.Stdout, "  %s %s\n", ui.Dim("scope:"), ui.Bold(projectScope))
+	}
 	if !matrix.Host.StoreExists {
-		fmt.Fprintln(os.Stdout, ui.Dim("  (no knowledge store yet — run `sila sync` to create one)"))
+		fmt.Fprintln(os.Stdout, ui.Dim("  (no knowledge store yet — preview with `sila sync --dry-run --project=.` or run `sila sync --project=.`)"))
 	}
 	fmt.Fprintln(os.Stdout)
 
 	headers := []string{"tool", "status", "sessions", "messages"}
 	aligns := []string{"l", "l", "r", "r"}
+	if projectScope != "" {
+		headers = append(headers, "proj sessions", "proj msgs")
+		aligns = append(aligns, "r", "r")
+	}
 	rows := make([][]string, 0, len(matrix.Tools))
-	var installed, indexed int64
+	var installed, indexed, projSessionsTotal, projMsgsTotal int64
 	for _, t := range matrix.SortedTools() {
 		if t.Status != sources.StatusMissing {
 			installed++
@@ -104,14 +158,33 @@ func runSources(ui render.UI, dbPath string, jsonOut, verbose bool, args []strin
 		if t.Messages > 0 {
 			messages = fmt.Sprint(t.Messages)
 		}
-		rows = append(rows, []string{
+		row := []string{
 			t.Display,
 			ui.Paint(statusCol, string(t.Status)),
 			sessions,
 			messages,
-		})
+		}
+		if projectScope != "" {
+			pSess := ui.Dim("-")
+			pMsgs := ui.Dim("-")
+			if pr, ok := previewByTool[t.Name]; ok && (pr.Sessions > 0 || pr.NewRecords > 0) {
+				pSess = ui.Bold(fmt.Sprint(pr.Sessions))
+				pMsgs = ui.Bold(fmt.Sprint(pr.NewRecords))
+				projSessionsTotal += int64(pr.Sessions)
+				projMsgsTotal += int64(pr.NewRecords)
+			}
+			row = append(row, pSess, pMsgs)
+		}
+		rows = append(rows, row)
 	}
 	fmt.Fprintln(os.Stdout, ui.Table(headers, rows, aligns))
+
+	if projectScope != "" {
+		fmt.Fprintf(os.Stdout, "  Project preview (%s): %s %s, %s %s ready to index.\n\n",
+			ui.Bold(filepath.Base(projectScope)),
+			ui.Bold(fmt.Sprint(projSessionsTotal)), plural(projSessionsTotal, "session"),
+			ui.Bold(fmt.Sprint(projMsgsTotal)), plural(projMsgsTotal, "message"))
+	}
 
 	// Setup guidance: one actionable line per non-missing tool.
 	fmt.Fprintln(os.Stdout, ui.Bold("Guidance"))
@@ -142,8 +215,10 @@ func runSources(ui render.UI, dbPath string, jsonOut, verbose bool, args []strin
 
 	fmt.Fprintln(os.Stdout)
 	switch {
+	case projectScope != "":
+		fmt.Fprintln(os.Stdout, actionLine(ui, fmt.Sprintf("sila sync --project=%s", projectScope), "index only this repository without importing other workspaces"))
 	case !matrix.Host.StoreExists:
-		fmt.Fprintln(os.Stdout, actionLine(ui, "sila sync", "create the store and index every ingestable tool"))
+		fmt.Fprintln(os.Stdout, actionLine(ui, "sila sync --project=.", "start with just the current repository (or omit --project for global sync)"))
 	case indexed == 0:
 		fmt.Fprintln(os.Stdout, actionLine(ui, "sila sync", "index the ingestable tools found on this host"))
 	default:

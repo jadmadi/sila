@@ -7,6 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+- Project-scoped sync preview & onboarding: add per-project session/message preview counts to `sila sources --project=<dir>` and `sila sync --dry-run --project=<dir>` (working read-only before `sila.db` exists), enforce strict canonical path/subdirectory filtering in `internal/ingest` (dropping unscoped sessions and avoiding basename collisions), and verify single-project two-agent handoff end-to-end (`cmd/sila/sources.go`, `cmd/sila/sync.go`, `cmd/sila/dispatch.go`, `internal/ingest/ingest.go`, `docs/reference.md`).
+
 ### Changed
 - Faster store bootstrap & golden audit harness: apply fresh v0 schema bootstrap in one atomic `SmokeSandbox` transaction (removing duplicate `InvariantQuickCheck` passes), cache an atomic in-process schema snapshot for multi-store opens, execute isolated `tools/outputaudit` surface groups concurrently, and preserve `GOCACHE`/`GOMODCACHE` in `cmd/sila` `TestMain` (`internal/store/store.go`, `internal/store/bootstrap_template.go`, `tools/outputaudit/`, `cmd/sila/testmain_test.go`, `cmd/sila/output_golden_test.go`).
 
