@@ -1694,6 +1694,39 @@ func (s *Store) EnsureProject(path string) (Project, error) {
 	return Project{Path: path, ID: id}, nil
 }
 
+// EnsureProjectWithID registers path if neither path nor an enclosing project
+// is already registered, preferring preferredID when unused so collision
+// disambiguation chosen by ResolveScope is preserved.
+func (s *Store) EnsureProjectWithID(path, preferredID string) (Project, error) {
+	norm := config.NormalizePath(CanonicalProjectPath(path))
+	if existing, ok, err := s.ProjectForDir(norm); err == nil && ok {
+		return existing, nil
+	}
+	preferredID = strings.TrimSpace(preferredID)
+	if preferredID == "" {
+		return s.EnsureProject(norm)
+	}
+	var owner string
+	err := s.DB.QueryRow(`SELECT path FROM projects WHERE id=?`, preferredID).Scan(&owner)
+	if err == nil {
+		if samePath(owner, norm) {
+			return Project{Path: owner, ID: preferredID}, nil
+		}
+		return s.EnsureProject(norm)
+	}
+	if err != sql.ErrNoRows {
+		return Project{}, err
+	}
+	err = WithRetry(context.Background(), func() error {
+		_, execErr := s.DB.Exec(`INSERT INTO projects(path,id,created_at) VALUES(?,?,?)`, norm, preferredID, time.Now().UTC().Format(time.RFC3339))
+		return execErr
+	})
+	if err != nil {
+		return s.EnsureProject(norm)
+	}
+	return Project{Path: norm, ID: preferredID}, nil
+}
+
 // WriteRun upserts records. A record whose (project_id, content_hash) already
 // exists has its tool appended to source_tools; otherwise it is new. All writes
 // happen in one transaction; the watermark is committed in the same tx under
