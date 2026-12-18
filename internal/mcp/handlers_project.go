@@ -470,11 +470,17 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 			return true
 		}
 		targetDir, _ := s.resolveTargetProjectDir(args.Project)
+		rawProj := strings.TrimSpace(args.Project)
+		rawProjIsDir := false
+		if rawProj != "" {
+			if fi, statErr := os.Stat(rawProj); statErr == nil && fi.IsDir() {
+				rawProjIsDir = true
+			}
+		}
 		if s.store != nil && targetDir != "" {
-			rawProj := strings.TrimSpace(args.Project)
-			isDirTarget := rawProj == ""
-			if !isDirTarget {
-				if fi, statErr := os.Stat(rawProj); statErr == nil && fi.IsDir() {
+			isDirTarget := rawProj == "" || rawProjIsDir
+			if !isDirTarget && strings.EqualFold(rawProj, projectID) {
+				if fi, statErr := os.Stat(targetDir); statErr == nil && fi.IsDir() {
 					isDirTarget = true
 				}
 			}
@@ -485,6 +491,9 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 			}
 		}
 		dirForGit := targetDir
+		if rawProjIsDir {
+			dirForGit = rawProj
+		}
 		if dirForGit == "" {
 			dirForGit = "."
 		}
