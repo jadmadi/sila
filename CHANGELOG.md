@@ -8,6 +8,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
+- Conflict-free `goals/README.md` sync (`#49`): support `goals_index_mode` (`default-branch` | `never` | `always`) and `goals_index_branch` in `.sila/config.json` so parallel feature branches skip mutating `goals/README.md`, honor `--no-sync` on `sila goals certify`, and add `sila goals sync --resolve` to regenerate and stage `goals/README.md` past Git conflict markers (`internal/goals/readme_policy.go`, `internal/goals/goals.go`, `internal/goals/certify.go`, `cmd/sila/goals_cmd.go`, `cmd/sila/goals_ops.go`, `cmd/sila/goals_render.go`).
 - Project-scoped sync preview & onboarding: add per-project session/message preview counts to `sila sources --project=<dir>` and `sila sync --dry-run --project=<dir>` (working read-only before `sila.db` exists), enforce strict canonical path/subdirectory filtering in `internal/ingest` (dropping unscoped sessions and avoiding basename collisions), and verify single-project two-agent handoff end-to-end (`cmd/sila/sources.go`, `cmd/sila/sync.go`, `cmd/sila/dispatch.go`, `internal/ingest/ingest.go`, `docs/reference.md`).
 
 ### Changed

@@ -675,10 +675,13 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 	sessionID := gc.sessionID
 	allowUncommitted := false
 	certWaiver := ""
+	noSync := gc.noSync
 	for i := 2; i < len(args); i++ {
 		a := args[i]
 		if a == "--auto-run" || a == "-auto-run" {
 			autoRun = true
+		} else if a == "--no-sync" || a == "-no-sync" {
+			noSync = true
 		} else if a == "--no-memory" || a == "-no-memory" {
 			noMemory = true
 		} else if a == "--self-certify" || a == "-self-certify" || a == "--self-certify=true" {
@@ -751,6 +754,7 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 		AllowUncommitted:  allowUncommitted,
 		SelfCertify:       selfCertify,
 		SelfCertifyReason: memoryReason,
+		NoSync:            noSync,
 	}
 
 	if autoRun {

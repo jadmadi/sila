@@ -3878,6 +3878,11 @@ type SyncReadmeOptions struct {
 	ExtraPaths []string
 	// CheckOnly verifies that goals/README.md matches expected state without writing to disk.
 	CheckOnly bool
+	// Force bypasses goals_index_mode branch restrictions and writes goals/README.md.
+	Force bool
+	// Resolve ignores any Git conflict markers in goals/README.md, regenerates it
+	// from goal folders, and bypasses branch restrictions.
+	Resolve bool
 }
 
 // ClearClosedClaims removes claim records left on goals that have closed
@@ -4049,7 +4054,7 @@ func extractReadmePreamble(readmePath string) string {
 		return ""
 	}
 	preamble := strings.TrimSpace(content[:idx])
-	if preamble == "" {
+	if preamble == "" || hasConflictMarkers(preamble) {
 		return ""
 	}
 	return preamble + "\n\n"
@@ -4065,6 +4070,9 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 	rootDir = resolveGoalsRootDir(rootDir)
 	goalsDir := filepath.Join(rootDir, "goals")
 	if _, err := os.Stat(goalsDir); os.IsNotExist(err) {
+		return nil
+	}
+	if skip, _ := ShouldSkipReadmeSync(rootDir, opts); skip {
 		return nil
 	}
 
