@@ -22,15 +22,30 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	// Preserve the installed toolchain's module cache before changing its home.
+	// Keep GOCACHE isolated under the temp HOME so tests exercising `sila clean`
+	// cannot wipe the host's Go build cache while other packages compile in
+	// parallel. Export the host GOCACHE under a dedicated variable so read-only
+	// subprocess builds (e.g. TestOutputGoldenContracts) can reuse warm objects.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	gopath := os.Getenv("GOPATH")
 	if gopath == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
 		gopath = filepath.Join(home, "go")
+	}
+	gomodcache := os.Getenv("GOMODCACHE")
+	if gomodcache == "" {
+		gomodcache = filepath.Join(gopath, "pkg", "mod")
+	}
+	hostGoCache := os.Getenv("GOCACHE")
+	if hostGoCache == "" {
+		if userCache, cErr := os.UserCacheDir(); cErr == nil && userCache != "" {
+			hostGoCache = filepath.Join(userCache, "go-build")
+		} else {
+			hostGoCache = filepath.Join(home, ".cache", "go-build")
+		}
 	}
 	env := map[string]string{
 		"SILA_TEST_PROFILE_ISOLATED": "1",
@@ -41,8 +56,10 @@ func TestMain(m *testing.M) {
 		// The CLI suite creates hundreds of fresh stores. The A/B smoke
 		// wrapper is exercised by the store package; skipping it here keeps
 		// the race suite inside its timeout without skipping any migration.
-		"SILA_SKIP_SMOKE_AB": "1",
-		"GOPATH":             gopath,
+		"SILA_SKIP_SMOKE_AB":     "1",
+		"GOPATH":                 gopath,
+		"GOMODCACHE":             gomodcache,
+		"SILA_TEST_HOST_GOCACHE": hostGoCache,
 	}
 	for key, value := range env {
 		if err := os.Setenv(key, value); err != nil {

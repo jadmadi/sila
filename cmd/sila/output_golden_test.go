@@ -41,19 +41,16 @@ func TestOutputGoldenContracts(t *testing.T) {
 		t.Fatalf("expected non-empty CommandSpec inventory")
 	}
 
-	if *updateOutputGoldens {
-		cmd := exec.Command("go", "run", "./tools/outputaudit", "--golden-dir="+goldenRoot, "--update")
-		cmd.Dir = repoRoot
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("outputaudit --update failed: %v\n%s", err, string(out))
-		}
-	}
-
-	// Run the harness into a temporary directory and compare every golden file
 	tmpOut := t.TempDir()
-	tmpGoldens := filepath.Join(tmpOut, "goldens")
-	cmd := exec.Command("go", "run", "./tools/outputaudit", "--out="+filepath.Join(tmpOut, "audit"), "--golden-dir="+tmpGoldens, "--update")
+	gotGoldens := filepath.Join(tmpOut, "goldens")
+	if *updateOutputGoldens {
+		gotGoldens = goldenRoot
+	}
+	cmd := exec.Command("go", "run", "./tools/outputaudit", "--out="+filepath.Join(tmpOut, "audit"), "--golden-dir="+gotGoldens, "--update")
 	cmd.Dir = repoRoot
+	if hostCache := strings.TrimSpace(os.Getenv("SILA_TEST_HOST_GOCACHE")); hostCache != "" {
+		cmd.Env = append(os.Environ(), "GOCACHE="+hostCache)
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("outputaudit execution failed: %v\n%s", err, string(out))
 	}
@@ -100,7 +97,7 @@ func TestOutputGoldenContracts(t *testing.T) {
 	// Byte-for-byte comparison with unified diff on mismatch
 	for _, entry := range gm.Goldens {
 		wantPath := filepath.Join(goldenRoot, filepath.FromSlash(entry.GoldenFile))
-		gotPath := filepath.Join(tmpGoldens, filepath.FromSlash(entry.GoldenFile))
+		gotPath := filepath.Join(gotGoldens, filepath.FromSlash(entry.GoldenFile))
 
 		wantBytes, err := os.ReadFile(wantPath)
 		if err != nil {

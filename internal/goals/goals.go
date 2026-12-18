@@ -6862,15 +6862,64 @@ func FormatGlobalGoalsTelemetry(ui render.UI, st *store.Store) (*GoalTelemetrySu
 	return sum, sum.SummaryLine
 }
 
+// isSourceOrBuildDir reports whether an immediate subdirectory name is a
+// language source, test, or build tree that should never be treated as a
+// workspace child repository during downward goals discovery.
+func isSourceOrBuildDir(name string) bool {
+	switch strings.ToLower(name) {
+	case "internal", "cmd", "pkg", "src", "lib",
+		"test", "tests", "testdata",
+		"vendor", "node_modules", "third_party",
+		"dist", "bin", "build", "out", "target",
+		"tools", "scripts", "examples":
+		return true
+	default:
+		return false
+	}
+}
+
+// isValidGoalsDir reports whether goalsDir exists as a directory and does not
+// look like a source-code package or project manifest directory (e.g. Go's
+// internal/goals/ package).
+func isValidGoalsDir(goalsDir string) bool {
+	fi, err := os.Stat(goalsDir)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(goalsDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(e.Name())
+		switch lower {
+		case "go.mod", "go.sum", "package.json", "cargo.toml",
+			"pyproject.toml", "setup.py", "pom.xml", "build.gradle",
+			"cmakelists.txt", "makefile":
+			return false
+		}
+		switch strings.ToLower(filepath.Ext(lower)) {
+		case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+			".py", ".rs", ".java", ".kt", ".c", ".cc", ".cpp", ".h", ".hpp",
+			".rb", ".php", ".cs", ".swift", ".scala", ".zig", ".ex", ".exs":
+			return false
+		}
+	}
+	return true
+}
+
 // ResolveGoalsRootDir resolves the project root containing "goals/".
-// If rootDir already contains a "goals/" directory, it is returned directly.
+// If rootDir already contains a valid "goals/" directory, it is returned directly.
 // Otherwise, it attempts bidirectional discovery via FindGoalsRoot.
 func ResolveGoalsRootDir(rootDir string) string {
 	if rootDir == "" {
 		rootDir = "."
 	}
 	clean := filepath.Clean(rootDir)
-	if fi, err := os.Stat(filepath.Join(clean, "goals")); err == nil && fi.IsDir() {
+	if isValidGoalsDir(filepath.Join(clean, "goals")) {
 		return clean
 	}
 	if found := FindGoalsRoot(clean); found != "" {
@@ -6883,13 +6932,14 @@ func resolveGoalsRootDir(rootDir string) string {
 	return ResolveGoalsRootDir(rootDir)
 }
 
-// FindGoalsRoot discovers a project directory containing "goals/" when rootDir does not have one directly.
+// FindGoalsRoot discovers a project directory containing a valid "goals/" directory when rootDir does not have one directly.
 // It searches in two directions:
-//  1. Upward traversal: climbs parent directories to find an enclosing project root with "goals/".
-//     This allows commands executed in subdirectories (e.g. cmd/sila/ or internal/store/) to find the project root.
-//  2. Downward workspace discovery: checks immediate subdirectories in multi-repo / monorepo workspaces.
-//     If exactly one child directory contains "goals/" (e.g. cli/goals), it returns that child.
+//  1. Downward workspace discovery: checks immediate subdirectories in multi-repo / monorepo workspaces,
+//     ignoring source/build trees (e.g. internal/, pkg/, src/) and any goals/ directory containing source code.
+//     If exactly one child directory contains a valid "goals/" (e.g. cli/goals), it returns that child.
 //     If multiple child directories contain "goals/", it prefers standard primary folders ("cli", "core", "engine", "main", "app").
+//  2. Upward traversal: climbs parent directories (stopping at the repository .git boundary) to find an enclosing project root with a valid "goals/".
+//     This allows commands executed in subdirectories (e.g. cmd/sila/ or internal/goals/) to find the project root.
 func FindGoalsRoot(rootDir string) string {
 	if rootDir == "" {
 		rootDir = "."
@@ -6899,8 +6949,8 @@ func FindGoalsRoot(rootDir string) string {
 		abs = rootDir
 	}
 
-	// 0. Direct check: root itself has goals/
-	if fi, err := os.Stat(filepath.Join(abs, "goals")); err == nil && fi.IsDir() {
+	// 0. Direct check: root itself has a valid goals/
+	if isValidGoalsDir(filepath.Join(abs, "goals")) {
 		return abs
 	}
 
@@ -6909,9 +6959,9 @@ func FindGoalsRoot(rootDir string) string {
 	if err == nil {
 		var candidates []string
 		for _, e := range entries {
-			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != "node_modules" && e.Name() != "dist" && e.Name() != "vendor" {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !isSourceOrBuildDir(e.Name()) {
 				subGoals := filepath.Join(abs, e.Name(), "goals")
-				if fi, err := os.Stat(subGoals); err == nil && fi.IsDir() {
+				if isValidGoalsDir(subGoals) {
 					candidates = append(candidates, filepath.Join(abs, e.Name()))
 				}
 			}
@@ -6938,7 +6988,7 @@ func FindGoalsRoot(rootDir string) string {
 	prev := ""
 	for dir := filepath.Dir(abs); dir != "" && dir != "." && dir != prev; dir = filepath.Dir(dir) {
 		prev = dir
-		if fi, err := os.Stat(filepath.Join(dir, "goals")); err == nil && fi.IsDir() {
+		if isValidGoalsDir(filepath.Join(dir, "goals")) {
 			return dir
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
@@ -7011,7 +7061,7 @@ func ResolveProjectDir(st *store.Store, target string) (string, error) {
 
 	// Defensive fallback for a store-free caller; the resolver normally
 	// returns an active directory for every path.
-	if fi, err := os.Stat(filepath.Join(cwd, "goals")); err == nil && fi.IsDir() {
+	if isValidGoalsDir(filepath.Join(cwd, "goals")) {
 		return cwd, nil
 	}
 	if found := FindGoalsRoot(cwd); found != "" {
