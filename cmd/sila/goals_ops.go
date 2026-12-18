@@ -802,6 +802,12 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 		fmt.Fprintf(os.Stderr, "sila goals certify error: %v\n", err)
 		os.Exit(exitCode)
 	}
+	certLevel := ""
+	if vrec, verr := goals.LoadVerification(targetDir, slug); verr == nil && vrec != nil {
+		certLevel = vrec.Level
+	} else if cert.EvidenceKind == "review_document" {
+		certLevel = goals.LevelL1
+	}
 	if jsonOut {
 		payload := map[string]any{
 			"certification": cert,
@@ -812,6 +818,9 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 			"certified_at":  cert.CertifiedAt,
 			"evidence_file": cert.EvidenceFile,
 			"memory":        cert.Memory,
+		}
+		if certLevel != "" {
+			payload["verification_level"] = certLevel
 		}
 		if cert.SelfCertified {
 			payload["self_certified"] = true
@@ -830,6 +839,13 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 	}
 	if cert.Note != "" {
 		fmt.Fprintf(os.Stdout, "  Note:          %s\n", ui.Yellow(cert.Note))
+	}
+	if certLevel == goals.LevelL1 || cert.EvidenceKind == "review_document" {
+		fmt.Fprintf(os.Stdout, "  Level:         %s — review document accepted; verification commands were not executed. For L2, run: %s\n",
+			ui.Cyan("L1 (reviewed)"),
+			ui.Bold(fmt.Sprintf("sila goals certify %s --auto-run", slug)))
+	} else if certLevel != "" {
+		fmt.Fprintf(os.Stdout, "  Level:         %s\n", ui.Green(certLevel))
 	}
 	if cert.Memory != nil {
 		if cert.Memory.Status == "legacy_skipped" {

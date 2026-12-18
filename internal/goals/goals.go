@@ -73,6 +73,7 @@ type Goal struct {
 	Certification      *CertificationRecord `json:"certification,omitempty"`
 	VerificationStatus string               `json:"verification_status,omitempty"`
 	VerificationLabel  string               `json:"verification_label,omitempty"`
+	VerificationLevel  string               `json:"verification_level,omitempty"`
 	StaleReason        string               `json:"stale_reason,omitempty"`
 	PendingReason      string               `json:"pending_reason,omitempty"`
 	PreFlight          *PreFlightReport     `json:"preflight,omitempty"`
@@ -1280,9 +1281,11 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 		statusMap[slug] = status
 
 		contentState := ""
+		verificationLevel := ""
 		var contentChanged []string
 		if status == "implemented" {
 			if vrec, verr := LoadVerification(rootDir, slug); verr == nil && vrec != nil {
+				verificationLevel = vrec.Level
 				if st, changed, serr := ComputeVerificationState(rootDir, slug, vrec); serr == nil {
 					contentState = st
 					contentChanged = changed
@@ -1394,6 +1397,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 			Certification:      certRec,
 			VerificationStatus: verificationStatus,
 			VerificationLabel:  verificationLabel,
+			VerificationLevel:  verificationLevel,
 			StaleReason:        staleReason,
 			PendingReason:      pendingReason,
 			State:              state,
@@ -4305,17 +4309,7 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 			if g.Shape == "scout" {
 				shapeStr = "🔭 SCOUT"
 			}
-			verStr := "unverified"
-			switch g.VerificationStatus {
-			case "verified":
-				verStr = "verified 📜"
-			case StateStale, StateStaleSpec:
-				verStr = "stale ⚠️"
-			case "unbound":
-				verStr = "unbound ○"
-			case "reopened":
-				verStr = "reopened 🔁"
-			}
+			verStr := verificationBadgeLabel(g.VerificationStatus, g.VerificationLevel)
 			fmt.Fprintf(&b, "| [`%s`](%s/goal.md) | `%s` | %s | %s | %s | `%s` |\n", g.Slug, g.Slug, modeStr, shapeStr, verStr, t, c)
 		}
 		b.WriteString("\n")
@@ -4352,6 +4346,32 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 		_ = cmd.Run()
 	}
 	return nil
+}
+
+// verificationBadgeLabel formats a goal's verification status and level (L1/L2/L3)
+// so readers can distinguish L1 review documents from L2/L3 executed checks.
+func verificationBadgeLabel(status, level string) string {
+	switch status {
+	case "verified":
+		switch level {
+		case LevelL1:
+			return "reviewed 📜 (L1)"
+		case LevelL2:
+			return "verified ✅ (L2)"
+		case LevelL3:
+			return "audited 🛡️ (L3)"
+		default:
+			return "verified 📜"
+		}
+	case StateStale, StateStaleSpec:
+		return "stale ⚠️"
+	case "unbound":
+		return "unbound ○"
+	case "reopened":
+		return "reopened 🔁"
+	default:
+		return "unverified"
+	}
 }
 
 // CheckReadmeSync verifies that goals/README.md matches the current roadmap state
@@ -4506,7 +4526,12 @@ func PrintAuditTable(ui render.UI, res *AuditResult, filterMode string, showAll 
 			vBadge := ""
 			switch g.VerificationStatus {
 			case "verified":
-				vBadge = " " + ui.Green("[verified 📜]")
+				label := "[" + verificationBadgeLabel(g.VerificationStatus, g.VerificationLevel) + "]"
+				if g.VerificationLevel == LevelL1 {
+					vBadge = " " + ui.Cyan(label)
+				} else {
+					vBadge = " " + ui.Green(label)
+				}
 			case StateStale, StateStaleSpec:
 				vBadge = " " + ui.Yellow("[stale ⚠️]")
 			case "unbound":

@@ -476,8 +476,6 @@ func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []b
 		EvidenceFile:       normalizeReceiptEvidencePath(rootDir, evPath),
 		Note:               note,
 		Verified:           true,
-		FactsPassed:        1,
-		FactsTotal:         1,
 		EvidenceKind:       "review_document",
 		CommitSHA:          commitSHA,
 		MemoryRequired:     memory.Required,
