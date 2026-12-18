@@ -238,6 +238,28 @@ func runWithSources(st *store.Store, sources map[string]*loaders.Source, opts Op
 	return results, nil
 }
 
+func syntheticNoProjectPath() string {
+	return filepath.Clean(filepath.Join(os.Getenv("HOME"), "sila", "no-project"))
+}
+
+func isSyntheticNoProjectSelector(sel string) bool {
+	sel = strings.TrimSpace(sel)
+	if sel == "" {
+		return false
+	}
+	if strings.EqualFold(sel, "no-project") {
+		return true
+	}
+	noProj := syntheticNoProjectPath()
+	if filepath.Clean(sel) == noProj {
+		return true
+	}
+	if abs, err := filepath.Abs(sel); err == nil && filepath.Clean(abs) == noProj {
+		return true
+	}
+	return false
+}
+
 // resolveProjectFilter canonicalizes an explicit project selector for strict
 // filtering: existing directories (including relative paths like ".") resolve to
 // their canonical project root path, and registered project IDs resolve to their
@@ -246,6 +268,9 @@ func resolveProjectFilter(st *store.Store, sel string) string {
 	sel = strings.TrimSpace(sel)
 	if sel == "" {
 		return ""
+	}
+	if isSyntheticNoProjectSelector(sel) {
+		return syntheticNoProjectPath()
 	}
 	if st != nil && !filepath.IsAbs(sel) && !strings.ContainsRune(sel, filepath.Separator) && sel != "." && sel != ".." {
 		if p, err := st.ResolveProject(sel); err == nil && p.Path != "" {
@@ -428,15 +453,14 @@ func normalize(st *store.Store, tool string, msgs []loaders.Message, projectSel 
 func normalizeWithProjects(st *store.Store, tool string, msgs []loaders.Message, projectSel string, dryRun bool) ([]store.LoadMessage, []string, error) {
 	rows := make([]store.LoadMessage, 0, len(msgs))
 	seen := map[string]string{} // projectDir -> id
-	syntheticNoProject := filepath.Clean(filepath.Join(os.Getenv("HOME"), "sila", "no-project"))
+	syntheticNoProject := syntheticNoProjectPath()
 	for _, m := range msgs {
 		if projectSel != "" {
 			if strings.TrimSpace(m.ProjectDir) == "" {
-				selTrim := strings.TrimSpace(projectSel)
-				if !strings.EqualFold(selTrim, "no-project") && filepath.Clean(selTrim) != syntheticNoProject {
+				if !isSyntheticNoProjectSelector(projectSel) {
 					continue
 				}
-			} else if !dirMatches(m.ProjectDir, projectSel) {
+			} else if isSyntheticNoProjectSelector(projectSel) || !dirMatches(m.ProjectDir, projectSel) {
 				continue
 			}
 		}

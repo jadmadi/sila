@@ -1,6 +1,8 @@
 package dream
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -63,6 +65,18 @@ func BuildAutoHandoff(st *store.Store, projectID, projectDir, sessionID, request
 
 	latest, _ := st.LatestHandoffForBranch(projectID, gitCtx.Branch)
 	sameScope := latest != nil && latest.ProjectID == projectID && latest.Branch == gitCtx.Branch
+	if !sameScope {
+		if claimed, err := st.ListHandoffs(context.Background(), projectID, string(store.HandoffClaimed), 50); err == nil {
+			for i := range claimed {
+				if claimed[i].ProjectID == projectID && claimed[i].Branch == gitCtx.Branch {
+					c := claimed[i]
+					latest = &c
+					sameScope = true
+					break
+				}
+			}
+		}
+	}
 	if sameScope {
 		if sessionID != "" && latest.IsPending() && latest.SessionID == sessionID {
 			if created, err := time.Parse(time.RFC3339, latest.CreatedAt); err == nil {
@@ -90,8 +104,10 @@ func BuildAutoHandoff(st *store.Store, projectID, projectDir, sessionID, request
 	}
 
 	var carryFrom *store.Handoff
-	if sameScope && sessionID != "" && latest.SessionID == sessionID && latest.IsPending() && !latest.Stale && !isAutoHandoffExpired(latest, now) {
-		carryFrom = latest
+	if sameScope && sessionID != "" && latest.SessionID == sessionID && latest.IsPending() {
+		if stale, _ := store.CheckHandoffFreshnessWithStore(st, latest, projectDir, gitCtx.Commit, now); !stale {
+			carryFrom = latest
+		}
 	}
 	openItems := autoHandoffOpenItems(st, projectID, projectDir, carryFrom)
 	repoFiles := gitChangedFiles(projectDir, 50)
@@ -115,10 +131,9 @@ func BuildAutoHandoff(st *store.Store, projectID, projectDir, sessionID, request
 
 	createdAt := now.Format(time.RFC3339)
 	idSeed := sessionQualifiedHandoffSeed(sessionID, gitCtx.Branch, summary, now)
-	handoffID := store.HandoffID(projectID, idSeed, createdAt)
-	if latest != nil && handoffID == latest.ID {
-		seq := autoHandoffAnonSeq.Add(1)
-		handoffID = store.HandoffID(projectID, fmt.Sprintf("%s\x00seq:%d", idSeed, seq), createdAt)
+	handoffID, err := uniqueAutoHandoffID(st, projectID, idSeed, createdAt)
+	if err != nil {
+		return nil, fmt.Errorf("allocate auto-handoff id: %w", err)
 	}
 	handoff := store.Handoff{
 		ID:            handoffID,
@@ -161,19 +176,21 @@ func sessionQualifiedHandoffSeed(sessionID, branch, summary string, now time.Tim
 	return fmt.Sprintf("anon:%d:%d\x00%s\x00%s", now.UnixNano(), seq, branch, summary)
 }
 
-func isAutoHandoffExpired(h *store.Handoff, now time.Time) bool {
-	if h == nil || h.CreatedAt == "" {
-		return false
+func uniqueAutoHandoffID(st *store.Store, projectID, baseSeed, createdAt string) (string, error) {
+	seed := baseSeed
+	for attempt := 0; attempt < 64; attempt++ {
+		candidate := store.HandoffID(projectID, seed, createdAt)
+		_, err := st.GetHandoff(context.Background(), candidate)
+		if errors.Is(err, store.ErrHandoffNotFound) {
+			return candidate, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		seq := autoHandoffAnonSeq.Add(1)
+		seed = fmt.Sprintf("%s\x00seq:%d", baseSeed, seq)
 	}
-	created, err := time.Parse(time.RFC3339, h.CreatedAt)
-	if err != nil {
-		return false
-	}
-	ttl := store.DefaultHandoffTTL
-	if h.TTLSeconds > 0 {
-		ttl = time.Duration(h.TTLSeconds) * time.Second
-	}
-	return now.Sub(created) > ttl
+	return "", fmt.Errorf("could not allocate unique handoff ID after 64 attempts")
 }
 
 func autoHandoffOpenItems(st *store.Store, projectID, projectDir string, latest *store.Handoff) []string {
