@@ -9,3 +9,5 @@ usage: sila memo "<decision>" [--visibility=project|global]
        sila memo --text="<decision>"
        sila memo list [--since=<duration|RFC3339>] [--limit=N] [--claim=<text>] [--json|--toon]
        sila memo show <fact-id> [--json]
+       sila memo conflicts [--all] [--auto-supersede-stale] [--dry-run] [--json]
+       sila memo resolve <winner-id> --supersede=<loser-id>
