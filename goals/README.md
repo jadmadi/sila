@@ -28,10 +28,10 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 
 ## Summary
 - **Total Goals**: 3
-- 🟡 **Ready to Execute (Pending)**: 3 (3 independent ⚡, 0 unblocked 🔗)
-- 🟢 **Implemented**: 0 (0 verified 📜, 0 unverified)
+- 🟡 **Ready to Execute (Pending)**: 2 (2 independent ⚡, 0 unblocked 🔗)
+- 🟢 **Implemented**: 1 (1 verified 📜, 0 unverified)
 - 🎯 **By Tier**: 0 immediate (Tier 1), 3 roadmap (Tier 2), 0 nice-to-have (Tier 3), 0 wont-fix (Tier 4)
-- 📋 **Execution Tasks Progress**: 0/3 completed (0%)
+- 📋 **Execution Tasks Progress**: 3/5 completed (60%)
 
 ---
 
@@ -39,8 +39,13 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 
 | Goal Package | Tier | Mode & Sequence | Dependencies | Focus & Description | Launch Command |
 | :--- | :---: | :---: | :--- | :--- | :--- |
-| [`single-project-onboarding-sync`](single-project-onboarding-sync/goal.md) | `🗺️ Roadmap` | `🚢 SHIP ⚡ Independent (#584)` | - | Project-scoped sync preview and first-handoff onboarding — Let new users inspect what will be indexed for the current repository and run si... | `/goal goals/single-project-onboarding-sync/goal.md` |
 | [`disputed-fact-triage-hygiene`](disputed-fact-triage-hygiene/goal.md) | `🗺️ Roadmap` | `🚢 SHIP ⚡ Independent (#585)` | - | Actionable disputed-fact triage and stale conflict auto-suppression — Eliminate noisy multi-dozen disputed-fact banners in sila prime by separating ac... | `/goal goals/disputed-fact-triage-hygiene/goal.md` |
 | [`recall-provenance-and-superseded-matrix`](recall-provenance-and-superseded-matrix/goal.md) | `🗺️ Roadmap` | `🚢 SHIP ⚡ Independent (#586)` | - | Surface recall inclusion rationale and test branch-switch and superseded-decision recall — Make recall and prime explain why each recalled item was included (current branc... | `/goal goals/recall-provenance-and-superseded-matrix/goal.md` |
 
 ---
+
+## 🟢 Implemented
+
+| Goal Package | Mode | Shape | Verification | Task / Ref | Commit |
+| :--- | :---: | :--- | :---: | :--- | :--- |
+| [`single-project-onboarding-sync`](single-project-onboarding-sync/goal.md) | `⚡ Indep` | 🚢 SHIP | verified 📜 | Git Commit | `6f6122e` |
