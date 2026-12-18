@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-18
+
 ### Added
 - Recall provenance & superseded-decision matrix: emit `current_branch`, `current_head`, `other_branch`, and `historical` match reasons, render `*(why: ...)*` in `prime` recall packs, exclude archived/superseded facts from default reads, and separate historical context from active next actions (`internal/dream/`, `internal/store/memory_lifecycle.go`, `cmd/sila/recall.go`).
 - Disputed-fact triage: suppress stale/other-branch disputes in `prime`, refine branch/claim conflict checks, and add `sila memo conflicts [--all] [--auto-supersede-stale] [--dry-run] [--json]` (`internal/store/facts_dispute.go`, `cmd/sila/memo.go`, `cmd/sila/prime.go`).
