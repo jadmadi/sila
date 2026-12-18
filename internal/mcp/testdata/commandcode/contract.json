@@ -2,8 +2,8 @@
   "source": "conformance-marker",
   "reason": "Pinned public MCP contract; update deliberately when the schema or continuity surface changes.",
   "schema": "sila/mcp-schema/v1",
-  "schema_digest": "sha256:1e807a86a38c169011ab4e66eaf83ba3cfe3c8b2dfb2ea77b80668477cedf23e",
-  "tool_count": 90,
+  "schema_digest": "sha256:7735321e82051f5a050ed4010000eb509c04a3b0a724434d000c4600f4ca0f5c",
+  "tool_count": 91,
   "continuity_tool_count": 10,
   "request": {
     "jsonrpc": "2.0",

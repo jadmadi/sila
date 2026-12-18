@@ -113,7 +113,7 @@ func TestMain(m *testing.M) {
 // and the JSON-RPC tools/list protocol response.
 func TestPublicToolCount(t *testing.T) {
 	// 1. Verify PublicToolCount constant matches the registry size.
-	const expectedCount = 90
+	const expectedCount = 91
 	if PublicToolCount != expectedCount {
 		t.Fatalf("expected PublicToolCount constant to be %d, got %d", expectedCount, PublicToolCount)
 	}
@@ -774,6 +774,7 @@ func TestChallenger_All31MCPToolsAndProjectResolution(t *testing.T) {
 		"update_goal",
 		"certify_goal",
 		"supersede_goal",
+		"archive_goal",
 		"validate_goals",
 		"reopen_goal",
 		"record_feedback",

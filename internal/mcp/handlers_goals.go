@@ -714,6 +714,59 @@ func (s *Server) handleGoalsTool(req JSONRPCRequest, name string, rawArgs json.R
 		s.sendToolResult(req.ID, rec, fmt.Sprintf("✔ Goal %q superseded by %s", args.Slug, args.SupersededBy))
 		return true
 
+	case "archive_goal":
+		var args struct {
+			Slugs   []string `json:"slugs"`
+			Slug    string   `json:"slug"`
+			DryRun  bool     `json:"dry_run"`
+			Force   bool     `json:"force"`
+			Project string   `json:"project"`
+		}
+		if len(rawArgs) > 0 {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				s.sendError(req.ID, -32602, "Invalid params", err.Error())
+				return true
+			}
+		}
+		slugs := make([]string, 0, len(args.Slugs)+1)
+		for _, sl := range args.Slugs {
+			if trimmed := strings.TrimSpace(sl); trimmed != "" {
+				slugs = append(slugs, trimmed)
+			}
+		}
+		if trimmed := strings.TrimSpace(args.Slug); trimmed != "" {
+			slugs = append(slugs, trimmed)
+		}
+		if len(slugs) == 0 {
+			s.sendError(req.ID, -32602, "Invalid params", "slugs (or slug) is required")
+			return true
+		}
+		targetDir, err := goals.ResolveProjectDir(s.store, args.Project)
+		if err != nil {
+			s.sendError(req.ID, -32602, "Invalid params", err.Error())
+			return true
+		}
+		entries, err := goals.ArchiveGoalsWithOptions(targetDir, slugs, args.DryRun, goals.ArchiveOptions{Force: args.Force})
+		if err != nil {
+			s.sendError(req.ID, -32603, "Archive error", err.Error())
+			return true
+		}
+		if !args.DryRun {
+			if audit, err := goals.ScanGoals(targetDir); err == nil {
+				_ = goals.SyncReadme(targetDir, audit)
+			}
+		}
+		msg := fmt.Sprintf("✔ Archived %d goal(s) into goals/GOALS_LOG.md", len(entries))
+		if args.DryRun {
+			msg = fmt.Sprintf("· Archive dry run: %d goal(s) eligible", len(entries))
+		}
+		s.sendToolResult(req.ID, map[string]any{
+			"dry_run":  args.DryRun,
+			"count":    len(entries),
+			"archived": entries,
+		}, msg)
+		return true
+
 	case "validate_goals":
 		var args struct {
 			Slug         string `json:"slug"`

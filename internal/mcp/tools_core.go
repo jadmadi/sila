@@ -10,7 +10,7 @@ import (
 
 // PublicToolCount is the documented size of the MCP contract. Tests keep this
 // marker synchronized with the executable registry below and public docs.
-const PublicToolCount = 90
+const PublicToolCount = 91
 
 // ContinuityToolCount is the default agent-workflow surface exposed by
 // --profile=continuity.
@@ -304,6 +304,7 @@ var toolCategories = map[string]string{
 	"update_goal":               ToolCategoryCollab,
 	"certify_goal":              ToolCategoryCollab,
 	"supersede_goal":            ToolCategoryCollab,
+	"archive_goal":              ToolCategoryCollab,
 	"validate_goals":            ToolCategoryRead,
 	"reopen_goal":               ToolCategoryCollab,
 	"record_feedback":           ToolCategoryCollab,
