@@ -529,11 +529,11 @@ func (s *Store) latestOpenHandoffOnBranch(projectSel, branch string) (*Handoff, 
 		return nil, err
 	}
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(matching)), ",")
-	args := make([]any, len(matching)+1)
-	for i, m := range matching {
-		args[i] = m
+	args := make([]any, 0, len(matching))
+	for _, m := range matching {
+		args = append(args, m)
 	}
-	args[len(matching)] = branch
+	args = append(args, branch)
 	query := `
 		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs
