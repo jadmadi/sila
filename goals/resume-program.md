@@ -4,17 +4,11 @@ Give Claude Code the task once. After each switch, say only “Continue.” The 
 
 ## Cloud agent handoff
 
-Select `jadmadi/sila` at `docs/resume-program`. Give the first worker this assignment.
-
-> Implement only [581 · T-001](resume-switch-freshness/tasks/T-001.md) on a new feature branch from the assigned checkout. Read [AGENTS.md](../AGENTS.md), the [goal](resume-switch-freshness/goal.md) and its [work package](resume-switch-freshness/work-package.json). Reproduce two agents closing at the same Git revision within a minute. A retry by the first session must keep its ID. The second session must get its own ID and become the latest handoff on that branch. Follow the card’s file limits and checks. Return the candidate commit, changed paths, evidence for both cases and any blockers for independent review. Stop there.
-
-A fresh checkout needs no prior chat, personal Sila database or provider account. If Sila is unavailable, use the checked-in package and cards for orientation. Report missing required tooling before claiming acceptance. If the package is missing, report the checkout revision and stop.
-
-Dispatch subsequent work separately, carrying forward the reviewed commits.
-
-1. Assign [564](resume-trust-next/goal.md) in task order. Revision `947781f` already filters expired cards and stale handoffs in several views. Check the remaining memo fallback and branch provenance. Preserve existing protections.
-2. Once both 581 and 564 have independent acceptance on the combined revision, assign [582](resume-switch-contract/goal.md). Agree on the contract before implementing the isolated round trips.
-3. Hold [583](resume-switch-proof/goal.md) for owner-approved live sessions. Return the synthetic evidence separately. Leave research, recruitment and the proposed focus window unstarted.
+Use the [full cloud assignment](resume-cloud.md) on
+`jadmadi/sila` at `docs/resume-program`. Start with 581 and keep working
+through all eligible tasks. Revisit blocked work after each review.
+The queue covers all 21 goals, including prerequisites for later studies.
+Use the execution map below to open each task card.
 
 The original source snapshots refer to `38f719a`. Check each cited interface against the assigned commit, including upstream changes to readiness, claims and context budgets. If a requirement is already met, show the evidence and identify any remaining gap before changing code.
 

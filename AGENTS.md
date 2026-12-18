@@ -31,7 +31,9 @@ Push only the intended feature branch. Never push directly to `dev` or
 - Keep public plans in [goals/](goals/README.md). Use repository-relative
   paths, public source references and synthetic examples. Keep raw sessions,
   local paths and confidential research out of every tracked artifact.
-- Start with [the two-switch milestone](goals/resume-program.md).
+- For the [resumption program](goals/resume-program.md), follow the
+  [full cloud assignment](goals/resume-cloud.md). Start with goal 581.
+  Continue through eligible work and keep blocked goals visible.
   Run `SILA_GOALS_ROOT="$(git rev-parse --show-toplevel)" sila goals ready --json`
   from the intended checkout. Verify that `goals_root` is its top-level
   `goals/` directory. A linked worktree can otherwise read the primary
