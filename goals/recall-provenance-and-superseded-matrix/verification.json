@@ -1,0 +1,61 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "recall-provenance-and-superseded-matrix",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "7040501fd2e16046bc72a09e929ef5ae8234543d04fbe1b67a2b82dae939e51f",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "f028376a365d3ad8fe3d0affbbf5d919c1026ca5c5d5c6edd0b5ba1d34eaf663",
+    "paths": [
+      {
+        "path": "cmd/sila/recall.go",
+        "kind": "file",
+        "hash": "d90b10e926861e686a7feb065b3090c7ed2fd35698e4163d82289663cfb9ba98"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/dream/pack.go",
+        "kind": "file",
+        "hash": "2d54e77f7c759387a4282be5c24200f47507bb9700c039ddd70b62ca3adc66e5"
+      },
+      {
+        "path": "internal/dream/prime.go",
+        "kind": "file",
+        "hash": "62d264e48abb0fd14e78a374c65f42bff61a2d08d8b3942a89764e4c4b40013a"
+      },
+      {
+        "path": "internal/dream/recall.go",
+        "kind": "file",
+        "hash": "a48e6c413471977da4c77798c67081d751613a1f173c30ece8dffb1dee5f5453"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+afe610d-dirty"
+  },
+  "verified_at": "2026-12-18T14:39:39Z"
+}

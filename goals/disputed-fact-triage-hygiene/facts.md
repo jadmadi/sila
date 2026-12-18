@@ -13,3 +13,5 @@
 
 ## Git Pin Points
 - goal created: `f3ab67c`
+- goal first verification passed: `2c89124`
+- goal last verification passed: `2c89124`
