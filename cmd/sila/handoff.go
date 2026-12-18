@@ -124,15 +124,44 @@ func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisio
 			}
 		} else {
 			project = p.ID
+			if !isView && p.Path != "" {
+				if ensured, eErr := st.EnsureProjectWithID(p.Path, project); eErr == nil && ensured.ID != "" {
+					project = ensured.ID
+				}
+			}
 		}
 	} else {
 		p, err := st.ResolveScope("", cwd)
 		if err == nil && p.ID != "" {
 			project = p.ID
-		} else if gitCtx.RootPath != "" {
-			project = store.ProjectID(gitCtx.RootPath)
+			if !isView {
+				targetDir := p.Path
+				if targetDir == "" {
+					targetDir = gitCtx.RootPath
+				}
+				if targetDir == "" {
+					targetDir = cwd
+				}
+				if targetDir != "" {
+					if ensured, eErr := st.EnsureProjectWithID(targetDir, project); eErr == nil && ensured.ID != "" {
+						project = ensured.ID
+					}
+				}
+			}
 		} else {
-			project = store.ProjectID(cwd)
+			targetDir := gitCtx.RootPath
+			if targetDir == "" {
+				targetDir = cwd
+			}
+			if !isView && targetDir != "" {
+				if ensured, eErr := st.EnsureProject(targetDir); eErr == nil && ensured.ID != "" {
+					project = ensured.ID
+				} else {
+					project = store.ProjectID(targetDir)
+				}
+			} else if targetDir != "" {
+				project = store.ProjectID(targetDir)
+			}
 		}
 	}
 	if branch == "" && gitCtx.Branch != "" {

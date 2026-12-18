@@ -213,6 +213,13 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 	// 6. Handoff fetching
 	handoff, err := st.LatestHandoffForBranch(projectSel, gitCtx.Branch)
 	if err == nil && handoff != nil {
+		if handoff.Status == string(store.HandoffResolved) ||
+			handoff.Status == string(store.HandoffCancelled) ||
+			handoff.Status == string(store.HandoffSuperseded) {
+			handoff = nil
+		}
+	}
+	if err == nil && handoff != nil {
 		if len(handoff.RepoFiles) > 0 && resolvedDir != "" {
 			allExist := true
 			for _, rf := range handoff.RepoFiles {

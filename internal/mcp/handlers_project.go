@@ -469,19 +469,46 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 			s.sendError(req.ID, -32602, "Invalid params", err.Error())
 			return true
 		}
+		targetDir, _ := s.resolveTargetProjectDir(args.Project)
+		rawProj := strings.TrimSpace(args.Project)
+		rawProjIsDir := false
+		if rawProj != "" {
+			if fi, statErr := os.Stat(rawProj); statErr == nil && fi.IsDir() {
+				rawProjIsDir = true
+			}
+		}
+		if s.store != nil && targetDir != "" {
+			isDirTarget := rawProj == "" || rawProjIsDir
+			if !isDirTarget && strings.EqualFold(rawProj, projectID) {
+				if fi, statErr := os.Stat(targetDir); statErr == nil && fi.IsDir() {
+					isDirTarget = true
+				}
+			}
+			if isDirTarget {
+				ensured, eErr := s.store.EnsureProjectWithID(targetDir, projectID)
+				if eErr != nil {
+					s.sendError(req.ID, -32603, "Internal error", eErr.Error())
+					return true
+				}
+				if ensured.ID != "" {
+					projectID = ensured.ID
+				}
+			}
+		}
+		dirForGit := targetDir
+		if dirForGit == "" {
+			dirForGit = "."
+		}
+		gitCtx := dream.DetectGitContext(dirForGit)
 		branch := args.Branch
 		if branch == "" {
-			targetDir, _ := s.resolveTargetProjectDir(args.Project)
-			if targetDir == "" {
-				targetDir = "."
-			}
-			gitCtx := dream.DetectGitContext(targetDir)
 			branch = gitCtx.Branch
 		}
 		h := store.Handoff{
 			ProjectID:    projectID,
 			Agent:        args.Agent,
 			Branch:       branch,
+			HeadSHA:      gitCtx.Commit,
 			Summary:      args.Summary,
 			OpenItems:    args.OpenItems,
 			Decisions:    args.Decisions,
