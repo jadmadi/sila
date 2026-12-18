@@ -728,7 +728,7 @@ func (s *Server) handleGoalsTool(req JSONRPCRequest, name string, rawArgs json.R
 				return true
 			}
 		}
-		slugs := make([]string, 0, len(args.Slugs)+1)
+		var slugs []string
 		for _, sl := range args.Slugs {
 			if trimmed := strings.TrimSpace(sl); trimmed != "" {
 				slugs = append(slugs, trimmed)
