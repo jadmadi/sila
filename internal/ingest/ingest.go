@@ -428,11 +428,12 @@ func normalize(st *store.Store, tool string, msgs []loaders.Message, projectSel 
 func normalizeWithProjects(st *store.Store, tool string, msgs []loaders.Message, projectSel string, dryRun bool) ([]store.LoadMessage, []string, error) {
 	rows := make([]store.LoadMessage, 0, len(msgs))
 	seen := map[string]string{} // projectDir -> id
-	syntheticNoProject := store.CanonicalProjectPath(filepath.Join(os.Getenv("HOME"), "sila", "no-project"))
+	syntheticNoProject := filepath.Clean(filepath.Join(os.Getenv("HOME"), "sila", "no-project"))
 	for _, m := range msgs {
 		if projectSel != "" {
 			if strings.TrimSpace(m.ProjectDir) == "" {
-				if !strings.EqualFold(projectSel, "no-project") && !dirMatches(syntheticNoProject, projectSel) {
+				selTrim := strings.TrimSpace(projectSel)
+				if !strings.EqualFold(selTrim, "no-project") && filepath.Clean(selTrim) != syntheticNoProject {
 					continue
 				}
 			} else if !dirMatches(m.ProjectDir, projectSel) {

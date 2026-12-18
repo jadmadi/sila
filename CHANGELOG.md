@@ -10,6 +10,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Changed
 - Fast parallel CI pipeline: fan out `-race` tests across dedicated `test-lint`, `test-goals`, `test-store`, 3-way sharded non-short `test-cmd` (`cmd/sila`), and 3-way sharded `test-packages` jobs behind the `test (ubuntu-latest)` aggregator, cross-compile `darwin` (`arm64`/`amd64`) and `windows` (`amd64`) on `ubuntu-latest` (`CGO_ENABLED=0`), eliminate duplicate PR test passes in `build preflight` via `./build.sh --check --no-tests`, and add `--shard` + `testdata/output/` scoping to `tools/citargets` (`.github/workflows/ci.yml`, `build.sh`, `tools/citargets/`).
 
+### Fixed
+- Multi-switch handoff freshness (`resume-switch-freshness`): scope `BuildAutoHandoff` retries to exact project, branch, and nonempty pending session ID, generate session-qualified `HandoffID` seeds so distinct sessions in the same second never collide, preserve human/other-agent pending handoffs and active claim ownership, and stop carrying unrelated or stale open items across sessions (`internal/dream/autohandoff.go`, `internal/dream/resume_switch_test.go`).
+- Scoped ingest `no-project` isolation: compare empty-`ProjectDir` messages against the uncollapsed `$HOME/sila/no-project` path so a real Git repository at `$HOME/sila` never absorbs unscoped messages (`internal/ingest/ingest.go`).
+
 ## [1.2.5] - 2026-12-18
 
 ### Added

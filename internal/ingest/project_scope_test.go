@@ -120,3 +120,39 @@ func TestProjectScopedPreviewAndIngestExcludesUnrelatedAndUnscoped(t *testing.T)
 		t.Fatalf("messages in store = %d, want 3", totalMsgs)
 	}
 }
+
+func TestScopedIngestHomeSilaRepoDoesNotAbsorbNoProject(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	homeSilaRepo := filepath.Join(home, "sila")
+	if err := os.MkdirAll(filepath.Join(homeSilaRepo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	baseTS := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	msgs := []loaders.Message{
+		{Role: "user", Content: "scoped sila msg", ProjectDir: homeSilaRepo, SessionID: "s1", TS: baseTS},
+		{Role: "user", Content: "unscoped empty project msg", ProjectDir: "", SessionID: "s2", TS: baseTS.Add(time.Second)},
+	}
+
+	rows, projects, err := normalizeWithProjects(nil, "claude", msgs, homeSilaRepo, true)
+	if err != nil {
+		t.Fatalf("normalizeWithProjects(homeSilaRepo): %v", err)
+	}
+	if len(rows) != 1 || rows[0].Content != "scoped sila msg" {
+		t.Fatalf("expected only homeSilaRepo message, got %+v", rows)
+	}
+	if len(projects) != 1 || projects[0] != store.CanonicalProjectPath(homeSilaRepo) {
+		t.Fatalf("unexpected projects: %v", projects)
+	}
+
+	// Explicit no-project selector must still select empty-ProjectDir messages.
+	noProjRows, _, err := normalizeWithProjects(nil, "claude", msgs, "no-project", true)
+	if err != nil {
+		t.Fatalf("normalizeWithProjects(no-project): %v", err)
+	}
+	if len(noProjRows) != 1 || noProjRows[0].Content != "unscoped empty project msg" {
+		t.Fatalf("expected only no-project message, got %+v", noProjRows)
+	}
+}
