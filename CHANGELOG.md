@@ -7,6 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+- Fast parallel CI pipeline: fan out `-race` tests across dedicated `test-lint`, `test-goals`, `test-store`, and 3-way sharded `test-packages` jobs behind the `test (ubuntu-latest)` aggregator, cross-compile `darwin` (`arm64`/`amd64`) and `windows` (`amd64`) on `ubuntu-latest` (`CGO_ENABLED=0`), eliminate duplicate PR test passes in `build preflight` via `./build.sh --check --no-tests`, and add `--shard` + `testdata/output/` scoping to `tools/citargets` (`.github/workflows/ci.yml`, `build.sh`, `tools/citargets/`).
+
 ## [1.2.5] - 2026-12-18
 
 ### Added

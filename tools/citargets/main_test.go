@@ -97,6 +97,54 @@ func TestSelectTargets_DirectSkipsReverseDeps(t *testing.T) {
 	}
 }
 
+func TestSelectTargets_OutputGoldensScopedToCmdAndOutputAudit(t *testing.T) {
+	pkgs, mod := sampleGraph()
+	pkgs = append(pkgs, pkgNode{ImportPath: mod + "/tools/outputaudit", RelDir: "tools/outputaudit"})
+
+	got := selectTargetsWithMode(pkgs, mod, []string{"testdata/output/surfaces/errors/missing-arg.txt"}, false, true)
+	want := []string{mod + "/cmd/sila", mod + "/tools/outputaudit"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("selectTargetsWithMode(testdata/output) = %v, want %v", got, want)
+	}
+
+	// Unknown root testdata files outside testdata/output/ still safely escalate to all packages.
+	all := selectTargetsWithMode(pkgs, mod, []string{"testdata/unknown/fixture.db"}, false, true)
+	if len(all) != len(pkgs) {
+		t.Fatalf("unknown testdata fixture selected %d pkgs, want all %d", len(all), len(pkgs))
+	}
+}
+
+func TestShardTargetsDeterministicPartition(t *testing.T) {
+	if _, _, has, err := parseShardSpec(""); err != nil || has {
+		t.Fatalf("empty shard spec = has=%v err=%v, want false/nil", has, err)
+	}
+	for _, bad := range []string{"0", "3/3", "-1/3", "0/0", "a/3", "0/b", "0/1/2"} {
+		if _, _, _, err := parseShardSpec(bad); err == nil {
+			t.Errorf("expected error for invalid shard %q", bad)
+		}
+	}
+	in := []string{"a", "b", "c", "d", "e", "f", "g"}
+	seen := make(map[string]int)
+	for shard := 0; shard < 3; shard++ {
+		idx, total, has, err := parseShardSpec(string(rune('0'+shard)) + "/3")
+		if err != nil || !has || idx != shard || total != 3 {
+			t.Fatalf("parseShardSpec(%d/3) = (%d,%d,%v,%v)", shard, idx, total, has, err)
+		}
+		got := shardTargets(in, idx, total)
+		for _, p := range got {
+			seen[p]++
+		}
+	}
+	if len(seen) != len(in) {
+		t.Fatalf("shards covered %d items, want %d: %v", len(seen), len(in), seen)
+	}
+	for _, p := range in {
+		if seen[p] != 1 {
+			t.Fatalf("item %q covered %d times across shards, want 1", p, seen[p])
+		}
+	}
+}
+
 func TestGitDirtyFiles(t *testing.T) {
 	initGitRepo := func(t *testing.T) string {
 		t.Helper()

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -31,6 +32,7 @@ func main() {
 		includeDirty bool
 		exclude      string
 		only         string
+		shardSpec    string
 	)
 	flag.StringVar(&repoDir, "repo", ".", "repository root directory")
 	flag.StringVar(&baseRef, "base", "", "git base ref to diff against (e.g. origin/main)")
@@ -39,7 +41,14 @@ func main() {
 	flag.BoolVar(&includeDirty, "include-dirty", false, "include uncommitted tracked and untracked working-tree files")
 	flag.StringVar(&exclude, "exclude", "", "comma-separated package path suffixes to omit")
 	flag.StringVar(&only, "only", "", "comma-separated package path suffixes to retain")
+	flag.StringVar(&shardSpec, "shard", "", "optional deterministic shard selector in index/total form (e.g. 0/3)")
 	flag.Parse()
+
+	shardIdx, shardTotal, hasShard, err := parseShardSpec(shardSpec)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "citargets: %v\n", err)
+		os.Exit(2)
+	}
 
 	absRepo, err := filepath.Abs(repoDir)
 	if err != nil {
@@ -86,6 +95,9 @@ func main() {
 
 	selected := selectTargetsWithMode(pkgs, modPath, changed, fullRun, directFlag)
 	filtered := filterTargets(selected, splitCSV(only), splitCSV(exclude))
+	if hasShard {
+		filtered = shardTargets(filtered, shardIdx, shardTotal)
+	}
 	for _, p := range filtered {
 		fmt.Println(p)
 	}
@@ -276,6 +288,14 @@ func selectTargetsWithMode(pkgs []pkgNode, modPath string, changedFiles []string
 				}
 			}
 		}
+		if strings.HasPrefix(f, "testdata/output/") {
+			for _, candidate := range []string{modPath + "/cmd/sila", modPath + "/tools/outputaudit"} {
+				if _, ok := byPath[candidate]; ok {
+					seeds[candidate] = true
+					matchedPkg = true
+				}
+			}
+		}
 		if !matchedPkg && (strings.HasPrefix(f, "testdata/") || strings.HasSuffix(f, ".go")) {
 			return allPaths
 		}
@@ -367,6 +387,42 @@ func splitCSV(raw string) []string {
 	for _, p := range strings.Split(raw, ",") {
 		if trimmed := strings.TrimSpace(p); trimmed != "" {
 			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func parseShardSpec(spec string) (int, int, bool, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return 0, 0, false, nil
+	}
+	parts := strings.Split(spec, "/")
+	if len(parts) != 2 {
+		return 0, 0, false, fmt.Errorf("invalid --shard %q: expected index/total (e.g. 0/3)", spec)
+	}
+	idx, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("invalid --shard index in %q: %w", spec, err)
+	}
+	total, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("invalid --shard total in %q: %w", spec, err)
+	}
+	if total < 1 || idx < 0 || idx >= total {
+		return 0, 0, false, fmt.Errorf("invalid --shard %q: require 0 <= index < total and total >= 1", spec)
+	}
+	return idx, total, true, nil
+}
+
+func shardTargets(targets []string, index, total int) []string {
+	if total <= 1 || len(targets) == 0 {
+		return targets
+	}
+	out := make([]string, 0, (len(targets)+total-1)/total)
+	for i, t := range targets {
+		if i%total == index {
+			out = append(out, t)
 		}
 	}
 	return out

@@ -13,14 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
+  test-lint:
+    name: test lint & compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,34 +31,110 @@ jobs:
         run: go vet ./...
       - name: Compile all packages and tests
         run: go test -run='^$' ./... >/dev/null
-      - name: Race tests
+
+  test-goals:
+    name: test race (goals)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race tests (internal/goals)
         run: |
-          PAR="$(nproc 2>/dev/null || echo 2)"
-          STORE_PKG=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="origin/${{ github.base_ref }}"
-            GOALS_PKG="$(go run ./tools/citargets --base="$BASE" --direct --only=internal/goals)"
-            STORE_PKG="$(go run ./tools/citargets --base="$BASE" --direct --only=internal/store)"
-            RAW_PKGS="$(go run ./tools/citargets --base="$BASE" --direct --exclude=internal/store,internal/goals)"
+            GOALS_PKG="$(go run ./tools/citargets --base="origin/${{ github.base_ref }}" --direct --only=internal/goals)"
           else
             GOALS_PKG="./internal/goals"
-            RAW_PKGS="$(go list ./... | grep -vE '/internal/(store|goals)$')"
           fi
           if [ -n "$GOALS_PKG" ]; then
             echo "==> Race testing goals package (-p=1): $GOALS_PKG"
             go test -race -short -p=1 -timeout=20m "$GOALS_PKG"
+          else
+            echo "==> internal/goals untouched in diff; skipping"
+          fi
+
+  test-store:
+    name: test race (store)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race tests (internal/store)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            STORE_PKG="$(go run ./tools/citargets --base="origin/${{ github.base_ref }}" --direct --only=internal/store)"
+          else
+            STORE_PKG="./internal/store"
           fi
           if [ -n "$STORE_PKG" ]; then
             echo "==> Race testing store package (-p=1): $STORE_PKG"
             go test -race -short -p=1 -timeout=20m "$STORE_PKG"
+          else
+            echo "==> internal/store untouched in diff; skipping"
+          fi
+
+  test-packages:
+    name: test race (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race tests (shard ${{ matrix.shard }}/3)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RAW_PKGS="$(go run ./tools/citargets --base="origin/${{ github.base_ref }}" --direct --exclude=internal/store,internal/goals --shard=${{ matrix.shard }}/3)"
+          else
+            RAW_PKGS="$(go run ./tools/citargets --all --exclude=internal/store,internal/goals --shard=${{ matrix.shard }}/3)"
           fi
           if [ -n "$RAW_PKGS" ]; then
             mapfile -t RACE_PKGS <<< "$RAW_PKGS"
-            echo "==> Race testing ${#RACE_PKGS[@]} target package(s) (-p=$PAR)"
-            go test -race -short -p="$PAR" -timeout=20m "${RACE_PKGS[@]}"
-          elif [ -z "$GOALS_PKG" ] && [ -z "$STORE_PKG" ]; then
-            echo "==> No Go race targets in diff (compile + vet clean)"
+            echo "==> Shard ${{ matrix.shard }}/3: race testing ${#RACE_PKGS[@]} package(s) (-p=2)"
+            go test -race -short -p=2 -timeout=20m "${RACE_PKGS[@]}"
+          else
+            echo "==> Shard ${{ matrix.shard }}/3: no packages assigned; skipping"
           fi
+
+  test:
+    name: test (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [test-lint, test-goals, test-store, test-packages]
+    if: ${{ always() && !cancelled() }}
+    steps:
+      - name: Verify all test shards succeeded
+        run: |
+          for result in \
+            "${{ needs.test-lint.result }}" \
+            "${{ needs.test-goals.result }}" \
+            "${{ needs.test-store.result }}" \
+            "${{ needs.test-packages.result }}"; do
+            if [ "$result" != "success" ]; then
+              echo "Upstream test shard did not succeed (result=$result)" >&2
+              exit 1
+            fi
+          done
+          echo "All test shards succeeded."
 
   build:
     name: build preflight
@@ -79,35 +151,35 @@ jobs:
       - name: Build and quality preflight
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ./build.sh --check --no-install --base="origin/${{ github.base_ref }}"
+            ./build.sh --check --no-tests --no-install --base="origin/${{ github.base_ref }}"
           else
             ./build.sh --check --full --no-install
           fi
 
   macos-build:
     name: macos build
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
-      - name: Compile all packages
-        run: go build ./...
+      - name: Cross-compile all packages for darwin/arm64 and darwin/amd64
+        run: |
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build ./...
 
   windows-build:
     name: windows build
-    runs-on: windows-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
-      - name: Compile all packages
-        run: go build ./...
+      - name: Cross-compile all packages for windows/amd64
+        run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
