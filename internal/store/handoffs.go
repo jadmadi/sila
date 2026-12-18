@@ -538,9 +538,28 @@ func (s *Store) latestOpenHandoffOnBranch(projectSel, branch string) (*Handoff, 
 		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
 		FROM handoffs
 		WHERE project_id IN (` + placeholders + `) AND (status='pending' OR status='open') AND branch = ?
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, rowid DESC
 		LIMIT 1`
 	h, found, err := s.QueryOne(context.Background(), query, scanHandoffRow, args...)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &h, nil
+}
+
+// LatestClaimedHandoffForBranch returns the newest claimed handoff for an exact
+// project ID and branch without truncating across unrelated branches.
+func (s *Store) LatestClaimedHandoffForBranch(projectID, branch string) (*Handoff, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return nil, nil
+	}
+	query := `
+		SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
+		FROM handoffs
+		WHERE project_id = ? AND status = 'claimed' AND branch = ?
+		ORDER BY created_at DESC, rowid DESC
+		LIMIT 1`
+	h, found, err := s.QueryOne(context.Background(), query, scanHandoffRow, projectID, branch)
 	if err != nil || !found {
 		return nil, err
 	}

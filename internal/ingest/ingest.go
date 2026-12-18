@@ -238,11 +238,42 @@ func runWithSources(st *store.Store, sources map[string]*loaders.Source, opts Op
 	return results, nil
 }
 
-func syntheticNoProjectPath() string {
+// SyntheticNoProjectPath returns the canonicalized-free synthetic directory path
+// assigned to transcript messages that have no working directory.
+func SyntheticNoProjectPath() string {
 	return filepath.Clean(filepath.Join(os.Getenv("HOME"), "sila", "no-project"))
 }
 
-func isSyntheticNoProjectSelector(sel string) bool {
+// resolveSymlinksPreserveNonexistent resolves filesystem symlinks on the deepest
+// existing ancestor of p without walking up to any enclosing Git root.
+func resolveSymlinksPreserveNonexistent(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	cur := clean
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := []string{resolved}
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Clean(filepath.Join(parts...))
+		}
+	}
+}
+
+// IsSyntheticNoProjectSelector reports whether sel explicitly targets the
+// synthetic no-project bucket (by name, path, or symlink alias) without
+// collapsing through any enclosing Git repository root.
+func IsSyntheticNoProjectSelector(sel string) bool {
 	sel = strings.TrimSpace(sel)
 	if sel == "" {
 		return false
@@ -250,11 +281,20 @@ func isSyntheticNoProjectSelector(sel string) bool {
 	if strings.EqualFold(sel, "no-project") {
 		return true
 	}
-	noProj := syntheticNoProjectPath()
-	if filepath.Clean(sel) == noProj {
+	noProj := SyntheticNoProjectPath()
+	noProjReal := resolveSymlinksPreserveNonexistent(noProj)
+	check := func(candidate string) bool {
+		c := filepath.Clean(candidate)
+		if c == noProj || c == noProjReal {
+			return true
+		}
+		cr := resolveSymlinksPreserveNonexistent(c)
+		return cr == noProj || cr == noProjReal
+	}
+	if check(sel) {
 		return true
 	}
-	if abs, err := filepath.Abs(sel); err == nil && filepath.Clean(abs) == noProj {
+	if abs, err := filepath.Abs(sel); err == nil && check(abs) {
 		return true
 	}
 	return false
@@ -269,8 +309,8 @@ func resolveProjectFilter(st *store.Store, sel string) string {
 	if sel == "" {
 		return ""
 	}
-	if isSyntheticNoProjectSelector(sel) {
-		return syntheticNoProjectPath()
+	if IsSyntheticNoProjectSelector(sel) {
+		return SyntheticNoProjectPath()
 	}
 	if st != nil && !filepath.IsAbs(sel) && !strings.ContainsRune(sel, filepath.Separator) && sel != "." && sel != ".." {
 		if p, err := st.ResolveProject(sel); err == nil && p.Path != "" {
@@ -453,14 +493,14 @@ func normalize(st *store.Store, tool string, msgs []loaders.Message, projectSel 
 func normalizeWithProjects(st *store.Store, tool string, msgs []loaders.Message, projectSel string, dryRun bool) ([]store.LoadMessage, []string, error) {
 	rows := make([]store.LoadMessage, 0, len(msgs))
 	seen := map[string]string{} // projectDir -> id
-	syntheticNoProject := syntheticNoProjectPath()
+	syntheticNoProject := SyntheticNoProjectPath()
 	for _, m := range msgs {
 		if projectSel != "" {
 			if strings.TrimSpace(m.ProjectDir) == "" {
-				if !isSyntheticNoProjectSelector(projectSel) {
+				if !IsSyntheticNoProjectSelector(projectSel) {
 					continue
 				}
-			} else if isSyntheticNoProjectSelector(projectSel) || !dirMatches(m.ProjectDir, projectSel) {
+			} else if IsSyntheticNoProjectSelector(projectSel) || !dirMatches(m.ProjectDir, projectSel) {
 				continue
 			}
 		}
