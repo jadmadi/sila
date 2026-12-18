@@ -17,7 +17,11 @@ locate the canonical checkout and preserve any local work.
 
 Fetch the requested base before branching. For the
 [agent resumption program](goals/resume-program.md), branch from the
-current `origin/dev`. Preserve divergent local branches. Before pushing,
+current `origin/dev` when preparing the plans. For implementation, start
+from the assigned revision containing the goal package. While the plans
+are pending merge, branch from `origin/docs/resume-program` or its
+assigned descendant so the cloud checkout includes the task cards.
+Preserve divergent local branches. Before pushing,
 verify the branch, destination and complete diff against the chosen base.
 Push only the intended feature branch. Never push directly to `dev` or
 `main`. Follow the pull request policy below.
@@ -46,7 +50,8 @@ Push only the intended feature branch. Never push directly to `dev` or
 - `scripts/` — release, installer, and evaluation tooling.
 - `testdata/`, `test/` — fixtures and end-to-end tests.
 
-The Model Context Protocol server lives in `internal/mcp`.
+The 90-tool Model Context Protocol server lives in `internal/mcp`.
+The default continuity profile exposes 10 tools.
 Check the active profile before relying on a tool. Tier-0 orientation tools are `salam`,
 `prime_context`, `list_goals`, and `run_gate_pipeline`. Use `sila goals` to
 inspect goal status before starting a structured change.

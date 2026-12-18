@@ -211,8 +211,6 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 	}
 
 	// 6. Handoff fetching
-
-	// Handoff fetching
 	handoff, err := st.LatestHandoffForBranch(projectSel, gitCtx.Branch)
 	if err == nil && handoff != nil {
 		if len(handoff.RepoFiles) > 0 && resolvedDir != "" {
@@ -228,8 +226,16 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 		if stale, reason := handoffIsBehindHEAD(resolvedDir, gitCtx.Commit, handoff); stale {
 			handoff.Stale = true
 			handoff.StaleReason = reason
+		} else if gitCtx.Branch != "" && handoff.Branch != "" && handoff.Branch != gitCtx.Branch {
+			handoff.Stale = true
+			handoff.StaleReason = fmt.Sprintf("recorded on branch %s; current branch is %s", handoff.Branch, gitCtx.Branch)
 		}
-		summary.ActiveHandoff = handoff
+		if handoff.Stale && !opts.IncludeStale {
+			summary.StaleHandoff = handoff
+			summary.StaleHandoffIgnored = true
+		} else {
+			summary.ActiveHandoff = handoff
+		}
 	}
 
 	// Fetch top facts
@@ -351,12 +357,17 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 	serializedTokens := store.EstimateTokens(len(rawJSON))
 
 	if maxTokens > 0 && serializedTokens > maxTokens {
-		if summary.CodebaseMap != nil {
+		if summary.StaleHandoff != nil {
+			summary.StaleHandoff = nil
+			rawJSON, _ = json.Marshal(summary)
+			serializedTokens = store.EstimateTokens(len(rawJSON))
+		}
+		if serializedTokens > maxTokens && summary.CodebaseMap != nil {
 			summary.CodebaseMap = nil
 			rawJSON, _ = json.Marshal(summary)
 			serializedTokens = store.EstimateTokens(len(rawJSON))
 		}
-		if len(summary.Candidates) > 0 {
+		if serializedTokens > maxTokens && len(summary.Candidates) > 0 {
 			summary.Candidates = nil
 			rawJSON, _ = json.Marshal(summary)
 			serializedTokens = store.EstimateTokens(len(rawJSON))
@@ -425,13 +436,31 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 			rawJSON, _ = json.Marshal(summary)
 			serializedTokens = store.EstimateTokens(len(rawJSON))
 		}
+		if serializedTokens > maxTokens && summary.ActiveHandoff != nil && (len(summary.ActiveHandoff.Decisions) > 0 || len(summary.ActiveHandoff.RepoFiles) > 0) {
+			hCopy := *summary.ActiveHandoff
+			hCopy.Decisions = nil
+			hCopy.RepoFiles = nil
+			summary.ActiveHandoff = &hCopy
+			rawJSON, _ = json.Marshal(summary)
+			serializedTokens = store.EstimateTokens(len(rawJSON))
+		}
 		if serializedTokens > maxTokens && summary.Runbook != nil {
 			summary.Runbook = nil
 			rawJSON, _ = json.Marshal(summary)
 			serializedTokens = store.EstimateTokens(len(rawJSON))
 		}
+		if serializedTokens > maxTokens && summary.StateBlock != "" {
+			summary.StateBlock = ""
+			rawJSON, _ = json.Marshal(summary)
+			serializedTokens = store.EstimateTokens(len(rawJSON))
+		}
 		if serializedTokens > maxTokens && summary.Shrink != nil {
 			summary.Shrink = nil
+			rawJSON, _ = json.Marshal(summary)
+			serializedTokens = store.EstimateTokens(len(rawJSON))
+		}
+		if serializedTokens > maxTokens && summary.Compression != nil {
+			summary.Compression = nil
 			rawJSON, _ = json.Marshal(summary)
 			serializedTokens = store.EstimateTokens(len(rawJSON))
 		}
@@ -559,6 +588,17 @@ func FormatPrimeMarkdown(p *PrimeSummary) string {
 			}
 		}
 		b.WriteString("\n")
+	} else if p.StaleHandoff != nil {
+		h := p.StaleHandoff
+		reason := h.StaleReason
+		if reason == "" {
+			reason = "behind HEAD"
+		}
+		branchPart := ""
+		if h.Branch != "" {
+			branchPart = fmt.Sprintf(" on `%s`", h.Branch)
+		}
+		b.WriteString(fmt.Sprintf("_Stale handoff ignored_ ([STALE: %s]%s — run `sila prime --stale` to inspect).\n\n", reason, branchPart))
 	}
 
 	if p.ActiveGoal != nil {
@@ -728,6 +768,9 @@ func FormatPrimeMarkdown(p *PrimeSummary) string {
 	}
 
 	b.WriteString(fmt.Sprintf("**Disk Grounding**: %d/%d claims verified with existing files on disk.\n", p.TotalVerified, p.TotalClaims))
+	if p.TotalClaims == 0 && p.ActiveHandoff == nil && p.ActiveGoal == nil {
+		b.WriteString("_Fresh workspace_: run `sila sync` to index prior sessions or `sila memo \"<decision>\"` to record your first grounded fact.\n")
+	}
 	if p.ContextBudget.TotalTokens > 0 {
 		b.WriteString(fmt.Sprintf("**Context Surface**: %s\n", p.ContextBudget.FormatSummary()))
 		if len(p.ContextBudget.TrimTargets) > 0 {

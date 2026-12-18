@@ -440,7 +440,7 @@ func buildCanonicalFlagSpecs() []FlagSpec {
 		{Name: "role", Arity: 1, Type: "string", Scope: []string{"search", "crew"}, Description: "Filter messages by role or crew role", SafetyClass: "none"},
 		{Name: "refs-exist", Aliases: []string{"verified-only"}, Arity: 0, Type: "bool", Scope: []string{"dream", "search"}, Description: "Only show claims whose referenced files exist on disk", SafetyClass: "none"},
 		{Name: "facts-only", Arity: 0, Type: "bool", Scope: []string{"dream", "search"}, Description: "Only show promoted verified facts", SafetyClass: "none"},
-		{Name: "stale", Aliases: []string{"unverified"}, Arity: 0, Type: "bool", Scope: []string{"dream", "search", "goals release"}, Description: "Only show stale claims or release stale goal claims", SafetyClass: "none"},
+		{Name: "stale", Aliases: []string{"unverified"}, Arity: 0, Type: "bool", Scope: []string{"dream", "search", "goals release", "prime"}, Description: "Include stale handoffs in prime, show stale claims, or release stale goal claims", SafetyClass: "none"},
 		{Name: "llm", Arity: 1, Type: "string", Scope: []string{"dream"}, Description: "Distill pending claims with an LLM", SafetyClass: "none"},
 		{Name: "retry-failed", Arity: 0, Type: "bool", Scope: []string{"dream"}, Description: "Retry failed LLM distillation attempts", SafetyClass: "none"},
 		{Name: "top", Arity: 1, Type: "int", Scope: []string{"dream", "search", "recall", "prime", "doc", "hook", "feedback", "digest", "standup", "changelog", "graph"}, Description: "Limit query/search results", SafetyClass: "none"},

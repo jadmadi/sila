@@ -12,9 +12,9 @@ An expired suggestion must never outrank the warning that invalidates it.
 
 ## Evidence and limits
 
-Compare nextAction with the session handoff freshness check. Test a four-day-old suggestion against a 24-hour TTL. Require a current branch-scoped handoff before recommending an action.
+Preserve the existing card TTL guard. nextAction still falls back to memo text and accepts recent cards without verifying handoff provenance. Test a four-day-old suggestion against a 24-hour TTL. Require a current branch-scoped handoff before recommending an action.
 
-Public source baseline: 38f719a. Targets are proposed decisions. No future test or study is claimed as complete.
+Public source baseline: 947781f. Targets are proposed decisions. No future test or study is claimed as complete.
 
-- `internal/dream/state_block.go`  `func nextAction(cards []store.SessionCard, facts []store.Fact) string {`
+- `internal/dream/state_block.go`  `func nextAction(cards []store.SessionCard, facts []store.Fact, now time.Time) string {`
 - `cmd/sila/prime.go`  `func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut bool, top int, budgetStr string, opts primeRunOptions) {`

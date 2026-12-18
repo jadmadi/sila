@@ -11,6 +11,9 @@ import (
 )
 
 func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string, claimImmediate, stage bool, commitMsg, title, desc, dependsOn, touch string, seq int, independent, isGlobal, pendingOnly, claimedOnly, readyOnly, independentOnly, blockedOnly, force, jsonOut, toonOut, showAll, implementedOnly, noSync bool, shape, addDep, removeDep string, dependent bool, args []string, opts ...goalsRunOptions) {
+	prevHeartbeat := goals.SetClaimHeartbeatLiveness(true)
+	defer goals.SetClaimHeartbeatLiveness(prevHeartbeat)
+
 	st, _ := store.OpenRO(dbPath)
 	if st != nil {
 		defer st.Close()

@@ -2895,6 +2895,10 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 		charter.SessionID = existingSession
 	}
 
+	claimPID, livenessMode := claimOwnerPID()
+	if sessionID != "" && livenessMode == "" {
+		livenessMode = "heartbeat"
+	}
 	claim := &GoalClaim{
 		GoalSlug:     slug,
 		ClaimedBy:    normalizedAgent,
@@ -2902,7 +2906,8 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 		ClaimedAt:    claimedAt,
 		UpdatedAt:    now,
 		Hostname:     hostname,
-		PID:          os.Getppid(),
+		PID:          claimPID,
+		LivenessMode: livenessMode,
 		SessionID:    sessionID,
 		WorktreePath: canonicalWorktreePath(rootDir),
 		Status:       "in_progress",
@@ -3078,11 +3083,13 @@ func ReportGoal(rootDir, slug, note, status string) (*GoalClaim, error) {
 	hostname, _ := os.Hostname()
 	now := time.Now().UTC()
 	claim.UpdatedAt = now
-	pid := os.Getppid()
-	if pid <= 1 {
-		pid = os.Getpid()
+	pid, livenessMode := claimOwnerPID()
+	if livenessMode == "heartbeat" || strings.EqualFold(claim.LivenessMode, "heartbeat") || strings.TrimSpace(claim.SessionID) != "" {
+		claim.PID = 0
+		claim.LivenessMode = "heartbeat"
+	} else {
+		claim.PID = pid
 	}
-	claim.PID = pid
 	claim.Hostname = hostname
 	claim.Stale = false
 	claim.StaleReason = ""
@@ -3152,11 +3159,13 @@ func TouchGoal(rootDir, slug, agent string) (*GoalClaim, error) {
 
 	now := time.Now().UTC()
 	claim.UpdatedAt = now
-	pid := os.Getppid()
-	if pid <= 1 {
-		pid = os.Getpid()
+	pid, livenessMode := claimOwnerPID()
+	if livenessMode == "heartbeat" || strings.EqualFold(claim.LivenessMode, "heartbeat") || strings.TrimSpace(claim.SessionID) != "" {
+		claim.PID = 0
+		claim.LivenessMode = "heartbeat"
+	} else {
+		claim.PID = pid
 	}
-	claim.PID = pid
 	hostname, _ := os.Hostname()
 	if hostname != "" {
 		claim.Hostname = hostname

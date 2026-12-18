@@ -1,7 +1,7 @@
 {
   "schema_version": "sila/work-package/v1",
   "goal_slug": "resume-trust-next",
-  "revision": 1,
+  "revision": 2,
   "purpose": "An expired suggestion must never outrank the warning that invalidates it.",
   "constraints": [
     "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
@@ -14,7 +14,7 @@
     {
       "id": "T-001",
       "title": "Use one eligibility decision for the compact briefing",
-      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. Compare nextAction with the session handoff freshness check. Test a four-day-old suggestion against a 24-hour TTL. Require a current branch-scoped handoff before recommending an action. Read also internal/dream/prime.go internal/store/handoffs.go internal/store/freshness.go",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. Preserve the existing card TTL guard. nextAction still falls back to memo text and accepts recent cards without verifying handoff provenance. Test a four-day-old suggestion against a 24-hour TTL. Require a current branch-scoped handoff before recommending an action. Read also internal/dream/prime.go internal/store/handoffs.go internal/store/freshness.go",
       "why": "An expired suggestion must never outrank the warning that invalidates it.",
       "depends_on": [],
       "files": {
@@ -41,7 +41,7 @@
         {
           "path": "internal/dream/state_block.go",
           "symbol": "nextAction",
-          "excerpt": "func nextAction(cards []store.SessionCard, facts []store.Fact) string {",
+          "excerpt": "func nextAction(cards []store.SessionCard, facts []store.Fact, now time.Time) string {",
           "sha256": ""
         }
       ],
@@ -82,7 +82,7 @@
         }
       ],
       "interfaces": [
-        "func nextAction(cards []store.SessionCard, facts []store.Fact) string {",
+        "func nextAction(cards []store.SessionCard, facts []store.Fact, now time.Time) string {",
         "Replace nextAction fallback with eligibleNext(h *store.Handoff, projectID, branch, head, root string, now time.Time) (text,reason string). Resolve the current Git context once. Require same project and branch, pending status, valid nonfuture creation time, recorded and current HEADs, existing cited files and store.CheckHandoffFreshness at injected now. Respect accepted linear advances. Preserve the card requirement for rendering the compact block. Use now \u003e= creation and age strictly greater than TTL for expiry. Honor the summary HEAD guard too. Use first nonblank open item, redact before clipping. Only allow card text when it matches that item. An unrelated memo remains a decision. Missing provenance means unknown. Keep passive history with age, emit reason before any quoted stale content, never a Next line for unknown or stale records. Do not persist a change."
       ],
       "constraints": [
@@ -166,7 +166,7 @@
     {
       "id": "T-002",
       "title": "Prove that each consumer treats stale content as history",
-      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. Compare nextAction with the session handoff freshness check. Test a four-day-old suggestion against a 24-hour TTL. Require a current branch-scoped handoff before recommending an action. Read also cmd/sila/hook_session.go internal/mcp/handlers_project.go After T-001 verify its result: Exactly one Next line saying run tests. History and age remain visible within 1200 bytes. Read predecessor outputs: internal/dream/state_block.go, internal/dream/state_block_test.go, internal/dream/resume_action_test.go.",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: none. Preserve the existing card TTL guard. nextAction still falls back to memo text and accepts recent cards without verifying handoff provenance. Test a four-day-old suggestion against a 24-hour TTL. Require a current branch-scoped handoff before recommending an action. Read also cmd/sila/hook_session.go internal/mcp/handlers_project.go After T-001 verify its result: Exactly one Next line saying run tests. History and age remain visible within 1200 bytes. Read predecessor outputs: internal/dream/state_block.go, internal/dream/state_block_test.go, internal/dream/resume_action_test.go.",
       "why": "An expired suggestion must never outrank the warning that invalidates it.",
       "depends_on": [
         "T-001"
