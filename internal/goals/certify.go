@@ -32,10 +32,12 @@ type CertificationMemory struct {
 
 // CertifyOptions controls optional memory-contract, commit-attribution, and session-independence enforcement.
 type CertifyOptions struct {
-	NoMemory         bool
-	Reason           string
-	SessionID        string
-	AllowUncommitted bool
+	NoMemory          bool
+	Reason            string
+	SessionID         string
+	AllowUncommitted  bool
+	SelfCertify       bool
+	SelfCertifyReason string
 }
 
 // CertificationRecord captures an evidence-based goal certification.
@@ -43,6 +45,8 @@ type CertificationRecord struct {
 	GoalSlug           string               `json:"goal_slug"`
 	CertifiedAt        time.Time            `json:"certified_at"`
 	CertifiedBy        string               `json:"certified_by"`
+	SelfCertified      bool                 `json:"self_certified,omitempty"`
+	SelfCertifyReason  string               `json:"self_certify_reason,omitempty"`
 	EvidenceFile       string               `json:"evidence_file"`
 	Note               string               `json:"note"`
 	Verified           bool                 `json:"verified"`
@@ -113,8 +117,10 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 		}
 	}
 
-	// 2. Enforce reviewer-class independence (producer cannot certify own work)
-	if err := enforceProducerSessionIndependence(goalDir, agent, opts.SessionID, "certify"); err != nil {
+	// 2. Enforce reviewer-class independence (producer cannot certify own work,
+	// and omitted/generic identities cannot bypass recorded producers).
+	resolvedAgent, selfCertified, selfCertifyReason, err := resolveCertificationIdentity(goalDir, agent, opts, "certify")
+	if err != nil {
 		return nil, err
 	}
 
@@ -157,7 +163,9 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 		cert := &CertificationRecord{
 			GoalSlug:           slug,
 			CertifiedAt:        time.Now().UTC(),
-			CertifiedBy:        agent,
+			CertifiedBy:        resolvedAgent,
+			SelfCertified:      selfCertified,
+			SelfCertifyReason:  selfCertifyReason,
 			EvidenceFile:       "work-package.json",
 			Note:               note,
 			Verified:           true,
@@ -169,9 +177,6 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 			MemoryWaiverReason: memory.WaiverReason,
 			MemoryDiagnostics:  memory.Diagnostics,
 			Memory:             memory,
-		}
-		if cert.CertifiedBy == "" {
-			cert.CertifiedBy = "agent"
 		}
 		if evidenceFile != "" {
 			cert.EvidenceFile = normalizeReceiptEvidencePath(rootDir, evidenceFile)
@@ -254,7 +259,7 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 	}
 
 	if isMarkdownEvidenceFile(evPath) && !(filepath.Base(evPath) == "goal.md" && fileExists(filepath.Join(goalDir, "contract.json"))) {
-		return certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath, evData, agent, note, memory, opts.AllowUncommitted)
+		return certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath, evData, resolvedAgent, selfCertified, selfCertifyReason, note, memory, opts.AllowUncommitted)
 	}
 
 	trimmed := strings.TrimSpace(string(evData))
@@ -373,10 +378,6 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 		factsPassed++
 	}
 
-	agent = strings.TrimPrefix(agent, "@")
-	if agent == "" {
-		agent = "agent"
-	}
 	if note == "" {
 		note = fmt.Sprintf("certified from legacy evidence: %s", filepath.Base(evPath))
 	}
@@ -389,7 +390,9 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 	cert := &CertificationRecord{
 		GoalSlug:           slug,
 		CertifiedAt:        time.Now().UTC(),
-		CertifiedBy:        agent,
+		CertifiedBy:        resolvedAgent,
+		SelfCertified:      selfCertified,
+		SelfCertifyReason:  selfCertifyReason,
 		EvidenceFile:       normalizeReceiptEvidencePath(rootDir, evPath),
 		Note:               note,
 		Verified:           true,
@@ -440,7 +443,7 @@ func isMarkdownEvidenceFile(path string) bool {
 // certifyFromMarkdownEvidence validates a markdown review document through the
 // injected verifier, binds it to the attributed implementation commit (or
 // "pending" when allowUncommitted is set), and persists certification.json.
-func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []byte, agent, note string, memory *CertificationMemory, allowUncommitted bool) (*CertificationRecord, error) {
+func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []byte, agent string, selfCertified bool, selfCertifyReason, note string, memory *CertificationMemory, allowUncommitted bool) (*CertificationRecord, error) {
 	if len(data) > MaxMarkdownEvidenceSize {
 		return nil, fmt.Errorf("EVIDENCE_TOO_LARGE: evidence input exceeds 1MiB limit (%d bytes)", len(data))
 	}
@@ -468,6 +471,8 @@ func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []b
 		GoalSlug:           slug,
 		CertifiedAt:        time.Now().UTC(),
 		CertifiedBy:        agent,
+		SelfCertified:      selfCertified,
+		SelfCertifyReason:  selfCertifyReason,
 		EvidenceFile:       normalizeReceiptEvidencePath(rootDir, evPath),
 		Note:               note,
 		Verified:           true,
@@ -535,6 +540,12 @@ func GetActiveCertification(rootDir, slug string) (*CertificationRecord, error) 
 // AutoCertifyGoal executes the immutable verification contract for a goal and,
 // upon passing, automatically writes certification evidence and marks the goal verified.
 func AutoCertifyGoal(ctx context.Context, rootDir, slug, agent, note string) (*CertificationRecord, *ContractResult, error) {
+	return AutoCertifyGoalWithOptions(ctx, rootDir, slug, agent, note, CertifyOptions{})
+}
+
+// AutoCertifyGoalWithOptions runs the verification contract and certifies the
+// goal using opts (including session independence and explicit self-certification).
+func AutoCertifyGoalWithOptions(ctx context.Context, rootDir, slug, agent, note string, opts CertifyOptions) (*CertificationRecord, *ContractResult, error) {
 	if slug == "" {
 		return nil, nil, fmt.Errorf("goal slug is required")
 	}
@@ -601,7 +612,7 @@ func AutoCertifyGoal(ctx context.Context, rootDir, slug, agent, note string) (*C
 	}
 
 	// 4. Certify goal
-	cert, cErr := CertifyGoal(rootDir, slug, evPath, agent, note)
+	cert, cErr := CertifyGoalWithOptions(rootDir, slug, evPath, agent, note, opts)
 	if cErr != nil {
 		return nil, res, cErr
 	}

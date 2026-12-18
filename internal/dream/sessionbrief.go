@@ -153,17 +153,22 @@ func BuildSessionStartBrief(st *store.Store, projectSel, projectDir, sessionID s
 	}
 
 	if st != nil {
-		if handoff, err := st.LatestHandoff(brief.Project); err == nil && handoff != nil {
+		if handoff, err := st.LatestHandoffForBranch(brief.Project, brief.Branch); err == nil && handoff != nil {
 			brief.HandoffSummary = handoff.Summary
 			brief.HandoffAge = HandoffAge(handoff.CreatedAt)
 			brief.HandoffHead = handoff.HeadSHA
 			if stale, reason := store.CheckHandoffFreshness(handoff, projectDir, brief.Head, time.Now().UTC()); stale {
 				brief.HandoffStale = true
 				brief.HandoffStaleReason = reason
+			} else if brief.Branch != "" && handoff.Branch != "" && handoff.Branch != brief.Branch {
+				brief.HandoffStale = true
+				brief.HandoffStaleReason = fmt.Sprintf("recorded on branch %s; current branch is %s", handoff.Branch, brief.Branch)
 			}
-			for _, item := range handoff.OpenItems {
-				if !strings.HasPrefix(item, "- [x]") && !strings.HasPrefix(item, "[x]") {
-					brief.OpenItems = append(brief.OpenItems, item)
+			if !brief.HandoffStale {
+				for _, item := range handoff.OpenItems {
+					if !strings.HasPrefix(item, "- [x]") && !strings.HasPrefix(item, "[x]") {
+						brief.OpenItems = append(brief.OpenItems, item)
+					}
 				}
 			}
 		}
@@ -202,25 +207,26 @@ func renderSessionBrief(brief *SessionStartBrief, budget int) string {
 	if brief.NextGoal != "" {
 		optional = append(optional, brief.NextGoal)
 	}
-	if len(brief.OpenItems) > 0 {
+	if !brief.HandoffStale && len(brief.OpenItems) > 0 {
 		optional = append(optional, "Open items:")
 		for _, item := range brief.OpenItems {
 			optional = append(optional, "  - "+item)
 		}
 	}
 	if brief.HandoffSummary != "" {
-		label := "Last handoff"
-		if brief.HandoffAge != "" && brief.HandoffAge != "unknown" {
-			label += " (" + brief.HandoffAge + " ago)"
-		}
 		if brief.HandoffStale {
 			reason := brief.HandoffStaleReason
 			if reason == "" {
 				reason = "stale"
 			}
-			label += " [STALE: " + reason + "]"
+			optional = append(optional, fmt.Sprintf("Last handoff ignored [STALE: %s] — run sila prime --stale to inspect", reason))
+		} else {
+			label := "Last handoff"
+			if brief.HandoffAge != "" && brief.HandoffAge != "unknown" {
+				label += " (" + brief.HandoffAge + " ago)"
+			}
+			optional = append(optional, label+": "+brief.HandoffSummary)
 		}
-		optional = append(optional, label+": "+brief.HandoffSummary)
 	}
 
 	var b strings.Builder

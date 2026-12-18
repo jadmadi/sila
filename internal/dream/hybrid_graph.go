@@ -127,6 +127,9 @@ func ApplyHybridGraphBlend(hits []RecallHit, query string, ctx *RecallContext, p
 		return hits, false
 	}
 	for i := range hits {
+		if hits[i].Stale {
+			continue
+		}
 		base, ok := recallTierBase(hits[i].Kind)
 		if !ok {
 			continue

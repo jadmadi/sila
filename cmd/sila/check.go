@@ -146,8 +146,13 @@ func checkFactsVerify(dbPath, project, cwd string, strict bool) checkFactsSectio
 		Chain:  res.TotalBlocks,
 	}
 	if res.Grounding != nil {
-		sec.Total = res.Grounding.FactsWithFiles
-		sec.Missing = len(res.Grounding.MissingFiles)
+		if res.Grounding.ActiveFactsWithFiles > 0 || res.Grounding.ArchivedFactsWithFiles > 0 {
+			sec.Total = res.Grounding.ActiveFactsWithFiles
+			sec.Missing = len(res.Grounding.ActiveMissingFiles)
+		} else {
+			sec.Total = res.Grounding.FactsWithFiles
+			sec.Missing = len(res.Grounding.MissingFiles)
+		}
 	}
 	if !res.Intact {
 		if strict {

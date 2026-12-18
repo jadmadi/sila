@@ -33,9 +33,10 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 	specReviewOpt := gc.specReviewOpt
 	agent := gc.agent
 	force := gc.force
+	dryRun := gc.dryRun
 	jsonOut := gc.jsonOut
 	if slug == "" {
-		fmt.Fprintln(os.Stderr, "Usage: sila goals create <slug> --files=\"path,...\" [--title=\"...\"] [--desc=\"...\"] [--status=pending|implemented] [--commit=<sha>] [--depends-on=\"...\"] [--touch=\"...\"] [--independent] [--seq=N] [--tier=immediate|roadmap|nice-to-have|wont-fix] [--invariants=\"...\"] [--tasks=\"...\"] [--template-dir=path] [--strict]")
+		fmt.Fprintln(os.Stderr, "Usage: sila goals create <slug> --files=\"path,...\" [--title=\"...\"] [--desc=\"...\"] [--status=pending|implemented] [--commit=<sha>] [--depends-on=\"...\"] [--touch=\"...\"] [--independent] [--seq=N] [--tier=immediate|roadmap|nice-to-have|wont-fix] [--invariants=\"...\"] [--tasks=\"...\"] [--template-dir=path] [--strict] [--dry-run] [--json]")
 		os.Exit(2)
 	}
 	createTier := tierOpt
@@ -46,6 +47,10 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		a := args[i]
 		if a == "--strict" || a == "-strict" {
 			strictMode = true
+		} else if a == "--dry-run" || a == "-dry-run" || a == "--preview" || a == "-n" {
+			dryRun = true
+		} else if a == "--json" || a == "-json" {
+			jsonOut = true
 		} else if a == "--independent" || a == "-independent" {
 			independent = true
 		} else if (a == "--tier" || a == "-tier") && i+1 < len(args) {
@@ -139,11 +144,15 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 			specReviewOpt = after
 		}
 	}
+	normSlug, _ := goals.NormalizeSlug(slug)
 	var loadedWorkPackage *goals.WorkPackage
 	if workPackageOpt != "" {
 		if tasksOpt != "" {
 			if jsonOut {
 				emitJSON(map[string]any{"error": "cannot specify both --work-package and --tasks", "slug": slug, "created": false})
+				if dryRun {
+					os.Exit(2)
+				}
 				return
 			}
 			fmt.Fprintf(os.Stderr, "%s sila goals create error: cannot specify both --work-package and --tasks\n", ui.Red("✖"))
@@ -152,6 +161,9 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		if invariantsOpt != "" {
 			if jsonOut {
 				emitJSON(map[string]any{"error": "cannot specify both --work-package and --invariants", "slug": slug, "created": false})
+				if dryRun {
+					os.Exit(2)
+				}
 				return
 			}
 			fmt.Fprintf(os.Stderr, "%s sila goals create error: cannot specify both --work-package and --invariants\n", ui.Red("✖"))
@@ -165,6 +177,9 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		if err != nil {
 			if jsonOut {
 				emitJSON(map[string]any{"error": fmt.Sprintf("read work package: %v", err), "slug": slug, "created": false})
+				if dryRun {
+					os.Exit(1)
+				}
 				return
 			}
 			fmt.Fprintf(os.Stderr, "%s sila goals create error reading work package: %v\n", ui.Red("✖"), err)
@@ -174,17 +189,23 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		if err != nil {
 			if jsonOut {
 				emitJSON(map[string]any{"error": fmt.Sprintf("invalid work package: %v", err), "slug": slug, "created": false})
+				if dryRun {
+					os.Exit(1)
+				}
 				return
 			}
 			fmt.Fprintf(os.Stderr, "%s sila goals create error: invalid work package: %v\n", ui.Red("✖"), err)
 			os.Exit(1)
 		}
-		if wp.GoalSlug != slug {
+		if wp.GoalSlug != normSlug {
 			if jsonOut {
-				emitJSON(map[string]any{"error": fmt.Sprintf("work package goal_slug %q does not match requested slug %q", wp.GoalSlug, slug), "slug": slug, "created": false})
+				emitJSON(map[string]any{"error": fmt.Sprintf("work package goal_slug %q does not match requested slug %q", wp.GoalSlug, normSlug), "slug": slug, "created": false})
+				if dryRun {
+					os.Exit(1)
+				}
 				return
 			}
-			fmt.Fprintf(os.Stderr, "%s sila goals create error: work package goal_slug %q does not match requested slug %q\n", ui.Red("✖"), wp.GoalSlug, slug)
+			fmt.Fprintf(os.Stderr, "%s sila goals create error: work package goal_slug %q does not match requested slug %q\n", ui.Red("✖"), wp.GoalSlug, normSlug)
 			os.Exit(1)
 		}
 		loadedWorkPackage = wp
@@ -194,6 +215,9 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		if loadedWorkPackage == nil {
 			if jsonOut {
 				emitJSON(map[string]any{"error": "spec_review requires a work_package", "slug": slug, "created": false})
+				if dryRun {
+					os.Exit(2)
+				}
 				return
 			}
 			fmt.Fprintf(os.Stderr, "%s sila goals create error: --spec-review requires --work-package\n", ui.Red("✖"))
@@ -207,6 +231,9 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		if err != nil {
 			if jsonOut {
 				emitJSON(map[string]any{"error": fmt.Sprintf("read spec review: %v", err), "slug": slug, "created": false})
+				if dryRun {
+					os.Exit(1)
+				}
 				return
 			}
 			fmt.Fprintf(os.Stderr, "%s sila goals create error reading spec review: %v\n", ui.Red("✖"), err)
@@ -218,6 +245,9 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		if err := dec.Decode(&rev); err != nil {
 			if jsonOut {
 				emitJSON(map[string]any{"error": fmt.Sprintf("invalid spec_review: %v", err), "slug": slug, "created": false})
+				if dryRun {
+					os.Exit(1)
+				}
 				return
 			}
 			fmt.Fprintf(os.Stderr, "%s sila goals create error: invalid spec_review: %v\n", ui.Red("✖"), err)
@@ -280,13 +310,20 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 	}
 	if err := goals.RequireFilesToTouch(slug, filesToTouch); err != nil {
 		if jsonOut {
-			emitJSON(map[string]any{"error": err.Error(), "slug": slug, "created": false})
+			payload := map[string]any{"error": err.Error(), "slug": slug, "created": false}
+			if dryRun {
+				payload["dry_run"] = true
+			}
+			emitJSON(payload)
+			if dryRun {
+				os.Exit(2)
+			}
 			return
 		}
 		fmt.Fprintf(os.Stderr, "%s sila goals create error: %v\n", ui.Red("✖"), err)
 		os.Exit(2)
 	}
-	g, err := goals.CreateGoal(goals.CreateGoalParams{
+	createParams := goals.CreateGoalParams{
 		RootDir:        tDir,
 		Slug:           slug,
 		Title:          title,
@@ -308,7 +345,76 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		SpecReview:     loadedSpecReview,
 		TemplateDir:    templateDirOpt,
 		NoTemplateScan: noTemplateScan,
-	})
+	}
+	if dryRun {
+		plan, err := goals.PlanCreateGoal(createParams)
+		if err != nil {
+			if jsonOut {
+				emitJSON(map[string]any{"error": err.Error(), "slug": slug, "created": false, "dry_run": true})
+				os.Exit(1)
+			}
+			fmt.Fprintf(os.Stderr, "%s sila goals create error: %v\n", ui.Red("✖"), err)
+			os.Exit(1)
+		}
+		if jsonOut {
+			res := map[string]any{
+				"dry_run": true,
+				"created": false,
+				"slug":    plan.Slug,
+				"dir":     plan.Dir,
+				"goal":    plan.Goal,
+				"files":   plan.Files,
+			}
+			if plan.SlugNormalized {
+				res["requested_slug"] = plan.RequestedSlug
+				res["slug_normalized"] = true
+			}
+			if plan.PreFlight != nil {
+				res["preflight"] = plan.PreFlight
+				if len(plan.PreFlight.Warnings) > 0 {
+					res["conflicts_detected"] = plan.PreFlight.Warnings
+				}
+			}
+			emitJSON(res)
+			return
+		}
+		if plan.SlugNormalized {
+			fmt.Fprintf(os.Stderr, "%s requested slug %q normalized to %q (allowed format: lowercase letters, digits, single hyphens)\n", ui.Yellow("▲"), plan.RequestedSlug, plan.Slug)
+		}
+		if plan.PreFlight != nil && len(plan.PreFlight.Warnings) > 0 {
+			for _, w := range plan.PreFlight.Warnings {
+				fmt.Fprintf(os.Stderr, "%s %s\n", ui.Yellow("▲"), w)
+			}
+			if len(plan.PreFlight.SuggestedDependsOn) > 0 {
+				fmt.Fprintf(os.Stderr, "  %s Suggested prerequisites: --depends-on=%s\n", ui.Cyan("ℹ"), strings.Join(plan.PreFlight.SuggestedDependsOn, ","))
+			}
+			if plan.PreFlight.SuggestedSequence > 0 && seq == 0 {
+				fmt.Fprintf(os.Stderr, "  %s Suggested sequence: --seq=%d\n", ui.Cyan("ℹ"), plan.PreFlight.SuggestedSequence)
+			}
+		}
+		g := plan.Goal
+		modeStr := "Independent ⚡"
+		if !g.Independent {
+			modeStr = fmt.Sprintf("Dependent 🔗 (Prereqs: %s)", strings.Join(g.DependsOn, ", "))
+		}
+		absDir, _ := filepath.Abs(tDir)
+		projName := filepath.Base(absDir)
+		fmt.Fprintf(os.Stdout, "%s Dry run: would create goal package %s under %s in %s (no files written)\n", ui.Cyan("ℹ"), ui.Bold(plan.Slug), plan.Dir, ui.Magenta(ui.Bold(projName)))
+		fmt.Fprintf(os.Stdout, "  Title:     %s\n", g.Title)
+		if g.Tier != "" {
+			fmt.Fprintf(os.Stdout, "  Tier:      %s\n", g.Tier)
+		}
+		fmt.Fprintf(os.Stdout, "  Mode:      %s\n", modeStr)
+		if len(g.FilesToTouch) > 0 {
+			fmt.Fprintf(os.Stdout, "  Touch:     %s\n", strings.Join(g.FilesToTouch, ", "))
+		}
+		fmt.Fprintln(os.Stdout, "  Files:")
+		for _, f := range plan.Files {
+			fmt.Fprintf(os.Stdout, "    - %-9s %s\n", f.Action, f.Path)
+		}
+		return
+	}
+	g, err := goals.CreateGoal(createParams)
 	if err != nil {
 		if jsonOut {
 			emitJSON(map[string]any{"error": err.Error(), "slug": slug, "created": false})
@@ -318,7 +424,11 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		os.Exit(1)
 	}
 	if jsonOut {
-		res := map[string]any{"created": true, "goal": g}
+		res := map[string]any{"created": true, "slug": g.Slug, "goal": g}
+		if g.RequestedSlug != "" {
+			res["requested_slug"] = g.RequestedSlug
+			res["slug_normalized"] = true
+		}
 		if g.PreFlight != nil {
 			res["preflight"] = g.PreFlight
 			if len(g.PreFlight.Warnings) > 0 {
@@ -327,6 +437,9 @@ func (gc *goalsContext) handleCreate(tDir, slug string) {
 		}
 		emitJSON(res)
 		return
+	}
+	if g.RequestedSlug != "" {
+		fmt.Fprintf(os.Stderr, "%s requested slug %q normalized to %q (allowed format: lowercase letters, digits, single hyphens)\n", ui.Yellow("▲"), g.RequestedSlug, g.Slug)
 	}
 	if g.PreFlight != nil && len(g.PreFlight.Warnings) > 0 {
 		for _, w := range g.PreFlight.Warnings {
@@ -869,9 +982,18 @@ func (gc *goalsContext) handleUpdate(tDir string, uArgs []string) {
 			_ = goals.SyncReadmeWithOpts(tDir, res, goals.SyncReadmeOptions{Stage: stage, CommitMsg: commitMsg})
 		}
 	}
+	_, slugNormalized := goals.NormalizeSlug(slug)
 	if jsonOut {
-		emitJSON(map[string]any{"updated": true, "goal": g})
+		res := map[string]any{"updated": true, "slug": g.Slug, "goal": g}
+		if slugNormalized {
+			res["requested_slug"] = slug
+			res["slug_normalized"] = true
+		}
+		emitJSON(res)
 		return
+	}
+	if slugNormalized {
+		fmt.Fprintf(os.Stderr, "%s requested slug %q normalized to %q (allowed format: lowercase letters, digits, single hyphens)\n", ui.Yellow("▲"), slug, g.Slug)
 	}
 
 	absDir, _ := filepath.Abs(tDir)

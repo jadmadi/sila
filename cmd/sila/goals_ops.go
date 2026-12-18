@@ -656,15 +656,18 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 	ui := gc.ui
 	evidenceOpt := gc.evidenceOpt
 	agent := gc.agent
+	reviewer := gc.reviewer
+	selfCertify := gc.selfCertify
 	note := gc.note
 	jsonOut := gc.jsonOut
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "Usage: sila goals certify <slug> [--auto-run | --evidence=<file>] [--allow-uncommitted] [--agent=<name>] [--note=\"...\"]")
+		fmt.Fprintln(os.Stderr, "Usage: sila goals certify <slug> [--auto-run | --evidence=<file>] [--allow-uncommitted] [--reviewer=<name> | --agent=<name>] [--self-certify --reason=\"...\"] [--note=\"...\"]")
 		os.Exit(1)
 	}
 	slug := args[1]
 	evidenceFile := evidenceOpt
-	certAgent := agent
+	certAgent := strings.TrimSpace(agent)
+	certReviewer := strings.TrimSpace(reviewer)
 	certNote := note
 	autoRun := gc.autoRun
 	noMemory := gc.noMemory
@@ -672,17 +675,29 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 	sessionID := gc.sessionID
 	allowUncommitted := false
 	certWaiver := ""
-	for _, a := range args[2:] {
+	for i := 2; i < len(args); i++ {
+		a := args[i]
 		if a == "--auto-run" || a == "-auto-run" {
 			autoRun = true
 		} else if a == "--no-memory" || a == "-no-memory" {
 			noMemory = true
+		} else if a == "--self-certify" || a == "-self-certify" || a == "--self-certify=true" {
+			selfCertify = true
 		} else if a == "--allow-uncommitted" || a == "-allow-uncommitted" || a == "--allow-uncommitted=true" {
 			allowUncommitted = true
 		} else if after, ok := strings.CutPrefix(a, "--evidence="); ok {
 			evidenceFile = after
+		} else if after, ok := strings.CutPrefix(a, "--reviewer="); ok {
+			certReviewer = strings.TrimSpace(after)
+		} else if after, ok := strings.CutPrefix(a, "-reviewer="); ok {
+			certReviewer = strings.TrimSpace(after)
+		} else if (a == "--reviewer" || a == "-reviewer") && i+1 < len(args) {
+			certReviewer = strings.TrimSpace(args[i+1])
+			i++
 		} else if after, ok := strings.CutPrefix(a, "--agent="); ok {
-			certAgent = after
+			certAgent = strings.TrimSpace(after)
+		} else if after, ok := strings.CutPrefix(a, "-agent="); ok {
+			certAgent = strings.TrimSpace(after)
 		} else if after, ok := strings.CutPrefix(a, "--note="); ok {
 			certNote = after
 		} else if after, ok := strings.CutPrefix(a, "--reason="); ok {
@@ -704,11 +719,45 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 		}
 	}
 
+	if certReviewer != "" && certAgent != "" {
+		normRev := strings.ToLower(strings.TrimPrefix(certReviewer, "@"))
+		normAg := strings.ToLower(strings.TrimPrefix(certAgent, "@"))
+		if normRev != normAg {
+			errMsg := fmt.Sprintf("conflicting identities: --reviewer=%q and --agent=%q must match or pass only --reviewer", certReviewer, certAgent)
+			if jsonOut {
+				emitJSON(map[string]any{"error": errMsg, "slug": slug, "code": "CERTIFICATION_ERROR", "accepted": false})
+				os.Exit(2)
+			}
+			fmt.Fprintf(os.Stderr, "sila goals certify error: %s\n", errMsg)
+			os.Exit(2)
+		}
+	}
+	effectiveAgent := certReviewer
+	if effectiveAgent == "" {
+		effectiveAgent = certAgent
+	}
+	if effectiveAgent == "" {
+		if envRev := strings.TrimSpace(os.Getenv("SILA_REVIEWER")); envRev != "" {
+			effectiveAgent = envRev
+		} else if envAgent := strings.TrimSpace(os.Getenv("SILA_AGENT")); envAgent != "" {
+			effectiveAgent = envAgent
+		}
+	}
+
+	certOpts := goals.CertifyOptions{
+		NoMemory:          noMemory,
+		Reason:            memoryReason,
+		SessionID:         sessionID,
+		AllowUncommitted:  allowUncommitted,
+		SelfCertify:       selfCertify,
+		SelfCertifyReason: memoryReason,
+	}
+
 	if autoRun {
-		cert, res, err := goals.AutoCertifyGoal(context.Background(), targetDir, slug, certAgent, certNote)
+		cert, res, err := goals.AutoCertifyGoalWithOptions(context.Background(), targetDir, slug, effectiveAgent, certNote, certOpts)
 		if err != nil {
 			if jsonOut {
-				emitJSON(map[string]any{"error": err.Error(), "slug": slug, "result": res, "accepted": false})
+				emitJSON(map[string]any{"error": err.Error(), "slug": slug, "code": extractEvidenceErrorCode(err), "result": res, "accepted": false})
 				os.Exit(1)
 			}
 			fmt.Fprintf(os.Stderr, "sila goals certify --auto-run error: %v\n", err)
@@ -719,6 +768,10 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 			return
 		}
 		fmt.Fprintf(os.Stdout, "%s Goal %s verified and certified automatically\n", ui.Green("✔"), ui.Bold(slug))
+		fmt.Fprintf(os.Stdout, "  Certified By:  %s\n", ui.Cyan(cert.CertifiedBy))
+		if cert.SelfCertified {
+			fmt.Fprintf(os.Stdout, "  Self-Certify:  %s (%s)\n", ui.Yellow("true"), cert.SelfCertifyReason)
+		}
 		fmt.Fprintf(os.Stdout, "  Duration:      %dms\n", res.DurationMs)
 		if cert.EvidenceFile != "" {
 			fmt.Fprintf(os.Stdout, "  Evidence File: %s\n", ui.Cyan(cert.EvidenceFile))
@@ -732,12 +785,7 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 	if !autoRun && contractCertifyBlocked(targetDir, slug, evidenceFile, certWaiver, jsonOut) {
 		os.Exit(1)
 	}
-	cert, err := goals.CertifyGoalWithOptions(targetDir, slug, evidenceFile, certAgent, certNote, goals.CertifyOptions{
-		NoMemory:         noMemory,
-		Reason:           memoryReason,
-		SessionID:        sessionID,
-		AllowUncommitted: allowUncommitted,
-	})
+	cert, err := goals.CertifyGoalWithOptions(targetDir, slug, evidenceFile, effectiveAgent, certNote, certOpts)
 	if err != nil {
 		exitCode := 1
 		if strings.Contains(err.Error(), "MEMORY_WAIVER_REASON_REQUIRED") {
@@ -755,7 +803,7 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 		os.Exit(exitCode)
 	}
 	if jsonOut {
-		emitJSON(map[string]any{
+		payload := map[string]any{
 			"certification": cert,
 			"accepted":      true,
 			"verified":      cert.Verified,
@@ -764,10 +812,19 @@ func (gc *goalsContext) handleCertify(targetDir string, args []string) {
 			"certified_at":  cert.CertifiedAt,
 			"evidence_file": cert.EvidenceFile,
 			"memory":        cert.Memory,
-		})
+		}
+		if cert.SelfCertified {
+			payload["self_certified"] = true
+			payload["self_certify_reason"] = cert.SelfCertifyReason
+		}
+		emitJSON(payload)
 		return
 	}
 	fmt.Fprintf(os.Stdout, "%s Goal %s certified from evidence\n", ui.Green("✔"), ui.Bold(slug))
+	fmt.Fprintf(os.Stdout, "  Certified By:  %s\n", ui.Cyan(cert.CertifiedBy))
+	if cert.SelfCertified {
+		fmt.Fprintf(os.Stdout, "  Self-Certify:  %s (%s)\n", ui.Yellow("true"), cert.SelfCertifyReason)
+	}
 	if cert.EvidenceFile != "" {
 		fmt.Fprintf(os.Stdout, "  Evidence File: %s\n", ui.Cyan(cert.EvidenceFile))
 	}

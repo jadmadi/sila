@@ -108,6 +108,7 @@ type primeRunOptions struct {
 	DisableCodebaseMap bool
 	CodebaseMapChars   int
 	IncludeArchived    bool
+	IncludeStale       bool
 }
 
 // runPrime outputs a concise session start context briefing block with optional context compression and degradation.
@@ -170,6 +171,7 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 		DisableCodebaseMap: opts.DisableCodebaseMap,
 		CodebaseMapChars:   opts.CodebaseMapChars,
 		IncludeArchived:    opts.IncludeArchived,
+		IncludeStale:       opts.IncludeStale,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila: %v\n", err)

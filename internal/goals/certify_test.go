@@ -238,7 +238,7 @@ func TestCertifyGoal_RetainsClaimLockUntilCommitClosure(t *testing.T) {
 	_ = os.WriteFile(evFile, []byte(`{"facts":[{"id":"f1","passed":true}]}`), 0644)
 
 	// Default certification before commit closure must fail closed without writing receipts
-	if _, err := CertifyGoal(dir, "claim-retention", evFile, "@agent", "all passed"); err == nil || !strings.Contains(err.Error(), "NO_IMPLEMENTATION_COMMIT") {
+	if _, err := CertifyGoal(dir, "claim-retention", evFile, "@reviewer", "all passed"); err == nil || !strings.Contains(err.Error(), "NO_IMPLEMENTATION_COMMIT") {
 		t.Fatalf("expected NO_IMPLEMENTATION_COMMIT before commit closure, got: %v", err)
 	}
 	if fileExists(filepath.Join(goalDir, "certification.json")) {
@@ -246,7 +246,7 @@ func TestCertifyGoal_RetainsClaimLockUntilCommitClosure(t *testing.T) {
 	}
 
 	// Explicit opt-in stages certification with commit_sha="pending" while retaining claim.json and charter
-	cert, err := CertifyGoalWithOptions(dir, "claim-retention", evFile, "@agent", "all passed", CertifyOptions{AllowUncommitted: true})
+	cert, err := CertifyGoalWithOptions(dir, "claim-retention", evFile, "@reviewer", "all passed", CertifyOptions{AllowUncommitted: true})
 	if err != nil {
 		t.Fatalf("CertifyGoalWithOptions(AllowUncommitted) failed: %v", err)
 	}
@@ -617,4 +617,76 @@ func TestCheckProducerSessionIndependence(t *testing.T) {
 	if err := CheckProducerSessionIndependence(dir, slug, "verifier", "sess-2", "certify"); err != nil {
 		t.Fatalf("expected independent reviewer to pass, got: %v", err)
 	}
+	if err := CheckProducerSessionIndependence(dir, slug, "", "sess-2", "certify"); err == nil || !strings.Contains(err.Error(), "self-audit prohibited") {
+		t.Fatalf("expected omitted agent rejection on goal with recorded producer, got: %v", err)
+	}
+}
+
+func TestCertifyGoalRejectsOmittedOrGenericAgentAndSupportsSelfCertify(t *testing.T) {
+	dir := t.TempDir()
+	slug := "async-await-trivial"
+	goalDir := filepath.Join(dir, "goals", slug)
+	if err := os.MkdirAll(goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(goalDir, "goal.md"), []byte("# Goal: Async Await\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(goalDir, "facts.md"), []byte("# Facts\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(goalDir, "plan.md"), []byte("# Plan\n- [x] Done\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(goalDir, "claim.json"), []byte(`{"goal_slug":"async-await-trivial","claimed_by":"opencode","agent":"opencode","claimed_at":"2026-12-17T00:00:00Z"}`), 0o644)
+	evFile := filepath.Join(dir, "evidence.json")
+	_ = os.WriteFile(evFile, []byte(`{"facts":[{"id":"f1","passed":true}]}`), 0o644)
+
+	for _, tc := range []struct {
+		name  string
+		agent string
+	}{
+		{name: "omitted agent", agent: ""},
+		{name: "generic agent", agent: "agent"},
+		{name: "generic @agent", agent: "@agent"},
+		{name: "same producer", agent: "opencode"},
+		{name: "same producer with @", agent: "@opencode"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := CertifyGoal(dir, slug, evFile, tc.agent, "attempt")
+			if err == nil || !strings.Contains(err.Error(), "self-audit prohibited") {
+				t.Fatalf("expected self-audit prohibited for %q, got: %v", tc.agent, err)
+			}
+			if !strings.Contains(err.Error(), "opencode") || !strings.Contains(err.Error(), "--reviewer=<name>") || !strings.Contains(err.Error(), "--self-certify") {
+				t.Fatalf("expected error to name producer and next steps, got: %v", err)
+			}
+		})
+	}
+
+	t.Run("self-certify without reason rejected", func(t *testing.T) {
+		_, err := CertifyGoalWithOptions(dir, slug, evFile, "opencode", "", CertifyOptions{SelfCertify: true})
+		if err == nil || !strings.Contains(err.Error(), "--reason") {
+			t.Fatalf("expected missing reason rejection, got: %v", err)
+		}
+	})
+
+	t.Run("self-certify with reason records producer and metadata", func(t *testing.T) {
+		cert, err := CertifyGoalWithOptions(dir, slug, evFile, "", "local solo check", CertifyOptions{
+			SelfCertify:       true,
+			SelfCertifyReason: "solo maintainer local check",
+		})
+		if err != nil {
+			t.Fatalf("explicit SelfCertify failed: %v", err)
+		}
+		if cert.CertifiedBy != "opencode" {
+			t.Errorf("CertifiedBy = %q, want opencode (never generic agent)", cert.CertifiedBy)
+		}
+		if !cert.SelfCertified || cert.SelfCertifyReason != "solo maintainer local check" {
+			t.Errorf("expected SelfCertified=true and reason preserved, got %+v", cert)
+		}
+	})
+
+	t.Run("independent reviewer succeeds cleanly", func(t *testing.T) {
+		cert, err := CertifyGoal(dir, slug, evFile, "codex-reviewer", "reviewed")
+		if err != nil {
+			t.Fatalf("independent reviewer failed: %v", err)
+		}
+		if cert.CertifiedBy != "codex-reviewer" || cert.SelfCertified {
+			t.Errorf("unexpected reviewer cert: %+v", cert)
+		}
+	})
 }

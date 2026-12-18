@@ -171,6 +171,8 @@ type rootFlags struct {
 	byFlag                 *string
 	rejectFlag             *bool
 	evidenceFlag           *string
+	reviewerFlag           *string
+	selfCertifyFlag        *bool
 	fullFlag               *bool
 	forceFlag              *bool
 	restartStaleFlag       *bool
@@ -524,6 +526,8 @@ func newRootFlags(fs *flag.FlagSet, sub string) *rootFlags {
 	rf.byFlag = fs.String("by", "", "superseding goal slug, author, or human approver (goals supersede, approve)")
 	rf.rejectFlag = fs.Bool("reject", false, "reject approval request instead of approving (approve)")
 	rf.evidenceFlag = fs.String("evidence", "", "evidence report or test log file to certify a goal (goals certify)")
+	rf.reviewerFlag = fs.String("reviewer", "", "independent reviewer identity for goal certification (goals certify)")
+	rf.selfCertifyFlag = fs.Bool("self-certify", false, "explicitly allow auditable local self-certification with --reason (goals certify)")
 	rf.fullFlag = fs.Bool("full", false, "ignore stored cursors and re-import all history, backfilling source provenance (sync, ingest); redraw the full view (goals stats live)")
 	rf.forceFlag = fs.Bool("force", false, "force repack and vacuum even if fragmentation is low (vacuum); with doctor --mcp --restart-stale, terminate verified stale servers")
 	rf.restartStaleFlag = fs.Bool("restart-stale", false, "terminate verified stale sila MCP processes (doctor --mcp; requires --force)")
