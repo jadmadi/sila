@@ -419,7 +419,7 @@ func shardTargets(targets []string, index, total int) []string {
 	if total <= 1 || len(targets) == 0 {
 		return targets
 	}
-	out := make([]string, 0, (len(targets)+total-1)/total)
+	out := make([]string, 0, 1+(len(targets)-1)/total)
 	for i, t := range targets {
 		if i%total == index {
 			out = append(out, t)

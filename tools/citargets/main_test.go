@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,6 +143,12 @@ func TestShardTargetsDeterministicPartition(t *testing.T) {
 		if seen[p] != 1 {
 			t.Fatalf("item %q covered %d times across shards, want 1", p, seen[p])
 		}
+	}
+
+	// Regression guard: huge shard totals (math.MaxInt) must not overflow capacity.
+	gotMax := shardTargets(in[:2], 0, math.MaxInt)
+	if !reflect.DeepEqual(gotMax, []string{in[0]}) {
+		t.Fatalf("shardTargets(in[:2], 0, math.MaxInt) = %v, want [%s]", gotMax, in[0])
 	}
 }
 
