@@ -485,15 +485,17 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 				}
 			}
 			if isDirTarget {
-				if ensured, eErr := s.store.EnsureProjectWithID(targetDir, projectID); eErr == nil && ensured.ID != "" {
+				ensured, eErr := s.store.EnsureProjectWithID(targetDir, projectID)
+				if eErr != nil {
+					s.sendError(req.ID, -32603, "Internal error", eErr.Error())
+					return true
+				}
+				if ensured.ID != "" {
 					projectID = ensured.ID
 				}
 			}
 		}
 		dirForGit := targetDir
-		if rawProjIsDir {
-			dirForGit = rawProj
-		}
 		if dirForGit == "" {
 			dirForGit = "."
 		}
