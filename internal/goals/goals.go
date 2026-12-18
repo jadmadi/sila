@@ -4157,7 +4157,7 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 		for _, g := range claimed {
 			agentStr := "@agent"
 			noteStr := "in progress"
-			durStr := "recently"
+			durStr := "-"
 			modeStr := "⚡ Indep"
 			if !g.Independent {
 				modeStr = "🔗 Dep"
@@ -4190,10 +4190,13 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 					noteStr = strings.TrimSpace(statusPrefix)
 				}
 				if g.Claim.Stale {
-					noteStr += " ⚠️ (stale: " + g.Claim.StaleReason + ")"
+					// Keep committed index deterministic: avoid embedding ticking
+					// elapsed durations from StaleReason (terminal output shows them).
+					noteStr += " ⚠️ (stale)"
 				}
 				if !g.Claim.ClaimedAt.IsZero() {
-					durStr = time.Since(g.Claim.ClaimedAt).Round(time.Minute).String() + " ago"
+					// Fixed UTC timestamp keeps goals/README.md byte-identical across runs.
+					durStr = g.Claim.ClaimedAt.UTC().Format("2006-01-02 15:04Z")
 				}
 			} else if g.Reopened {
 				noteStr = "[REOPENED]"

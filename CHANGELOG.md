@@ -14,6 +14,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Faster store bootstrap & golden audit harness: apply fresh v0 schema bootstrap in one atomic `SmokeSandbox` transaction (removing duplicate `InvariantQuickCheck` passes), cache an atomic in-process schema snapshot for multi-store opens, execute isolated `tools/outputaudit` surface groups concurrently, and preserve `GOCACHE`/`GOMODCACHE` in `cmd/sila` `TestMain` (`internal/store/store.go`, `internal/store/bootstrap_template.go`, `tools/outputaudit/`, `cmd/sila/testmain_test.go`, `cmd/sila/output_golden_test.go`).
 
 ### Fixed
+- Deterministic `goals/README.md` claim timestamps (`#48`): render fixed UTC timestamps (`YYYY-MM-DD HH:MMZ`) and static stale markers in generated `goals/README.md` so identical goal state always produces byte-identical markdown and `CheckReadmeSync` never drifts as minutes pass, keeping relative `ago` durations for terminal output (`internal/goals/goals.go`, `internal/goals/readme_claims_test.go`).
 - `FindGoalsRoot` source-directory guard: ignore language source/build trees (`internal/`, `pkg/`, `src/`, etc.) and `goals/` directories containing source files or package manifests so `sila goals create` never writes into code packages like `internal/goals/` (`internal/goals/goals.go`, `internal/goals/find_root_test.go`).
 
 ## [1.2.4] - 2026-12-18
