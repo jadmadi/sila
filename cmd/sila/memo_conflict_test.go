@@ -131,3 +131,39 @@ func TestPrimeShowsDisputedLine(t *testing.T) {
 		t.Fatalf("prime output lacks the disputed line: %s", out)
 	}
 }
+
+func TestMemoConflictsJSONAndAutoSupersedeStale(t *testing.T) {
+	dbPath, dir := memoConflictFixture(t)
+	runMemoConflict(t, dbPath, dir, "a.go", "first directive")
+	runMemoConflict(t, dbPath, dir, "a.go", "second directive")
+	runMemoConflict(t, dbPath, dir, "c.go", "stale one")
+	runMemoConflict(t, dbPath, dir, "c.go", "stale two")
+
+	// Mark the c.go pair stale so one pair is active and one pair is stale.
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE facts SET is_stale = 1 WHERE claim LIKE 'stale %'`); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	st.Close()
+
+	// 1. Inspect via `sila memo conflicts --json`.
+	ui := render.New(os.Stdout, true)
+	out := captureStdout(t, func() {
+		runMemo(ui, dbPath, dir, "test-agent", "", "", memoOptions{jsonOut: true}, []string{"conflicts"})
+	})
+	if !strings.Contains(out, `"active_count": 2`) || !strings.Contains(out, `"stale_count": 2`) {
+		t.Fatalf("unexpected conflicts --json output:\n%s", out)
+	}
+
+	// 2. Clean stale pair deterministically while preserving active pair.
+	cleanOut := captureStdout(t, func() {
+		runMemo(ui, dbPath, dir, "test-agent", "", "", memoOptions{jsonOut: true}, []string{"conflicts", "--auto-supersede-stale"})
+	})
+	if !strings.Contains(cleanOut, `"resolved_count": 1`) || !strings.Contains(cleanOut, `"remaining_active": 2`) {
+		t.Fatalf("unexpected --auto-supersede-stale output:\n%s", cleanOut)
+	}
+}
