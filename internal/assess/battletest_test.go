@@ -103,9 +103,9 @@ func TestMultiAgentSandboxedBattleTest(t *testing.T) {
 		t.Fatalf("Claude did not receive open task checklist from Devin")
 	}
 
-	// Verify latency requirement (< 100ms; best of three samples)
-	if primeDuration > 100*time.Millisecond {
-		t.Errorf("PrimeContext took too long: %v (expected < 100ms)", primeDuration)
+	// Verify latency requirement (< battleTestPrimeBudget; best of three samples)
+	if primeDuration > battleTestPrimeBudget {
+		t.Errorf("PrimeContext took too long: %v (expected < %v)", primeDuration, battleTestPrimeBudget)
 	}
 
 	// MEASUREMENT B: Autonomous Proposal Triage (RPM) vs Non-Goal Stomping

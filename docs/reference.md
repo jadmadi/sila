@@ -3534,14 +3534,26 @@ Inspect the local host OS environment and discover which AI coding tools are ins
 - **Discovery matrix**: probes candidate paths for every known tool (Claude Code, Cursor, MiMoCode, OpenCode, Devin, Codex, Command Code, Codewhale, Antigravity, Git).
 - **Status classification**: `indexed` (sila ingests it, watermark exists), `ready` (data found, never ingested), `detected` (installed but not yet ingestable), `missing`.
 - **Session counts**: best-effort distinct-session counts straight from each tool's own store (SQLite COUNT, JSONL distinct session ids, transcript walks) plus store message attribution.
-- **Actionable guidance**: one concrete next step per tool (`sila sync`, `sila status`, or why a tool is not indexable yet).
+- **Project-scoped preview (`--project=<dir>`)**: inspect exact per-tool session and message counts for one repository before creating `sila.db` or running global ingestion. Both `sila sources --project=.` and `sila sync --dry-run --project=.` operate read-only even when no store exists yet.
+- **Strict single-project sync (`sila sync --project=<dir>`)**: canonicalizes the directory path and filters harness ingestion strictly to that repository (including its subdirectories and Git worktrees), excluding unrelated repositories (even those sharing a basename) and unscoped sessions.
+- **Actionable guidance**: one concrete next step per tool (`sila sync --project=.`, `sila sync`, `sila status`, or why a tool is not indexable yet).
 
 ```bash
 # Human-readable discovery matrix with per-tool guidance
 sila sources
 
+# Preview what will be indexed for the current repository only (works before sila.db exists)
+sila sources --project=.
+sila sync --dry-run --project=.
+
+# Index strictly this repository, record a handoff as Agent A, and pick up as Agent B
+sila sync --project=.
+sila memo "Always validate JWT issuer before rotating signing keys" --files=pkg/auth/token.go --agent=claude-code
+sila handoff "Finished token issuer guard; next wire refresh-token revocation" --open="Add revocation table test" --agent=claude-code
+sila prime   # Agent B (e.g. Codex / OpenCode) immediately receives the grounded brief
+
 # Machine-readable matrix for agents and scripts
-sila sources --json
+sila sources --project=. --json
 
 # Show every detected log path with size and modification time
 sila sources --verbose

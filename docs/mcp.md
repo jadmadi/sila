@@ -73,7 +73,7 @@ eliminate tool bloat and save prompt context tokens.
   tools at startup; unknown names warn on stderr and are ignored.
 - `graph`: The continuity surface plus `query_graph`, `shortest_path`, and
   `graph_report` (13 tools). Generated harness configs use this profile so agents
-  can navigate the code and memory graph without the full 90-tool surface.
+  can navigate the code and memory graph without the full 91-tool surface.
   Graph read tools never write `.sila/graph.json`; `graph_report`'s `rebuild`
   rebuilds in memory. Graph results include `stale` and `graph_age` when the
   source is newer. `query_graph` defaults to 200 nodes and 64 KiB;
@@ -81,10 +81,10 @@ eliminate tool bloat and save prompt context tokens.
   report. Run `sila graph build` to persist a graph. MCP builds time out after
   30 seconds; `project_dir` must be the server's working directory unless
   `SILA_GRAPH_ALLOW_ANY_PROJECT=1`; `SILA_GRAPH_MAX_BYTES` raises the 50 MiB cap.
-- `full`: Restores the complete 90-tool contract for administrative, destructive,
-  external-network, and swarm-spawning tasks. The 90 count is native; installed
+- `full`: Restores the complete 91-tool contract for administrative, destructive,
+  external-network, and swarm-spawning tasks. The 91 count is native; installed
   plugins (for example Cloudflare or Drizzle) can add tools to the effective
-  `tools/list`, so a full session may expose more than 90.
+  `tools/list`, so a full session may expose more than 91.
 
 ## Agent Identity
 
@@ -114,7 +114,7 @@ To run the full tool suite:
 sila mcp --profile=full
 ```
 
-## Exposed Tools (90)
+## Exposed Tools (91)
 
 `Category` is machine-readable metadata for clients that filter tools:
 `read` tools never mutate, `write` tools can mutate sila's store or project
@@ -187,6 +187,7 @@ and `opt-in` only writes when the caller passes the listed flag.
 | `update_goal` | collab | Update goal metadata, dependencies, files, or spec review with preflight validation | yes | `slug` (string, required), `title` (string), `description` (string), `depends_on` (array), `add_deps` (array), `remove_deps` (array), `independent` (boolean), `sequence` (integer), `files_to_touch` (array), `shape` (string), `tier` (string), `personas` (array), `add_personas` (array), `clear_personas` (boolean), `strict` (boolean), `spec_review` (object), `project` (string) |
 | `certify_goal` | collab | Certify a goal from evidence or run its verification contract | yes | `slug` (string, required), `evidence` (string), `agent` (string), `note` (string), `auto_run` (boolean), `project` (string) |
 | `supersede_goal` | collab | Mark a goal superseded and release its claim and charter | yes | `slug` (string, required), `superseded_by` (string), `agent` (string), `reason` (string), `project` (string) |
+| `archive_goal` | collab | Archive one or more implemented, verified goals into `goals/GOALS_LOG.md` and remove their goal directories (never commits) | yes (unless `dry_run`) | `slugs` (array), `slug` (string), `dry_run` (boolean), `force` (boolean), `project` (string) |
 | `validate_goals` | read | Run deterministic goal package, dependency, lifecycle, and registry validation | no | `slug` (string), `strict` (boolean), `manifest_path` (string), `project` (string) |
 | `reopen_goal` | collab | Reopen an implemented goal for remediation | yes | `slug` (string, required), `reason` (string), `agent` (string), `claim` (boolean), `project` (string) |
 | `record_feedback` | collab | Persist an agent observation, tip, or issue | yes | `content` (string, required), `id` (string), `category` (string), `project` (string), `agent` (string), `fact_id` (string), `share` (boolean) |

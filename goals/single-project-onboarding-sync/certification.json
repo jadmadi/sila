@@ -1,0 +1,26 @@
+{
+  "goal_slug": "single-project-onboarding-sync",
+  "certified_at": "2026-12-18T11:42:25.621759855Z",
+  "certified_by": "self",
+  "self_certified": true,
+  "self_certify_reason": "Solo cloud-agent delivery verified with race-enabled end-to-end and golden tests",
+  "evidence_file": "goals/single-project-onboarding-sync/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "facts_passed": 1,
+  "facts_total": 1,
+  "evidence_kind": "review_document",
+  "commit_sha": "6f6122ef8ea5aeff2a01220f447a3064b2d00abc",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

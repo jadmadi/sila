@@ -7,6 +7,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-18
+
+### Added
+- Recall provenance & superseded-decision matrix: emit `current_branch`, `current_head`, `other_branch`, and `historical` match reasons, render `*(why: ...)*` in `prime` recall packs, exclude archived/superseded facts from default reads, and separate historical context from active next actions (`internal/dream/`, `internal/store/memory_lifecycle.go`, `cmd/sila/recall.go`).
+- Disputed-fact triage: suppress stale/other-branch disputes in `prime`, refine branch/claim conflict checks, and add `sila memo conflicts [--all] [--auto-supersede-stale] [--dry-run] [--json]` (`internal/store/facts_dispute.go`, `cmd/sila/memo.go`, `cmd/sila/prime.go`).
+- `archive_goal` MCP tool (`#40`): expose `archive_goal` (`slugs`/`slug`, `dry_run`, `force`, `project`) for goal-lifecycle parity, bumping `PublicToolCount` to `91` while keeping the 10-tool `continuity` profile unchanged (`internal/mcp/`, `docs/mcp.md`).
+- Conflict-free `goals/README.md` sync (`#49`): support `goals_index_mode` (`default-branch`|`never`|`always`) in `.sila/config.json`, `--no-sync` on `certify`, and `sila goals sync --resolve` (`internal/goals/readme_policy.go`, `cmd/sila/goals_*.go`).
+- Project-scoped sync preview & onboarding: add per-project preview counts to `sila sources`/`sila sync --dry-run --project=<dir>` (working before `sila.db` exists) and strict canonical path/subdir filtering (`cmd/sila/sources.go`, `cmd/sila/sync.go`, `internal/ingest/ingest.go`).
+
+### Changed
+- Verification level badges (`#50`): expose `verification_level` (`L1`/`L2`/`L3`), render `reviewed 📜 (L1)` / `verified ✅ (L2)` / `audited 🛡️ (L3)` in `goals/README.md` and terminal output, hint `--auto-run`, and omit L1 fact counts (`internal/goals/`, `cmd/sila/goals_ops.go`).
+- Faster store bootstrap & golden harness: atomic schema bootstrap + in-process snapshot cache, parallel `outputaudit` groups, and preserved `GOCACHE` (`internal/store/`, `tools/outputaudit/`, `cmd/sila/testmain_test.go`).
+
+### Fixed
+- Deterministic `goals/README.md` claims (`#48`): render fixed UTC timestamps (`YYYY-MM-DD HH:MMZ`) and static stale markers in `goals/README.md`, keeping relative `ago` in terminal output (`internal/goals/goals.go`).
+- `FindGoalsRoot` source-directory guard: ignore source/build trees (`internal/`, `pkg/`, `src/`, etc.) so `sila goals create` never writes into code packages (`internal/goals/goals.go`).
+
 ## [1.2.4] - 2026-12-18
 
 ### Added

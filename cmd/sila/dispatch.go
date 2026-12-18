@@ -165,7 +165,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 	case "status":
 		runStatusWithCache(ui, *rf.dbPath, *rf.jsonOut, effVerbose, *rf.scan, *rf.statusCache, *rf.statusCached)
 	case "sources":
-		runSources(ui, *rf.dbPath, *rf.jsonOut, effVerbose, fs.Args())
+		runSources(ui, *rf.dbPath, effProject, *rf.jsonOut, effVerbose, fs.Args())
 	case "connect":
 		runConnect(ui, *rf.dbPath, effProject, *rf.jsonOut, *rf.yesFlag, fs.Args())
 	case "cards":
@@ -287,6 +287,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 			visibility: *rf.visibilityFlag,
 			jsonOut:    *rf.jsonOut,
 			toonOut:    *rf.toonOut,
+			dryRun:     *rf.dryRunFlag,
 		}, fs.Args())
 	case "note", "notes":
 		noteArgs := fs.Args()

@@ -552,6 +552,20 @@ func opsToolDefinitions() []Tool {
 			},
 		},
 		{
+			Name:        "archive_goal",
+			Description: "Archive one or more implemented, verified goals into goals/GOALS_LOG.md and remove their goal directories (never runs git commit).",
+			InputSchema: InputSchema{
+				Type: "object",
+				Properties: map[string]PropertySchema{
+					"slugs":   {Type: "array", Description: "Array of goal slugs to archive (required unless slug is provided)"},
+					"slug":    {Type: "string", Description: "Single goal slug to archive (convenience alias for single-item slugs)"},
+					"dry_run": {Type: "boolean", Description: "Preview GOALS_LOG.md entries without mutating files"},
+					"force":   {Type: "boolean", Description: "Allow archiving a legacy implemented goal whose verification is unbound"},
+					"project": {Type: "string", Description: "Optional project ID or repository directory"},
+				},
+			},
+		},
+		{
 			Name:        "validate_goals",
 			Description: "Run deterministic goal package, dependency, lifecycle, and registry validation.",
 			InputSchema: InputSchema{

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,6 +25,9 @@ import (
 )
 
 func workspaceStoreScope(st *store.Store, project string, globalRequested bool) (string, bool) {
+	if st == nil {
+		return project, false
+	}
 	wsRoot, ok := store.WorkspaceRootFromStorePath(st.Path)
 	if !ok {
 		return project, false
@@ -32,6 +36,48 @@ func workspaceStoreScope(st *store.Store, project string, globalRequested bool) 
 		fmt.Fprintln(os.Stderr, "[sila] workspace store scopes sync to its repository; ignoring --global")
 	}
 	return wsRoot, true
+}
+
+// resolveSyncProjectScope normalizes a project selector to its canonical path
+// whenever it points to a directory on disk or a registered project with a path.
+// Keeping the full canonical path prevents basename collisions between distinct
+// repositories during project-scoped sync and preview.
+func resolveSyncProjectScope(st *store.Store, project string, isGlobal bool) (string, bool, error) {
+	project, scoped := workspaceStoreScope(st, project, isGlobal)
+	if !isGlobal && project == "" && st != nil {
+		if p, ok, err := st.ProjectForDir(""); err == nil && ok {
+			if p.Path != "" {
+				project = store.CanonicalProjectPath(p.Path)
+			} else {
+				project = p.ID
+			}
+		}
+	} else if project != "" {
+		if fi, err := os.Stat(project); err == nil && fi.IsDir() {
+			if abs, aErr := filepath.Abs(project); aErr == nil {
+				project = store.CanonicalProjectPath(abs)
+			} else {
+				project = store.CanonicalProjectPath(project)
+			}
+		} else if st != nil {
+			if p, err := st.ResolveProject(project); err == nil {
+				if p.Path != "" {
+					project = store.CanonicalProjectPath(p.Path)
+				} else {
+					project = p.ID
+				}
+			} else if filepath.IsAbs(project) {
+				project = store.CanonicalProjectPath(project)
+			} else {
+				return "", scoped, fmt.Errorf("project %q is not a directory or registered project; pass a path such as --project=.", project)
+			}
+		} else if filepath.IsAbs(project) {
+			project = store.CanonicalProjectPath(project)
+		} else {
+			return "", scoped, fmt.Errorf("project %q is not a directory or registered project; pass a path such as --project=.", project)
+		}
+	}
+	return project, scoped, nil
 }
 
 func runIngest(ui render.UI, dbPath, project string, jsonOut, verbose, full bool, since time.Time, tools []string) {
@@ -167,22 +213,24 @@ func runSync(ui render.UI, dbPath, project string, watchMode, forceSync, dryRun,
 
 	if !watchMode {
 		if dryRun {
-			st, err := store.OpenRO(dbPath)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "sila: %s\n", friendlyStoreError(err))
+			var st *store.Store
+			if _, statErr := os.Stat(dbPath); statErr == nil {
+				opened, err := store.OpenRO(dbPath)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "sila: %s\n", friendlyStoreError(err))
+					os.Exit(1)
+				}
+				defer opened.Close()
+				st = opened
+			} else if !os.IsNotExist(statErr) {
+				fmt.Fprintf(os.Stderr, "sila: %s\n", friendlyStoreError(statErr))
 				os.Exit(1)
 			}
-			defer st.Close()
-			project, _ = workspaceStoreScope(st, project, isGlobal)
-
-			if !isGlobal && project == "" {
-				if p, ok, err := st.ProjectForDir(""); err == nil && ok {
-					project = p.ID
-				}
-			} else if project != "" {
-				if p, err := st.ResolveProject(project); err == nil {
-					project = p.ID
-				}
+			var scopeErr error
+			project, _, scopeErr = resolveSyncProjectScope(st, project, isGlobal)
+			if scopeErr != nil {
+				fmt.Fprintf(os.Stderr, "sila sync: %v\n", scopeErr)
+				os.Exit(1)
 			}
 
 			if err := runSingleSyncCore(ui, st, project, true, full, jsonOut, verbose, since); err != nil {
@@ -198,16 +246,10 @@ func runSync(ui render.UI, dbPath, project string, watchMode, forceSync, dryRun,
 				return err
 			}
 			defer st.Close()
-			project, _ = workspaceStoreScope(st, project, isGlobal)
-
-			if !isGlobal && project == "" {
-				if p, ok, err := st.ProjectForDir(""); err == nil && ok {
-					project = p.ID
-				}
-			} else if project != "" {
-				if p, err := st.ResolveProject(project); err == nil {
-					project = p.ID
-				}
+			var scopeErr error
+			project, _, scopeErr = resolveSyncProjectScope(st, project, isGlobal)
+			if scopeErr != nil {
+				return scopeErr
 			}
 
 			if !forceSync {
@@ -653,6 +695,8 @@ func runSingleSyncCore(ui render.UI, st *store.Store, project string, dryRun, fu
 	}
 	var wroteAny bool
 	var newRec, merged, overlaps int64
+	var toolPreviews []jsonSyncToolPreview
+	previewProjSet := make(map[string]struct{})
 	for _, r := range results {
 		if r.Error == nil {
 			newRec += int64(r.NewRecords)
@@ -661,7 +705,26 @@ func runSingleSyncCore(ui render.UI, st *store.Store, project string, dryRun, fu
 			if r.NewRecords > 0 {
 				wroteAny = true
 			}
+			if r.NewRecords > 0 || r.Sessions > 0 {
+				toolPreviews = append(toolPreviews, jsonSyncToolPreview{
+					Tool:       r.Tool,
+					Sessions:   r.Sessions,
+					NewRecords: r.NewRecords,
+					Projects:   r.Projects,
+				})
+				for _, p := range r.Projects {
+					previewProjSet[p] = struct{}{}
+				}
+			}
 		}
+	}
+	var previewProjects []string
+	if len(previewProjSet) > 0 {
+		previewProjects = make([]string, 0, len(previewProjSet))
+		for p := range previewProjSet {
+			previewProjects = append(previewProjects, p)
+		}
+		sort.Strings(previewProjects)
 	}
 	missingSources := 0
 	for _, r := range results {
@@ -670,12 +733,18 @@ func runSingleSyncCore(ui render.UI, st *store.Store, project string, dryRun, fu
 		}
 	}
 
-	allProjects, _ := st.Projects()
+	var allProjects []store.Project
+	if st != nil {
+		allProjects, _ = st.Projects()
+	}
 	var targetProjCount int
 	for _, p := range allProjects {
 		if project == "" || projSelMatch(p, project) {
 			targetProjCount++
 		}
+	}
+	if targetProjCount == 0 && len(previewProjects) > 0 {
+		targetProjCount = len(previewProjects)
 	}
 
 	var produced, verifiedN, projCount int
@@ -684,27 +753,35 @@ func runSingleSyncCore(ui render.UI, st *store.Store, project string, dryRun, fu
 	var vacDur time.Duration
 
 	if dryRun {
-		// In dry-run mode, query current stats without mutating facts or running vacuum
-		allFacts, _ := st.FactsAll()
-		if project != "" {
-			allFacts = filterProject(allFacts, project)
-		}
-		for _, f := range allFacts {
-			if f.FileRefsExist || f.Verified {
-				verifiedN++
+		// In dry-run mode, query current stats without mutating facts or running vacuum.
+		if st != nil {
+			allFacts, _ := st.FactsAll()
+			if project != "" {
+				allFacts = filterProject(allFacts, project)
+			}
+			for _, f := range allFacts {
+				if f.FileRefsExist || f.Verified {
+					verifiedN++
+				}
+			}
+			produced = len(allFacts)
+			if stats, err := st.Stats(); err == nil && stats != nil {
+				vacReclaimed = stats.FreeBytes
+				vacPct = stats.FragmentationPct
 			}
 		}
-		produced = len(allFacts)
 		projCount = targetProjCount
-		if stats, err := st.Stats(); err == nil && stats != nil {
-			vacReclaimed = stats.FreeBytes
-			vacPct = stats.FragmentationPct
-		}
 		prog.Finish()
+
+		scopeLabel := "global"
+		if project != "" {
+			scopeLabel = project
+		}
 
 		if jsonOut {
 			emitJSON(jsonSync{
 				DryRun:          true,
+				Scope:           scopeLabel,
 				MessagesWritten: newRec,
 				Merged:          merged,
 				Overlaps:        overlaps,
@@ -713,6 +790,8 @@ func runSingleSyncCore(ui render.UI, st *store.Store, project string, dryRun, fu
 				Projects:        projCount,
 				SourcesMissing:  missingSources,
 				AutoVacuumBytes: vacReclaimed,
+				Tools:           toolPreviews,
+				PreviewProjects: previewProjects,
 			})
 			return nil
 		}
@@ -731,11 +810,20 @@ func runSingleSyncCore(ui render.UI, st *store.Store, project string, dryRun, fu
 			}
 		}
 		fmt.Fprintf(os.Stdout, "%s%s.\n", indent, ui.Yellow(msg))
+		for _, tp := range toolPreviews {
+			fmt.Fprintf(os.Stdout, "%s  • %s: %d %s, %d new %s\n",
+				indent, ui.Bold(tp.Tool),
+				tp.Sessions, plural(int64(tp.Sessions), "session"),
+				tp.NewRecords, plural(int64(tp.NewRecords), "record"))
+		}
 		fmt.Fprintf(os.Stdout, "%s%d projects targeted for claim distillation (%d verified facts currently).\n", indent, targetProjCount, verifiedN)
 		if vacReclaimed > 0 {
 			fmt.Fprintf(os.Stdout, "%s%s (%0.1f%% fragmentation) reclaimable via vacuum.\n", indent, render.FormatBytes(vacReclaimed), vacPct)
 		} else {
 			fmt.Fprintf(os.Stdout, "%sstorage is compact (0 bytes reclaimable).\n", indent)
+		}
+		if project != "" {
+			fmt.Fprintf(os.Stdout, "%sNext: run `sila sync --project=%s` to index only this project.\n", indent, project)
 		}
 		fmt.Fprintln(os.Stdout, ui.Dim(indent+"(Dry-run: no database changes were written)."))
 		return nil
@@ -819,15 +907,26 @@ func runSingleSyncCore(ui render.UI, st *store.Store, project string, dryRun, fu
 	return nil
 }
 
+// jsonSyncToolPreview reports per-tool session/record counts in sync previews.
+type jsonSyncToolPreview struct {
+	Tool       string   `json:"tool"`
+	Sessions   int      `json:"sessions"`
+	NewRecords int      `json:"new_records"`
+	Projects   []string `json:"projects,omitempty"`
+}
+
 // jsonSync is the machine-readable sync summary.
 type jsonSync struct {
-	DryRun          bool  `json:"dry_run,omitempty"`
-	MessagesWritten int64 `json:"messages_written"`
-	Merged          int64 `json:"merged"`
-	Overlaps        int64 `json:"overlaps"`
-	FactsDistilled  int   `json:"facts_distilled"`
-	Verified        int   `json:"verified"`
-	Projects        int   `json:"projects"`
-	SourcesMissing  int   `json:"sources_missing"`
-	AutoVacuumBytes int64 `json:"auto_vacuum_bytes,omitempty"`
+	DryRun          bool                  `json:"dry_run,omitempty"`
+	Scope           string                `json:"scope,omitempty"`
+	MessagesWritten int64                 `json:"messages_written"`
+	Merged          int64                 `json:"merged"`
+	Overlaps        int64                 `json:"overlaps"`
+	FactsDistilled  int                   `json:"facts_distilled"`
+	Verified        int                   `json:"verified"`
+	Projects        int                   `json:"projects"`
+	SourcesMissing  int                   `json:"sources_missing"`
+	AutoVacuumBytes int64                 `json:"auto_vacuum_bytes,omitempty"`
+	Tools           []jsonSyncToolPreview `json:"tools,omitempty"`
+	PreviewProjects []string              `json:"preview_projects,omitempty"`
 }

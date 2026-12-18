@@ -38,6 +38,7 @@ type CertifyOptions struct {
 	AllowUncommitted  bool
 	SelfCertify       bool
 	SelfCertifyReason string
+	NoSync            bool
 }
 
 // CertificationRecord captures an evidence-based goal certification.
@@ -201,9 +202,11 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 		// Release active claim only if verified closed in git history; otherwise retain claim.json and charter
 		releaseClaimLockIfClosed(rootDir, goalDir, slug)
 
-		// Auto-sync README
-		if audit, err := ScanGoals(rootDir); err == nil {
-			_ = SyncReadme(rootDir, audit)
+		// Auto-sync README unless --no-sync is set
+		if !opts.NoSync {
+			if audit, err := ScanGoals(rootDir); err == nil {
+				_ = SyncReadme(rootDir, audit)
+			}
 		}
 
 		return cert, nil
@@ -259,7 +262,7 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 	}
 
 	if isMarkdownEvidenceFile(evPath) && !(filepath.Base(evPath) == "goal.md" && fileExists(filepath.Join(goalDir, "contract.json"))) {
-		return certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath, evData, resolvedAgent, selfCertified, selfCertifyReason, note, memory, opts.AllowUncommitted)
+		return certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath, evData, resolvedAgent, selfCertified, selfCertifyReason, note, memory, opts.AllowUncommitted, opts.NoSync)
 	}
 
 	trimmed := strings.TrimSpace(string(evData))
@@ -427,9 +430,11 @@ func CertifyGoalWithOptions(rootDir, slug, evidenceFile, agent, note string, opt
 	// Release active claim only if verified closed in git history; otherwise retain claim.json and charter
 	releaseClaimLockIfClosed(rootDir, goalDir, slug)
 
-	// Auto-sync README
-	if audit, err := ScanGoals(rootDir); err == nil {
-		_ = SyncReadme(rootDir, audit)
+	// Auto-sync README unless explicitly suppressed (--no-sync)
+	if !opts.NoSync {
+		if audit, err := ScanGoals(rootDir); err == nil {
+			_ = SyncReadme(rootDir, audit)
+		}
 	}
 
 	return cert, nil
@@ -443,7 +448,7 @@ func isMarkdownEvidenceFile(path string) bool {
 // certifyFromMarkdownEvidence validates a markdown review document through the
 // injected verifier, binds it to the attributed implementation commit (or
 // "pending" when allowUncommitted is set), and persists certification.json.
-func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []byte, agent string, selfCertified bool, selfCertifyReason, note string, memory *CertificationMemory, allowUncommitted bool) (*CertificationRecord, error) {
+func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []byte, agent string, selfCertified bool, selfCertifyReason, note string, memory *CertificationMemory, allowUncommitted, noSync bool) (*CertificationRecord, error) {
 	if len(data) > MaxMarkdownEvidenceSize {
 		return nil, fmt.Errorf("EVIDENCE_TOO_LARGE: evidence input exceeds 1MiB limit (%d bytes)", len(data))
 	}
@@ -476,8 +481,6 @@ func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []b
 		EvidenceFile:       normalizeReceiptEvidencePath(rootDir, evPath),
 		Note:               note,
 		Verified:           true,
-		FactsPassed:        1,
-		FactsTotal:         1,
 		EvidenceKind:       "review_document",
 		CommitSHA:          commitSHA,
 		MemoryRequired:     memory.Required,
@@ -505,8 +508,10 @@ func certifyFromMarkdownEvidence(rootDir, goalDir, slug, evPath string, data []b
 	// Release active claim only if verified closed in git history; otherwise retain claim.json and charter.
 	releaseClaimLockIfClosed(rootDir, goalDir, slug)
 
-	if audit, err := ScanGoals(rootDir); err == nil {
-		_ = SyncReadme(rootDir, audit)
+	if !noSync {
+		if audit, err := ScanGoals(rootDir); err == nil {
+			_ = SyncReadme(rootDir, audit)
+		}
 	}
 
 	return cert, nil

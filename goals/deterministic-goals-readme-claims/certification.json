@@ -1,0 +1,24 @@
+{
+  "goal_slug": "deterministic-goals-readme-claims",
+  "certified_at": "2026-12-18T13:13:12.535303598Z",
+  "certified_by": "self",
+  "self_certified": true,
+  "self_certify_reason": "Single-agent session; verified via go vet, go test -race, golden contracts, and dev build",
+  "evidence_file": "goals/deterministic-goals-readme-claims/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "f53d58e7bfb5d1f70bbc1f1c50161299c7235ce5",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

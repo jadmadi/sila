@@ -82,7 +82,7 @@ Sila exposes a native JSON-RPC 2.0 server over stdio with a 10-tool default
 
 ```bash
 claude mcp add sila -- sila mcp
-# optional profiles: --profile=graph (13 tools) or --profile=full (all 90 tools)
+# optional profiles: --profile=graph (13 tools) or --profile=full (all 91 tools)
 ```
 
 The default `continuity` profile keeps the agent tool surface small and fast.

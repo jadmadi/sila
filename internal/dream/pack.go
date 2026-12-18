@@ -377,6 +377,14 @@ func ApplyRecallContext(hit RecallHit, ctx RecallContext, projectDir string) Rec
 	if len(matchedContextPaths(hit, ctx)) > 0 {
 		hit.MatchReasons = appendUniqueReason(hit.MatchReasons, "file_overlap")
 	}
+	if !hit.Stale {
+		if ctx.Branch != "" && hit.Branch != "" && hit.Branch == ctx.Branch {
+			hit.MatchReasons = appendUniqueReason(hit.MatchReasons, "current_branch")
+		}
+		if ctx.Head != "" && hit.Head != "" && store.SameCommitPrefix(hit.Head, ctx.Head) {
+			hit.MatchReasons = appendUniqueReason(hit.MatchReasons, "current_head")
+		}
+	}
 	boost := ContextBoost(hit, ctx, projectDir)
 	if boost <= 0 {
 		return hit

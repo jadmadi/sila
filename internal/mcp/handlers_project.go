@@ -418,7 +418,8 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 		if cards, cerr := s.store.LatestSessionCards(context.Background(), projectID, 3); cerr == nil {
 			outputMD += dream.FormatSessionCards(cards, 3)
 		}
-		if disputedLine, derr := s.store.DisputedFactLine(projectID); derr == nil && disputedLine != "" {
+		curBranch := dream.DetectGitContext(projectDir).Branch
+		if disputedLine, derr := s.store.DisputedFactLineForBranch(projectID, curBranch); derr == nil && disputedLine != "" {
 			outputMD = disputedLine + "\n\n" + outputMD
 		}
 		outputMD = FilterProfileToolReferences(outputMD, s.Profile())

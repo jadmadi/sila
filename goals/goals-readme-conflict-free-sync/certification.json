@@ -1,0 +1,24 @@
+{
+  "goal_slug": "goals-readme-conflict-free-sync",
+  "certified_at": "2026-12-18T13:13:13.521083609Z",
+  "certified_by": "self",
+  "self_certified": true,
+  "self_certify_reason": "Single-agent session; verified via go vet, go test -race, golden contracts, and dev build",
+  "evidence_file": "goals/goals-readme-conflict-free-sync/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "1ad01ee55298249953da857f18a969a0b58d8b90",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

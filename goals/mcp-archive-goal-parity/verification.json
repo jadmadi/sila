@@ -1,0 +1,66 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "mcp-archive-goal-parity",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "9a92b710a72ef600a17cde1bd4e8c1776e2b6fb34a6808a91c9bf58a795a66fe",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "840ba2f893c3e67330c18cc038b3eaf52075b0d2d0c0894e122b43c764e3be6c",
+    "paths": [
+      {
+        "path": "docs/mcp.md",
+        "kind": "file",
+        "hash": "bc007367aaece3323c710c829503eab453582a0c1849021c3221b6ec37713219"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/mcp/handlers_goals.go",
+        "kind": "file",
+        "hash": "8faa3d37719246d5f2382232d5fb3f8799d6c505a877f662ef88451b217b0464"
+      },
+      {
+        "path": "internal/mcp/server_test.go",
+        "kind": "file",
+        "hash": "569b5be236dc15fce9e879fca063315adfeb94de26b51dc6b428e18835a5ff5c"
+      },
+      {
+        "path": "internal/mcp/tools_core.go",
+        "kind": "file",
+        "hash": "34185e8bbcb55899e0e56c23573e01df0fd5c52e2e2ea14b1e835772522dbb14"
+      },
+      {
+        "path": "internal/mcp/tools_ops.go",
+        "kind": "file",
+        "hash": "b630457b5a8f29d90549ab214f76bccf9effbcb9e8ce0c0069c7b6bfffdd307f"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+b7400cd"
+  },
+  "verified_at": "2026-12-18T13:13:14Z"
+}

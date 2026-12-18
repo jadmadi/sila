@@ -1,0 +1,122 @@
+package ingest
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jadmadi/sila/internal/loaders"
+	"github.com/jadmadi/sila/internal/store"
+)
+
+type stubScopedLoader struct {
+	name string
+	msgs []loaders.Message
+}
+
+func (l *stubScopedLoader) Name() string { return l.name }
+func (l *stubScopedLoader) Load(_ string, _ *string) ([]loaders.Message, string, error) {
+	return l.msgs, "wm-1", nil
+}
+func (l *stubScopedLoader) Count(_ *string) (int64, error) { return int64(len(l.msgs)), nil }
+
+func TestDirMatchesStrictPathAndSubdir(t *testing.T) {
+	cases := []struct {
+		dir, sel string
+		want     bool
+	}{
+		{"/work/alpha", "/work/alpha", true},
+		{"/work/alpha/cmd/sila", "/work/alpha", true},
+		{"/work/alpha-extra", "/work/alpha", false},
+		{"/work/b/cli", "/work/a/cli", false},
+		{"/work/a/cli/sub", "/work/a/cli", true},
+		{"/home/u/sila", "sila", true},
+		{"/home/u/sila-old", "sila", false},
+		{"", "/work/alpha", false},
+	}
+	for _, tc := range cases {
+		if got := dirMatches(tc.dir, tc.sel); got != tc.want {
+			t.Errorf("dirMatches(%q, %q) = %v, want %v", tc.dir, tc.sel, got, tc.want)
+		}
+	}
+}
+
+func TestProjectScopedPreviewAndIngestExcludesUnrelatedAndUnscoped(t *testing.T) {
+	tmp := t.TempDir()
+	repoA := filepath.Join(tmp, "org-a", "app")
+	repoASub := filepath.Join(repoA, "pkg", "api")
+	repoB := filepath.Join(tmp, "org-b", "app") // same basename as repoA
+	for _, d := range []string{repoASub, repoB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	stubMsgs := []loaders.Message{
+		{SessionID: "sess-a1", Role: "user", Content: "implement auth in repo A", ProjectDir: repoA, TS: now},
+		{SessionID: "sess-a1", Role: "assistant", Content: "added auth middleware", ProjectDir: repoA, TS: now.Add(time.Second)},
+		{SessionID: "sess-a2", Role: "user", Content: "nested subdir session in repo A", ProjectDir: repoASub, TS: now.Add(2 * time.Second)},
+		{SessionID: "sess-b1", Role: "user", Content: "unrelated repo B with same basename", ProjectDir: repoB, TS: now.Add(3 * time.Second)},
+		{SessionID: "sess-none", Role: "user", Content: "unscoped message without project dir", ProjectDir: "", TS: now.Add(4 * time.Second)},
+	}
+	srcMap := map[string]*loaders.Source{
+		"claude-code": {
+			Name:    "claude-code",
+			DataDir: tmp,
+			New:     func(_ string) loaders.Loader { return &stubScopedLoader{name: "claude-code", msgs: stubMsgs} },
+		},
+	}
+
+	// 1. Nil-store dry-run preview works before sila.db exists and reports only repoA.
+	preview, err := runWithSources(nil, srcMap, Options{ProjectSel: repoA, DryRun: true})
+	if err != nil {
+		t.Fatalf("nil-store preview failed: %v", err)
+	}
+	if len(preview) != 1 || preview[0].Error != nil {
+		t.Fatalf("unexpected preview results: %+v", preview)
+	}
+	if preview[0].Sessions != 2 {
+		t.Fatalf("preview sessions = %d, want 2 (sess-a1 + sess-a2)", preview[0].Sessions)
+	}
+	if preview[0].NewRecords != 3 {
+		t.Fatalf("preview new records = %d, want 3 (only repoA + repoASub)", preview[0].NewRecords)
+	}
+
+	// 2. Scoped live ingest imports strictly repoA and registers neither repoB nor no-project.
+	st, err := store.Open(filepath.Join(tmp, "sila.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	results, err := runWithSources(st, srcMap, Options{ProjectSel: repoA})
+	if err != nil {
+		t.Fatalf("scoped ingest failed: %v", err)
+	}
+	if len(results) != 1 || results[0].Error != nil {
+		t.Fatalf("unexpected ingest results: %+v", results)
+	}
+	if results[0].NewRecords != 3 || results[0].Sessions != 2 {
+		t.Fatalf("scoped ingest got NewRecords=%d Sessions=%d, want 3 / 2", results[0].NewRecords, results[0].Sessions)
+	}
+
+	projects, err := st.Projects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range projects {
+		if dirMatches(p.Path, repoB) || filepath.Base(p.Path) == "no-project" {
+			t.Fatalf("unrelated project leaked into scoped store: %+v", p)
+		}
+	}
+
+	var totalMsgs int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&totalMsgs); err != nil {
+		t.Fatal(err)
+	}
+	if totalMsgs != 3 {
+		t.Fatalf("messages in store = %d, want 3", totalMsgs)
+	}
+}

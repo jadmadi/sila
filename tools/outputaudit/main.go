@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -675,88 +672,23 @@ func RunHarness(opts HarnessOptions) (*AuditManifest, error) {
 		specs = append(specs, s)
 	}
 
-	records := make([]CaptureRecord, 0, len(specs))
-
-	// Surfaces within a group share a sandbox; groups are isolated. A write in
-	// one group (for example a memo that registers its project) must not change
-	// another group's expected exit code or output.
-	var sb *Sandbox
-	var env []string
-	currentGroup := ""
-	defer func() {
-		if sb != nil {
-			sb.Close()
-		}
-	}()
-
+	// Partition surfaces by group while preserving each group's relative order.
+	// Groups are completely isolated (each gets its own sandbox), so independent
+	// groups can run concurrently without affecting one another's state or output.
+	var batches []groupBatch
+	batchIdx := make(map[string]int)
 	for _, spec := range specs {
-		if sb == nil || spec.Group != currentGroup {
-			if sb != nil {
-				sb.Close()
-			}
-			sb, err = mkSandbox(opts.SilaBin)
-			if err != nil {
-				return nil, err
-			}
-			env = sandboxEnv(sb)
-			currentGroup = spec.Group
+		if idx, ok := batchIdx[spec.Group]; ok {
+			batches[idx].specs = append(batches[idx].specs, spec)
+		} else {
+			batchIdx[spec.Group] = len(batches)
+			batches = append(batches, groupBatch{group: spec.Group, specs: []SurfaceSpec{spec}})
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), spec.Timeout)
-		cmd := exec.CommandContext(ctx, opts.SilaBin, spec.Argv...)
-		cmd.Dir = sb.RepoDir
-		cmd.Env = env
-		if spec.Stdin != "" {
-			cmd.Stdin = strings.NewReader(spec.Stdin)
-		}
-		var stdoutBuf, stderrBuf bytes.Buffer
-		cmd.Stdout = &stdoutBuf
-		cmd.Stderr = &stderrBuf
+	}
 
-		runErr := cmd.Run()
-		ctxErr := ctx.Err()
-		cancel()
-
-		if errors.Is(ctxErr, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("surface %q timed out after %s", spec.Label, spec.Timeout)
-		}
-
-		exitCode := 0
-		if runErr != nil {
-			var exitErr *exec.ExitError
-			if errors.As(runErr, &exitErr) {
-				exitCode = exitErr.ExitCode()
-			} else {
-				return nil, fmt.Errorf("surface %q execution failed: %w", spec.Label, runErr)
-			}
-		}
-
-		if exitCode != spec.ExpectedExit {
-			return nil, fmt.Errorf("surface %q exit code = %d, want %d\nstdout:\n%s\nstderr:\n%s",
-				spec.Label, exitCode, spec.ExpectedExit, stdoutBuf.String(), stderrBuf.String())
-		}
-
-		normOut := NormalizeOutput(stdoutBuf.String(), sb.Root, sb.HomeDir, sb.RepoDir)
-		normErr := NormalizeOutput(stderrBuf.String(), sb.Root, sb.HomeDir, sb.RepoDir)
-		if !spec.ExpectEmpty && normOut == "" && normErr == "" {
-			return nil, fmt.Errorf("surface %q produced unexpected empty stdout and stderr", spec.Label)
-		}
-
-		rec := CaptureRecord{
-			Group:        spec.Group,
-			Label:        spec.Label,
-			Command:      spec.Command,
-			Argv:         "sila " + strings.Join(spec.Argv, " "),
-			Mode:         spec.Mode,
-			ExpectedExit: spec.ExpectedExit,
-			ExitCode:     exitCode,
-			StdoutBytes:  len(normOut),
-			StderrBytes:  len(normErr),
-			GoldenFile:   spec.Golden,
-			FullFile:     filepath.ToSlash(filepath.Join("full", spec.Label+".txt")),
-			Stdout:       normOut,
-			Stderr:       normErr,
-		}
-		records = append(records, rec)
+	records, err := executeGroupBatches(opts.SilaBin, batches)
+	if err != nil {
+		return nil, err
 	}
 
 	sort.Slice(records, func(i, j int) bool {

@@ -905,7 +905,11 @@ func (s *Store) NonCurrentMemoryFactIDs() (map[string]bool, error) {
 	rows, err := s.DB.Query(`SELECT fact_id FROM memory_records WHERE state != 'current'
 		UNION
 		SELECT r.fact_id FROM memory_records r
-		WHERE EXISTS(SELECT 1 FROM memory_relations x WHERE x.target_memory_id = r.id AND x.relation_type = 'supersedes')`)
+		WHERE EXISTS(SELECT 1 FROM memory_relations x WHERE x.target_memory_id = r.id AND x.relation_type = 'supersedes')
+		UNION
+		SELECT id FROM facts WHERE COALESCE(review_status, '') = 'archived'
+		UNION
+		SELECT supersedes_id FROM facts WHERE COALESCE(supersedes_id, '') != '' AND COALESCE(review_status, '') != 'archived'`)
 	if err != nil {
 		return nil, err
 	}
