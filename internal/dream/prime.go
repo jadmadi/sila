@@ -623,6 +623,7 @@ func FormatPrimeMarkdown(p *PrimeSummary) string {
 
 	if p.CompletedGoalsCount > 0 || len(p.CompletedGoals) > 0 {
 		b.WriteString("**Completed Roadmap Goals**:\n")
+		b.WriteString("_Historical completed work — not active next actions._\n")
 		for _, g := range p.CompletedGoals {
 			vTag := ""
 			if g.VerificationStatus != "" {
@@ -654,7 +655,11 @@ func FormatPrimeMarkdown(p *PrimeSummary) string {
 				if item.ProjectID != "" {
 					project = " · " + item.ProjectID
 				}
-				b.WriteString(fmt.Sprintf("• [%s%s] %s\n", item.Kind, project, truncateRecall(item.Resolution, 160)))
+				why := ""
+				if len(item.MatchReasons) > 0 {
+					why = " *(why: " + strings.Join(item.MatchReasons, ", ") + ")*"
+				}
+				b.WriteString(fmt.Sprintf("• [%s%s] %s%s\n", item.Kind, project, truncateRecall(item.Resolution, 160), why))
 			}
 			label := "items"
 			if len(p.RecallPack.Items) == 1 {

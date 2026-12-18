@@ -313,7 +313,12 @@ func runRecallWithContext(ui render.UI, dbPath, project string, limit int, seman
 		fmt.Fprintf(os.Stdout, "  retrieval: %s · report with: sila memory feedback <memory-id> --retrieval=%s --signal=<helped|verified|less_important|irrelevant|wrong>\n", pack.RetrievalID, pack.RetrievalID)
 	}
 	fmt.Fprintln(os.Stdout)
+	printedHistoricalHeader := false
 	for _, h := range res.Hits {
+		if h.Stale && !printedHistoricalHeader {
+			fmt.Fprintf(os.Stdout, "  %s\n\n", ui.Yellow("Historical / Stale Context (reference only — not active next actions):"))
+			printedHistoricalHeader = true
+		}
 		icon := "🧠"
 		label := "claim"
 		switch h.Kind {

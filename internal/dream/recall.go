@@ -162,11 +162,13 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 	}
 
 	seen := map[string]bool{}
+	nonCurrentAll := map[string]bool{}
+	if blocked, blockErr := st.NonCurrentMemoryFactIDs(); blockErr == nil {
+		nonCurrentAll = blocked
+	}
 	excluded := map[string]bool{}
 	if !opts.IncludeArchived {
-		if blocked, blockErr := st.NonCurrentMemoryFactIDs(); blockErr == nil {
-			excluded = blocked
-		}
+		excluded = nonCurrentAll
 	}
 	scopeProject := ""
 	if opts.ProjectOnly && !opts.Global && strings.TrimSpace(opts.Project) != "" {
@@ -230,7 +232,14 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			if !aclAllows(opts.ACLScoped, opts.RequesterProject, l.ProjectID, l.Visibility) {
 				continue
 			}
+			historical := nonCurrentAll[l.ID]
 			stale, staleReason := store.CheckFactFreshness(l, opts.ProjectDir, currentHEAD, now, 0)
+			if historical {
+				stale = true
+				if staleReason == "" {
+					staleReason = "superseded/archived"
+				}
+			}
 			if opts.ExcludeStale && stale {
 				continue
 			}
@@ -259,6 +268,7 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 				}
 			}
 			reasons := buildRecallMatchReasons(score, matchedProj, grounded, stale, isRecent, matchedRepoFilesForTerms(l.RepoFiles, terms))
+			reasons = appendGitMatchReasons(reasons, currentBranch, currentHEAD, l.Branch, l.HeadSHA, stale, historical)
 			opts.Trace.Add(RecallTraceEntry{Stage: "lesson", ID: l.ID, Kind: "lesson", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, FinalScore: finalScore, Decision: "kept"})
 			symptom, cause, fix, _ := store.ParseLesson(l.Claim)
 			resolution := fix
@@ -301,7 +311,14 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			if !aclAllows(opts.ACLScoped, opts.RequesterProject, c.ProjectID, c.Visibility) {
 				continue
 			}
+			historical := nonCurrentAll[c.ID]
 			stale, staleReason := store.CheckFactFreshness(c, opts.ProjectDir, currentHEAD, now, 0)
+			if historical {
+				stale = true
+				if staleReason == "" {
+					staleReason = "superseded/archived"
+				}
+			}
 			if opts.ExcludeStale && stale {
 				continue
 			}
@@ -330,6 +347,7 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 				}
 			}
 			reasons := buildRecallMatchReasons(score, matchedProj, grounded, stale, isRecent, matchedRepoFilesForTerms(c.RepoFiles, terms))
+			reasons = appendGitMatchReasons(reasons, currentBranch, currentHEAD, c.Branch, c.HeadSHA, stale, historical)
 			opts.Trace.Add(RecallTraceEntry{Stage: "case", ID: c.ID, Kind: "case", Base: recallLessonBase, Match: score, ProjectBoost: projectBoost, FinalScore: finalScore, Decision: "kept"})
 			intent, approach, invariant, _ := store.ParseCase(c.Claim)
 			resolution := approach
@@ -372,7 +390,14 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 			if !aclAllows(opts.ACLScoped, opts.RequesterProject, f.ProjectID, f.Visibility) {
 				continue
 			}
+			historical := nonCurrentAll[f.ID]
 			stale, staleReason := store.CheckFactFreshness(f, opts.ProjectDir, currentHEAD, now, 0)
+			if historical {
+				stale = true
+				if staleReason == "" {
+					staleReason = "superseded/archived"
+				}
+			}
 			if opts.ExcludeStale && stale {
 				continue
 			}
@@ -404,6 +429,7 @@ func RecallSolutions(st *store.Store, query string, opts RecallOptions) (*Recall
 				finalScore = ceiling
 			}
 			reasons := buildRecallMatchReasons(match, matchedProj, grounded, stale, isRecent, matchedRepoFilesForTerms(f.RepoFiles, terms))
+			reasons = appendGitMatchReasons(reasons, currentBranch, currentHEAD, f.Branch, f.HeadSHA, stale, historical)
 			opts.Trace.Add(RecallTraceEntry{Stage: "fact", ID: f.ID, Kind: "fact", Base: recallFactBase, Match: match, ProjectBoost: projectBoost, FinalScore: finalScore, Decision: "kept"})
 			res.Hits = append(res.Hits, RecallHit{
 				Kind:         "fact",
@@ -694,6 +720,30 @@ func buildRecallMatchReasons(termsMatched int, matchedProject string, verified, 
 	}
 	if termsMatched > 0 {
 		reasons = append(reasons, fmt.Sprintf("terms:%d", termsMatched))
+	}
+	return reasons
+}
+
+func appendGitMatchReasons(reasons []string, currentBranch, currentHEAD, itemBranch, itemHEAD string, stale, historical bool) []string {
+	if historical {
+		reasons = appendUniqueReason(reasons, "historical")
+	}
+	if stale {
+		return reasons
+	}
+	cb := strings.TrimSpace(currentBranch)
+	ib := strings.TrimSpace(itemBranch)
+	if cb != "" && ib != "" {
+		if ib == cb {
+			reasons = appendUniqueReason(reasons, "current_branch")
+		} else {
+			reasons = appendUniqueReason(reasons, "other_branch:"+ib)
+		}
+	}
+	ch := strings.TrimSpace(currentHEAD)
+	ih := strings.TrimSpace(itemHEAD)
+	if ch != "" && ih != "" && store.SameCommitPrefix(ih, ch) {
+		reasons = appendUniqueReason(reasons, "current_head")
 	}
 	return reasons
 }
