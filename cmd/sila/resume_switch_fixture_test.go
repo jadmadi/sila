@@ -211,7 +211,7 @@ func (h *resumeSwitchHarness) envFor(agentName string) []string {
 	if !ok {
 		h.t.Fatalf("unknown isolated agent profile %q", agentName)
 	}
-	base := filteredBaseEnv("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SILA_DB", "SILA_SESSION_ID", "SILA_ACTIVE_GOAL")
+	base := filteredBaseEnv("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SILA_DB", "SILA_SESSION_ID", "SILA_ACTIVE_GOAL", "SILA_CHARTER")
 	env := append(base,
 		"HOME="+prof.homeDir,
 		"XDG_CONFIG_HOME="+prof.xdgConfig,

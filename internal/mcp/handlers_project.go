@@ -479,24 +479,25 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 				}
 			}
 			if isDirTarget {
-				if ensured, eErr := s.store.EnsureProject(targetDir); eErr == nil && ensured.ID != "" {
+				if ensured, eErr := s.store.EnsureProjectWithID(targetDir, projectID); eErr == nil && ensured.ID != "" {
 					projectID = ensured.ID
 				}
 			}
 		}
+		dirForGit := targetDir
+		if dirForGit == "" {
+			dirForGit = "."
+		}
+		gitCtx := dream.DetectGitContext(dirForGit)
 		branch := args.Branch
 		if branch == "" {
-			dirForGit := targetDir
-			if dirForGit == "" {
-				dirForGit = "."
-			}
-			gitCtx := dream.DetectGitContext(dirForGit)
 			branch = gitCtx.Branch
 		}
 		h := store.Handoff{
 			ProjectID:    projectID,
 			Agent:        args.Agent,
 			Branch:       branch,
+			HeadSHA:      gitCtx.Commit,
 			Summary:      args.Summary,
 			OpenItems:    args.OpenItems,
 			Decisions:    args.Decisions,

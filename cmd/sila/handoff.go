@@ -125,7 +125,7 @@ func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisio
 		} else {
 			project = p.ID
 			if !isView && p.Path != "" {
-				if ensured, eErr := st.EnsureProject(p.Path); eErr == nil && ensured.ID != "" {
+				if ensured, eErr := st.EnsureProjectWithID(p.Path, project); eErr == nil && ensured.ID != "" {
 					project = ensured.ID
 				}
 			}
@@ -135,12 +135,15 @@ func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisio
 		if err == nil && p.ID != "" {
 			project = p.ID
 			if !isView {
-				targetDir := gitCtx.RootPath
+				targetDir := p.Path
+				if targetDir == "" {
+					targetDir = gitCtx.RootPath
+				}
 				if targetDir == "" {
 					targetDir = cwd
 				}
 				if targetDir != "" {
-					if ensured, eErr := st.EnsureProject(targetDir); eErr == nil && ensured.ID != "" {
+					if ensured, eErr := st.EnsureProjectWithID(targetDir, project); eErr == nil && ensured.ID != "" {
 						project = ensured.ID
 					}
 				}

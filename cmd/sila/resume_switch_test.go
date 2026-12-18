@@ -74,7 +74,6 @@ func TestResumeRoundTrip(t *testing.T) {
 		h.assertNotesPreserved()
 
 		h.mustCLI("codex", h.repoDir, "handoff", "claim", h1.ID, "--agent=codex", "--session=sess-codex-2", "--json")
-		h.mustCLI("codex", h.repoDir, "handoff", "resolve", h1.ID, "--json")
 
 		if err := os.WriteFile(filepath.Join(h.repoDir, "parser.go"), []byte(codeparseFixedSource), 0o644); err != nil {
 			t.Fatal(err)
@@ -99,6 +98,8 @@ func TestResumeRoundTrip(t *testing.T) {
 		if h2.ID == "" || h2.ID == h1.ID {
 			t.Fatalf("expected distinct h2 ID, got h1=%s h2=%s", h1.ID, h2.ID)
 		}
+		// Resolve consumed h1 only after verified progress and successor storage.
+		h.mustCLI("codex", h.repoDir, "handoff", "resolve", h1.ID, "--json")
 
 		// Step 3: OpenCode starts fresh process with "Continue", reads CLI prime --json,
 		// sees updated "run complete suite", "preserve leading zeros", and "TestCode PASS"
@@ -132,14 +133,14 @@ func TestResumeRoundTrip(t *testing.T) {
 		h.mustCLI("opencode", h.repoDir, "handoff", "claim", h2.ID, "--agent=opencode", "--session=sess-opencode-3", "--json")
 		h.mustCLI("opencode", h.repoDir, "handoff", "resolve", h2.ID, "--json")
 
-		// Step 4: Fourth read must have no remaining open action.
+		// Step 4: Fourth read must have no active handoff and no remaining open action.
 		fourthRaw := h.mustCLI("opencode", h.repoDir, "prime", "--json")
 		var fourth cliPrimePayload
 		if err := json.Unmarshal([]byte(fourthRaw), &fourth); err != nil {
 			t.Fatalf("decode fourth prime json: %v\n%s", err, fourthRaw)
 		}
-		if fourth.Handoff != nil && fourth.Handoff.Status == "pending" && len(fourth.Handoff.OpenItems) > 0 {
-			t.Fatalf("expected no remaining pending action after final close, got %+v", fourth.Handoff)
+		if fourth.Handoff != nil {
+			t.Fatalf("expected nil active_handoff after final resolve, got %+v", fourth.Handoff)
 		}
 		h.assertTranscriptsUnchanged()
 	})

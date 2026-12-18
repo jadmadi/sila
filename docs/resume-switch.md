@@ -54,20 +54,20 @@ sila prime --json
 # Verify Git state matches handoff before acting
 git status --short
 
-# Claim then resolve only the consumed handoff ID after verifying progress
+# Claim the consumed handoff ID before editing
 sila handoff claim <H1> --agent=codex --session=sess-codex-2 --json
-sila handoff resolve <H1> --json
 
 # Apply fix in parser.go, verify TestCode now passes, preserve notes.txt
 go test -run '^TestCode$' ./...   # PASS (exit 0)
 
-# Emit successor handoff before closing
+# Emit successor handoff before closing, then resolve the consumed ID (<H1>)
 sila handoff \
   "Fixed parser.go to preserve leading zeros; go test -run ^TestCode$ ./... PASS (exit 0)" \
   --decisions="preserve leading zeros: SKU codes are identifiers not integers,failed approach: strconv.Atoi strips leading zeros" \
   --open="run complete suite: go test ./..." \
   --files="parser.go,parser_test.go,notes.txt" \
   --agent=codex --session=sess-codex-2 --json
+sila handoff resolve <H1> --json
 ```
 
 ### Step 3 — Agent 3 (OpenCode) finishes from updated evidence
@@ -87,7 +87,7 @@ sila handoff claim <H2> --agent=opencode --session=sess-opencode-3 --json
 sila handoff resolve <H2> --json
 ```
 
-After Step 3, a fourth `sila prime` / `prime_context` read reports no pending handoff and no remaining open action.
+After Step 3, a fourth `sila prime` / `prime_context` read suppresses resolved handoffs from `active_handoff` and reports no remaining open action.
 
 ## Adverse Conditions & Recovery Rules
 
@@ -95,8 +95,8 @@ A receiving agent must never invent a passing test result, replay an obsolete co
 
 | Adverse condition | Detection signal | Required recovery step |
 | :--- | :--- | :--- |
-| **Codex killed before recording progress** | Latest pending handoff still belongs to Claude (`sess-claude-1`), while `git diff` / `git status` shows edits in `parser.go` | Treat the missing close as incomplete. Inspect `git diff` and re-run `go test ./...` directly; record actual exit code rather than assuming Codex passed. |
+| **Codex killed before recording progress** | Latest active handoff is still Claude's (`pending` or `claimed` without a successor handoff), while `git diff` / `git status` shows edits in `parser.go` | Treat the missing close as incomplete. Inspect `git diff` and re-run `go test ./...` directly; record actual exit code rather than assuming Codex passed. |
 | **Cited file removed** | `file_refs_exist: false` or `os.Stat` missing on a path listed in `repo_files` | Do not execute stale edits against the deleted file. Check `git status` / `git log -1 -- <path>` and verify current files before editing. |
 | **Branch changed between agents** | Current `git rev-parse --abbrev-ref HEAD` differs from handoff `branch` | `sila prime` hides off-branch handoffs by default. Stay scoped to the current branch (or switch back intentionally); never present another branch's handoff as active. |
 | **Invalidated checkout / stale HEAD** | `head_sha` behind current `HEAD` or handoff TTL expired | `sila prime` excludes stale handoffs from active next actions (`--stale` for historical inspection). Ground the next verification step directly in current Git files and test status. |
-| **Duplicate session-end hook within 1 hour** | Same nonempty `session_id` + same branch retries `BuildAutoHandoff` | Reuses the existing handoff ID without duplicating actionable items; a different `session_id` closing within 1 hour always writes a distinct newer record. |
+| **Duplicate session-end hook within 1 hour** | Same nonempty `session_id` + exact project and branch retries `BuildAutoHandoff` against an eligible pending record | Reuses the existing handoff ID without duplicating actionable items; a different `session_id` writes a distinct newer record unless a pending human/other-agent handoff or another session's active claim is being preserved. |
