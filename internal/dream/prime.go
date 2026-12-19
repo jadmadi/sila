@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/store"
@@ -145,7 +146,7 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 
 	// 3. Return explicit budget-too-small result if max-tokens cannot fit the immutable envelope
 	if maxTokens > 0 && maxTokens < minRequiredTokens {
-		return &PrimeSummary{
+		early := &PrimeSummary{
 			ProjectID:           projectSel,
 			ProjectDir:          resolvedDir,
 			Git:                 gitCtx,
@@ -154,17 +155,9 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 			TotalClaims:         totalClaims,
 			CompletedGoalsCount: 0,
 			CompletedGoalsRoute: "sila goals list --status=implemented",
-			BudgetMetrics: &PrimeBudgetMetrics{
-				Estimator:              EstimatorDocumentation,
-				MaxTokens:              maxTokens,
-				ReservedMetadataTokens: reservedMetadataTokens,
-				MinimumRequiredTokens:  minRequiredTokens,
-				AlwaysLoadedTokens:     ctxBudget.TotalTokens,
-				FitsBudget:             false,
-				BudgetTooSmall:         true,
-			},
-			Error: fmt.Sprintf("budget_too_small: requested max_tokens (%d) is smaller than required immutable metadata envelope (%d tokens); minimum budget is %d tokens", maxTokens, reservedMetadataTokens, minRequiredTokens),
-		}, nil
+		}
+		convergePrimeBudget(early, maxTokens, maxTokens, reservedMetadataTokens, minRequiredTokens)
+		return early, nil
 	}
 
 	summary := &PrimeSummary{
@@ -359,168 +352,216 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 		}
 	}
 
-	// 8. Measure complete serialized context and bound content to strictly fit max-tokens
-	rawJSON, _ := json.Marshal(summary)
-	serializedTokens := store.EstimateTokens(len(rawJSON))
-
-	if maxTokens > 0 && serializedTokens > maxTokens {
-		if summary.StaleHandoff != nil {
-			summary.StaleHandoff = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.CodebaseMap != nil {
-			summary.CodebaseMap = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.Candidates) > 0 {
-			summary.Candidates = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.AttachedDocs) > 0 {
-			summary.AttachedDocs = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.VisionNonGoals) > 0 {
-			summary.VisionNonGoals = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.Cases) > 0 {
-			summary.Cases = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.Lessons) > 0 {
-			summary.Lessons = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.TopFacts) > 2 {
-			summary.TopFacts = summary.TopFacts[:2]
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.RecallPack != nil {
-			summary.RecallPack = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.ActiveHandoff != nil && len(summary.ActiveHandoff.OpenItems) > 2 {
-			hCopy := *summary.ActiveHandoff
-			hCopy.OpenItems = hCopy.OpenItems[:2]
-			summary.ActiveHandoff = &hCopy
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.CompletedGoals) > 1 {
-			summary.CompletedGoals = summary.CompletedGoals[:1]
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.TopFacts) > 1 {
-			summary.TopFacts = summary.TopFacts[:1]
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.CompletedGoals) > 0 {
-			summary.CompletedGoals = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && len(summary.TopFacts) > 0 {
-			summary.TopFacts = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.ActiveHandoff != nil && len(summary.ActiveHandoff.OpenItems) > 0 {
-			hCopy := *summary.ActiveHandoff
-			hCopy.OpenItems = nil
-			summary.ActiveHandoff = &hCopy
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.ActiveHandoff != nil && (len(summary.ActiveHandoff.Decisions) > 0 || len(summary.ActiveHandoff.RepoFiles) > 0) {
-			hCopy := *summary.ActiveHandoff
-			hCopy.Decisions = nil
-			hCopy.RepoFiles = nil
-			summary.ActiveHandoff = &hCopy
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.Runbook != nil {
-			summary.Runbook = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.StateBlock != "" {
-			summary.StateBlock = ""
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.Shrink != nil {
-			summary.Shrink = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.Compression != nil {
-			summary.Compression = nil
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.Markdown != "" {
-			summary.Markdown = FormatPrimeMarkdown(summary)
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-		if serializedTokens > maxTokens && summary.Markdown != "" {
-			availTokens := maxTokens - (serializedTokens - store.EstimateTokens(len(summary.Markdown)))
-			if availTokens > 50 {
-				availBytes := availTokens * 4
-				if availBytes < len(summary.Markdown) {
-					summary.Markdown = summary.Markdown[:availBytes] + "\n..."
-				}
-			} else {
-				summary.Markdown = ""
-			}
-			rawJSON, _ = json.Marshal(summary)
-			serializedTokens = store.EstimateTokens(len(rawJSON))
-		}
-	}
-
-	contentTokens := serializedTokens - reservedMetadataTokens
-	if contentTokens < 0 {
-		contentTokens = 0
-	}
-
-	fits := maxTokens <= 0 || serializedTokens <= maxTokens
-	tooSmall := false
-	if maxTokens > 0 && !fits {
-		tooSmall = true
-		summary.Error = fmt.Sprintf("budget_too_small: serialized payload (%d tokens) exceeds max_tokens (%d tokens); minimum required envelope is %d tokens", serializedTokens, maxTokens, minRequiredTokens)
-	}
-
+	// 8. Measure complete serialized context (including BudgetMetrics and Error)
+	// and bound optional projections so final encoded bytes converge within maxTokens.
 	effectiveBudget := maxTokens
 	if effectiveBudget <= 0 {
 		effectiveBudget = compBudget
 	}
+	convergePrimeBudget(summary, maxTokens, effectiveBudget, reservedMetadataTokens, minRequiredTokens)
 
+	return summary, nil
+}
+
+const maxPrimeBudgetPasses = 8
+
+func measurePrimeSummaryTokens(summary *PrimeSummary) int {
+	raw, _ := json.Marshal(summary)
+	return store.EstimateTokens(len(raw))
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
+}
+
+// prunePrimePayloadStep drops the next optional projection in priority order,
+// preserving required identifiers (ProjectID, ProjectDir, Git) and trust
+// warnings. Returns true if a field was pruned or shortened.
+func prunePrimePayloadStep(summary *PrimeSummary, maxTokens, serializedTokens int) bool {
+	if summary.StaleHandoff != nil {
+		summary.StaleHandoff = nil
+		return true
+	}
+	if summary.CodebaseMap != nil {
+		summary.CodebaseMap = nil
+		return true
+	}
+	if len(summary.Candidates) > 0 {
+		summary.Candidates = nil
+		return true
+	}
+	if len(summary.AttachedDocs) > 0 {
+		summary.AttachedDocs = nil
+		return true
+	}
+	if len(summary.VisionNonGoals) > 0 {
+		summary.VisionNonGoals = nil
+		return true
+	}
+	if len(summary.Cases) > 0 {
+		summary.Cases = nil
+		return true
+	}
+	if len(summary.Lessons) > 0 {
+		summary.Lessons = nil
+		return true
+	}
+	if len(summary.TopFacts) > 2 {
+		summary.TopFacts = summary.TopFacts[:2]
+		return true
+	}
+	if summary.RecallPack != nil {
+		summary.RecallPack = nil
+		return true
+	}
+	if summary.ActiveHandoff != nil && len(summary.ActiveHandoff.OpenItems) > 2 {
+		hCopy := *summary.ActiveHandoff
+		hCopy.OpenItems = hCopy.OpenItems[:2]
+		summary.ActiveHandoff = &hCopy
+		return true
+	}
+	if len(summary.CompletedGoals) > 1 {
+		summary.CompletedGoals = summary.CompletedGoals[:1]
+		return true
+	}
+	if len(summary.TopFacts) > 1 {
+		summary.TopFacts = summary.TopFacts[:1]
+		return true
+	}
+	if len(summary.CompletedGoals) > 0 {
+		summary.CompletedGoals = nil
+		return true
+	}
+	if len(summary.TopFacts) > 0 {
+		summary.TopFacts = nil
+		return true
+	}
+	if summary.ActiveHandoff != nil && len(summary.ActiveHandoff.OpenItems) > 0 {
+		hCopy := *summary.ActiveHandoff
+		hCopy.OpenItems = nil
+		summary.ActiveHandoff = &hCopy
+		return true
+	}
+	if summary.ActiveHandoff != nil && (len(summary.ActiveHandoff.Decisions) > 0 || len(summary.ActiveHandoff.RepoFiles) > 0) {
+		hCopy := *summary.ActiveHandoff
+		hCopy.Decisions = nil
+		hCopy.RepoFiles = nil
+		summary.ActiveHandoff = &hCopy
+		return true
+	}
+	if summary.Runbook != nil {
+		summary.Runbook = nil
+		return true
+	}
+	if summary.StateBlock != "" {
+		summary.StateBlock = ""
+		return true
+	}
+	if summary.Shrink != nil {
+		summary.Shrink = nil
+		return true
+	}
+	if summary.Compression != nil {
+		summary.Compression = nil
+		return true
+	}
+	if summary.Markdown != "" {
+		reformatted := FormatPrimeMarkdown(summary)
+		if len(reformatted) < len(summary.Markdown) {
+			summary.Markdown = reformatted
+			return true
+		}
+		availTokens := maxTokens - (serializedTokens - store.EstimateTokens(len(summary.Markdown)))
+		if availTokens > 50 {
+			availBytes := availTokens * 4
+			if availBytes < len(summary.Markdown) {
+				trimmed := truncateUTF8Bytes(summary.Markdown, availBytes) + "\n..."
+				if len(trimmed) < len(summary.Markdown) {
+					summary.Markdown = trimmed
+					return true
+				}
+			}
+		}
+		summary.Markdown = ""
+		return true
+	}
+	return false
+}
+
+func convergePrimeBudget(summary *PrimeSummary, maxTokens, effectiveBudget, reservedMetadataTokens, minRequiredTokens int) {
 	summary.BudgetMetrics = &PrimeBudgetMetrics{
 		Estimator:              EstimatorDocumentation,
 		MaxTokens:              effectiveBudget,
 		ReservedMetadataTokens: reservedMetadataTokens,
-		ContentTokens:          contentTokens,
-		SerializedTotalTokens:  serializedTokens,
 		AlwaysLoadedTokens:     summary.ContextBudget.TotalTokens,
-		FitsBudget:             fits,
-		BudgetTooSmall:         tooSmall,
 		MinimumRequiredTokens:  minRequiredTokens,
 	}
 
-	return summary, nil
+	converged := false
+	for pass := 0; pass < maxPrimeBudgetPasses; pass++ {
+		cur := measurePrimeSummaryTokens(summary)
+		if maxTokens > 0 {
+			for cur > maxTokens {
+				if !prunePrimePayloadStep(summary, maxTokens, cur) {
+					break
+				}
+				cur = measurePrimeSummaryTokens(summary)
+			}
+		}
+
+		contentTokens := cur - reservedMetadataTokens
+		if contentTokens < 0 {
+			contentTokens = 0
+		}
+		fits := maxTokens <= 0 || cur <= maxTokens
+		tooSmall := maxTokens > 0 && !fits
+		if tooSmall {
+			summary.Error = fmt.Sprintf("budget_too_small: serialized payload (%d tokens) exceeds max_tokens (%d tokens); minimum required envelope is %d tokens", cur, maxTokens, minRequiredTokens)
+		} else {
+			summary.Error = ""
+		}
+		summary.BudgetMetrics.ContentTokens = contentTokens
+		summary.BudgetMetrics.SerializedTotalTokens = cur
+		summary.BudgetMetrics.FitsBudget = fits
+		summary.BudgetMetrics.BudgetTooSmall = tooSmall
+
+		finalToks := measurePrimeSummaryTokens(summary)
+		if finalToks == cur && (maxTokens <= 0 || finalToks <= maxTokens || tooSmall) {
+			converged = true
+			break
+		}
+	}
+
+	if !converged {
+		// Bounded pass limit reached without settling: mark unfit and report exact final tokens.
+		for i := 0; i < 4; i++ {
+			finalToks := measurePrimeSummaryTokens(summary)
+			contentTokens := finalToks - reservedMetadataTokens
+			if contentTokens < 0 {
+				contentTokens = 0
+			}
+			summary.BudgetMetrics.ContentTokens = contentTokens
+			summary.BudgetMetrics.SerializedTotalTokens = finalToks
+			summary.BudgetMetrics.FitsBudget = false
+			summary.BudgetMetrics.BudgetTooSmall = maxTokens > 0
+			if maxTokens > 0 {
+				summary.Error = fmt.Sprintf("budget_too_small: serialized payload (%d tokens) exceeds max_tokens (%d tokens); minimum required envelope is %d tokens", finalToks, maxTokens, minRequiredTokens)
+			}
+			if measurePrimeSummaryTokens(summary) == finalToks {
+				break
+			}
+		}
+	}
 }
 
 // FormatPrimeMarkdown formats the session priming summary as an LLM-optimized Markdown briefing.
