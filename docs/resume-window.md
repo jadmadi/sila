@@ -1,8 +1,8 @@
 # Resume Focus Window & Exception Charter (`563`)
 
-- **Status:** `proposed` *(not active until signed and dated by the maintainer below)*
+- **Status:** `active` *(signed `2026-12-19`; expires `2027-01-02` UTC exclusive; exits early when `583` and `577` gates pass)*
 - **Candidate build:** `v1.2.6` (`41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952`, `go1.27.5`)
-- **Latest `main`:** `cdbccf81b474d4ded5cbc51e8fffe75e524562c6`
+- **Latest `main`:** `ec668df` (docs/test dossiers only; zero runtime CLI/MCP diff vs `v1.2.6`)
 - **Duration decision:** The maintainer declined the originally proposed 60-day
   calendar freeze (`2026-12-19`) in favor of a **14-day outcome-gated window**
   (`docs/resume-sprint.md`) that expires automatically at Day 14 exclusive and
@@ -11,15 +11,16 @@
 ## Maintainer Sign-Off
 
 ```text
-Decision:   [ ] ACCEPT (14-day outcome-gated window)   [ ] DECLINE
+Decision:   [x] ACCEPT (14-day outcome-gated window)   [ ] DECLINE
 Owner:      @jadmadi
-Day 0 UTC:  ____-__-__   (proposed: 2026-12-19)
-Expiry UTC: ____-__-__   (Day 14 exclusive; proposed: 2027-01-02; never silently extended)
-Signature:  _______________________
+Day 0 UTC:  2026-12-19
+Expiry UTC: 2027-01-02   (Day 14 exclusive; never silently extended)
+Signature:  @jadmadi (authorized 2026-12-19T17:32Z)
 ```
 
-*(Per AC-002, this charter remains `proposed` only until signed. No existing
-claims, tiers, hooks, aliases, or board items are altered prior to sign-off.)*
+*(Active from `2026-12-19` through `2027-01-02` UTC exclusive unless closed
+early by passing `583` and `577` gates. Existing claims, tiers, hooks, aliases,
+and board items remain intact.)*
 
 ## Scope Policy & Invariants
 
@@ -66,7 +67,7 @@ All 16 automated engineering tracks (`564`–`575`, `579`–`582`) shipped in
 
 | Seq | Track | Classification | Status |
 | :---: | :--- | :---: | :--- |
-| `563` | `resume-focus-window` | `prerequisite` | Charter drafted here (`proposed`) |
+| `563` | `resume-focus-window` | `prerequisite` | Active (signed `2026-12-19`; expires `2027-01-02` UTC) |
 | `583` | `resume-switch-proof` | `continuity` | First live milestone (`0/5` executed) |
 | `577` | `resume-developer-pilot` | `continuity` | Guide frozen (`T-001`); `0/10` starts (`T-002`) |
 | `576` | `resume-paired-trial` | `continuity` | Frozen runner ready; `0/120` live runs |
