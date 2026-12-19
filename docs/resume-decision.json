@@ -9,8 +9,8 @@
   "verdict": "inconclusive",
   "decision_rule": "Never promote synthetic checks, offline replays, or forecasts into a product verdict. Verdict remains inconclusive until live evidence from 583 (5 journeys), 577 (external developer pilot), and 576 (paired four-arm trial) is recorded and verified against frozen gates.",
   "input_digests": {
-    "docs/resume-sprint.md": "8b2ca98edb3082fb3f4f4e8d051931404aeb4e33b104d4707903b621f6c29aee",
-    "docs/resume-window.md": "7c18039e369fe3d6ddbdb72e220975638b6425a996ccb1833aef21d28d466325",
+    "docs/resume-sprint.md": "027c20b4cb8df16fe44689c0467ca345a33ac96b25348993fb511349cec27470",
+    "docs/resume-window.md": "529341d5fffa48f34c70aad38d73c33f97cc0f175ebdbb4fa882d8a8b8faf013",
     "docs/resume-switch.md": "ed87204add7c45a8430989e8cf130bfcfa869f73f8fa0816bb615837ce385350",
     "evals/resume-switch.json": "7e39b9bc8af56fe811e626c27e85d4d8e69d89b2db0b08213ac914c59e8e9983",
     "docs/resume-switch-results.json": "72a35d86ea54d9b6fb2f243324b5e38902113669daa2691b7ce4ec8c313178cd",
@@ -36,10 +36,10 @@
   },
   "live_prerequisites": {
     "563_window_charter": {
-      "status": "proposed",
+      "status": "active",
       "artifact": "docs/resume-window.md",
       "blocking": false,
-      "note": "Awaiting maintainer signature on 14-day outcome-gated sprint charter."
+      "note": "Signed by @jadmadi on 2026-12-19; 14-day outcome-gated window active through 2027-01-02 UTC exclusive (early-exit enabled)."
     },
     "583_live_switch_proof": {
       "status": "incomplete",
