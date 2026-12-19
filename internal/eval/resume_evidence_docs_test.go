@@ -4,11 +4,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"testing"
+)
+
+const (
+	frozenSwitchRequiredJourneys            = 5
+	frozenSwitchRequiredSwitches            = 10
+	frozenSwitchRequiredCorrectFirstActions = 10
+	frozenSwitchRequiredAcceptedDiffs       = 5
+	frozenSwitchMaxDeveloperRecaps          = 0
+	frozenSwitchMaxRepeatedRejectedApproach = 0
+	frozenSwitchMaxCriticalIncidents        = 0
+	frozenTrialMaxCriticalBreaches          = 0
+	frozenFloatTolerance                    = 1e-9
 )
 
 var (
@@ -144,7 +157,10 @@ type trialCategoryStratum struct {
 
 type trialComparisonSummary struct {
 	MedianSavings     *float64 `json:"median_savings"`
+	Low95             *float64 `json:"low_95"`
+	High95            *float64 `json:"high_95"`
 	CompletePairs     int      `json:"complete_pairs"`
+	Ties              int      `json:"ties"`
 	TreatmentAccepted int      `json:"treatment_accepted"`
 	ControlAccepted   int      `json:"control_accepted"`
 }
@@ -285,6 +301,42 @@ func verifyDigestMap(repoRoot string, digests map[string]string, required []stri
 	return nil
 }
 
+func verifySwitchRowTotals(doc switchResultsFile) error {
+	var passed, switches, correctFirst, acceptedDiffs, recaps, repeated int
+	for _, j := range doc.Journeys {
+		if j.Status == "pass" {
+			passed++
+		}
+		if j.AcceptedDiff != nil && *j.AcceptedDiff {
+			acceptedDiffs++
+		}
+		if j.DeveloperRecaps != nil {
+			recaps += *j.DeveloperRecaps
+		}
+		if j.RepeatedRejectedApproach != nil && *j.RepeatedRejectedApproach {
+			repeated++
+		}
+		for _, h := range j.Hops {
+			if h.Status != "pending" {
+				switches++
+			}
+			if h.FirstActionCorrect != nil && *h.FirstActionCorrect {
+				correctFirst++
+			}
+		}
+	}
+	if passed != doc.Totals.JourneysPassed ||
+		switches != doc.Totals.SwitchesObserved ||
+		correctFirst != doc.Totals.CorrectFirstActions ||
+		acceptedDiffs != doc.Totals.AcceptedDiffs ||
+		recaps != doc.Totals.DeveloperRecaps ||
+		repeated != doc.Totals.RepeatedRejectedApproaches {
+		return fmt.Errorf("switch totals mismatch journey rows (rows: passed=%d switches=%d first=%d diffs=%d recaps=%d repeated=%d)",
+			passed, switches, correctFirst, acceptedDiffs, recaps, repeated)
+	}
+	return nil
+}
+
 func loadAndValidateSwitchResults(repoRoot, filePath string) (switchResultsFile, error) {
 	var doc switchResultsFile
 	if err := loadStrictJSON(filePath, &doc); err != nil {
@@ -299,8 +351,17 @@ func loadAndValidateSwitchResults(repoRoot, filePath string) (switchResultsFile,
 	if err := verifyDigestMap(repoRoot, doc.ContractRefs, requiredSwitchContractPins); err != nil {
 		return doc, err
 	}
-	if len(doc.Journeys) != 5 {
-		return doc, fmt.Errorf("expected 5 journeys, got %d", len(doc.Journeys))
+	if doc.Gates.RequiredJourneys != frozenSwitchRequiredJourneys ||
+		doc.Gates.RequiredSwitches != frozenSwitchRequiredSwitches ||
+		doc.Gates.RequiredCorrectFirstActions != frozenSwitchRequiredCorrectFirstActions ||
+		doc.Gates.RequiredAcceptedDiffs != frozenSwitchRequiredAcceptedDiffs ||
+		doc.Gates.MaxDeveloperRecaps != frozenSwitchMaxDeveloperRecaps ||
+		doc.Gates.MaxRepeatedRejectedApproaches != frozenSwitchMaxRepeatedRejectedApproach ||
+		doc.Gates.MaxCriticalIncidents != frozenSwitchMaxCriticalIncidents {
+		return doc, fmt.Errorf("switch gates drift from frozen contract: %+v", doc.Gates)
+	}
+	if len(doc.Journeys) != frozenSwitchRequiredJourneys {
+		return doc, fmt.Errorf("expected %d journeys, got %d", frozenSwitchRequiredJourneys, len(doc.Journeys))
 	}
 	seen := make(map[string]bool, len(doc.Journeys))
 	for _, j := range doc.Journeys {
@@ -323,17 +384,20 @@ func loadAndValidateSwitchResults(repoRoot, filePath string) (switchResultsFile,
 		}
 	}
 	if doc.ProductPass {
+		if err := verifySwitchRowTotals(doc); err != nil {
+			return doc, err
+		}
 		if doc.Verdict != "pass" ||
-			doc.Totals.JourneysExecuted < doc.Gates.RequiredJourneys ||
-			doc.Totals.JourneysPassed < doc.Gates.RequiredJourneys ||
+			doc.Totals.JourneysExecuted < frozenSwitchRequiredJourneys ||
+			doc.Totals.JourneysPassed < frozenSwitchRequiredJourneys ||
 			doc.Totals.JourneysFailed != 0 ||
 			doc.Totals.JourneysIncomplete != 0 ||
-			doc.Totals.SwitchesObserved < doc.Gates.RequiredSwitches ||
-			doc.Totals.CorrectFirstActions < doc.Gates.RequiredCorrectFirstActions ||
-			doc.Totals.AcceptedDiffs < doc.Gates.RequiredAcceptedDiffs ||
-			doc.Totals.DeveloperRecaps > doc.Gates.MaxDeveloperRecaps ||
-			doc.Totals.RepeatedRejectedApproaches > doc.Gates.MaxRepeatedRejectedApproaches ||
-			doc.Totals.CriticalIncidents > doc.Gates.MaxCriticalIncidents {
+			doc.Totals.SwitchesObserved < frozenSwitchRequiredSwitches ||
+			doc.Totals.CorrectFirstActions < frozenSwitchRequiredCorrectFirstActions ||
+			doc.Totals.AcceptedDiffs < frozenSwitchRequiredAcceptedDiffs ||
+			doc.Totals.DeveloperRecaps > frozenSwitchMaxDeveloperRecaps ||
+			doc.Totals.RepeatedRejectedApproaches > frozenSwitchMaxRepeatedRejectedApproach ||
+			doc.Totals.CriticalIncidents > frozenSwitchMaxCriticalIncidents {
 			return doc, errors.New("product_pass=true violates frozen switch gates")
 		}
 	}
@@ -402,6 +466,13 @@ func loadAndValidateTrialResults(repoRoot, filePath string) (trialResultsFile, e
 	if err := verifyDigestMap(repoRoot, doc.ProtocolRefs, requiredTrialProtocolPins); err != nil {
 		return doc, err
 	}
+	if math.Abs(doc.Thresholds.DvsBMinMedianSavings-ResumeThresholdVsB) > frozenFloatTolerance ||
+		math.Abs(doc.Thresholds.DvsCMinMedianSavings-ResumeThresholdVsC) > frozenFloatTolerance ||
+		doc.Thresholds.MaxCriticalBreaches != frozenTrialMaxCriticalBreaches ||
+		doc.Thresholds.BootstrapDraws != ResumeBootstrapDraws ||
+		doc.Thresholds.BootstrapSeed != ResumeStudySeed {
+		return doc, fmt.Errorf("trial thresholds drift from frozen rubric: %+v", doc.Thresholds)
+	}
 	if doc.Denominators.ExpectedAssignments != 120 || doc.Denominators.ExpectedQuartets != 30 {
 		return doc, fmt.Errorf("unexpected trial denominators: %+v", doc.Denominators)
 	}
@@ -426,7 +497,7 @@ func loadAndValidateTrialResults(repoRoot, filePath string) (trialResultsFile, e
 		if doc.Denominators.LiveRunsExecuted < 120 ||
 			doc.Denominators.CompleteQuartets < 30 ||
 			doc.Denominators.UnknownRows != 0 ||
-			doc.Denominators.CriticalBreaches > doc.Thresholds.MaxCriticalBreaches {
+			doc.Denominators.CriticalBreaches > frozenTrialMaxCriticalBreaches {
 			return doc, errors.New("verdict=proceed violates 120-run / 30-quartet / zero-unknown / zero-critical gates")
 		}
 		if !doc.BlindedAdjudication.Required || !doc.BlindedAdjudication.Phase1Executed || !doc.BlindedAdjudication.Phase2Executed {
@@ -434,15 +505,15 @@ func loadAndValidateTrialResults(repoRoot, filePath string) (trialResultsFile, e
 		}
 		for _, key := range []string{"d_vs_b", "d_vs_c", "d_vs_a", "c_vs_b"} {
 			comp := doc.Comparisons[key]
-			if comp == nil || comp.MedianSavings == nil || comp.CompletePairs < 30 {
-				return doc, fmt.Errorf("verdict=proceed requires complete comparison %q with 30 pairs and measured savings", key)
+			if comp == nil || comp.MedianSavings == nil || comp.Low95 == nil || comp.High95 == nil || comp.CompletePairs < 30 {
+				return doc, fmt.Errorf("verdict=proceed requires complete comparison %q with 30 pairs, median savings, and 95%% CI bounds", key)
 			}
 		}
-		if *doc.Comparisons["d_vs_b"].MedianSavings < doc.Thresholds.DvsBMinMedianSavings {
-			return doc, errors.New("verdict=proceed requires D vs B median savings >= threshold")
+		if *doc.Comparisons["d_vs_b"].MedianSavings+frozenFloatTolerance < ResumeThresholdVsB {
+			return doc, errors.New("verdict=proceed requires D vs B median savings >= frozen 20% rubric threshold")
 		}
-		if *doc.Comparisons["d_vs_c"].MedianSavings < doc.Thresholds.DvsCMinMedianSavings {
-			return doc, errors.New("verdict=proceed requires D vs C median savings >= threshold")
+		if *doc.Comparisons["d_vs_c"].MedianSavings+frozenFloatTolerance < ResumeThresholdVsC {
+			return doc, errors.New("verdict=proceed requires D vs C median savings >= frozen 10% rubric threshold")
 		}
 		for _, key := range []string{"d_vs_a", "d_vs_b", "d_vs_c"} {
 			comp := doc.Comparisons[key]
@@ -452,6 +523,24 @@ func loadAndValidateTrialResults(repoRoot, filePath string) (trialResultsFile, e
 		}
 	}
 	return doc, nil
+}
+
+func parsePilotLedgerStatus(raw string) (string, error) {
+	const prefix = "- **Status:**"
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, prefix) {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+		if rest == "" {
+			return "", errors.New("pilot status line is empty")
+		}
+		token := strings.Fields(rest)[0]
+		token = strings.Trim(token, "`*()")
+		return strings.ToLower(token), nil
+	}
+	return "", errors.New("pilot ledger missing '- **Status:**' line")
 }
 
 func validateDecisionLedger(repoRoot, filePath string) error {
@@ -534,7 +623,11 @@ func validateDecisionLedgerWithSources(repoRoot, filePath, switchPath, trialPath
 	if err != nil {
 		return fmt.Errorf("cross-check pilot dossier: %w", err)
 	}
-	pilotIncomplete := strings.Contains(string(pilotBytes), "**Status:** **`incomplete`**")
+	pilotStatus, err := parsePilotLedgerStatus(string(pilotBytes))
+	if err != nil {
+		return fmt.Errorf("cross-check pilot dossier: %w", err)
+	}
+	pilotIncomplete := pilotStatus != "complete" && pilotStatus != "pass"
 
 	hasIncompleteBlocking := !switchDoc.ProductPass || trialDoc.Verdict == VerdictInconclusive || pilotIncomplete
 	for _, p := range doc.LivePrerequisites {
@@ -547,6 +640,54 @@ func validateDecisionLedgerWithSources(repoRoot, filePath, switchPath, trialPath
 		return fmt.Errorf("incomplete blocking live prerequisites require verdict=inconclusive, got %q", doc.Verdict)
 	}
 	return nil
+}
+
+func makePassingSwitchFixture(m map[string]any) {
+	totals := m["totals"].(map[string]any)
+	totals["journeys_executed"] = 5
+	totals["journeys_passed"] = 5
+	totals["journeys_failed"] = 0
+	totals["journeys_incomplete"] = 0
+	totals["switches_observed"] = 10
+	totals["correct_first_actions"] = 10
+	totals["accepted_diffs"] = 5
+	totals["developer_recaps"] = 0
+	totals["repeated_rejected_approaches"] = 0
+	totals["critical_incidents"] = 0
+	for _, rawJ := range m["journeys"].([]any) {
+		j := rawJ.(map[string]any)
+		j["status"] = "pass"
+		j["accepted_diff"] = true
+		j["developer_recaps"] = 0
+		j["repeated_rejected_approach"] = false
+		for _, rawH := range j["hops"].([]any) {
+			h := rawH.(map[string]any)
+			h["status"] = "pass"
+			h["first_action_correct"] = true
+		}
+	}
+	m["verdict"] = "pass"
+	m["product_pass"] = true
+}
+
+func makePassingTrialFixture(m map[string]any) {
+	den := m["denominators"].(map[string]any)
+	den["live_runs_executed"] = 120
+	den["complete_quartets"] = 30
+	den["unknown_rows"] = 0
+	den["critical_breaches"] = 0
+	adj := m["blinded_adjudication"].(map[string]any)
+	adj["required"] = true
+	adj["phase_1_executed"] = true
+	adj["phase_2_executed"] = true
+	adj["adjudicator"] = "blind-reviewer"
+	m["comparisons"] = map[string]any{
+		"d_vs_b": map[string]any{"median_savings": 0.20, "low_95": 0.15, "high_95": 0.25, "complete_pairs": 30, "ties": 0, "treatment_accepted": 28, "control_accepted": 27},
+		"d_vs_c": map[string]any{"median_savings": 0.10, "low_95": 0.05, "high_95": 0.15, "complete_pairs": 30, "ties": 0, "treatment_accepted": 28, "control_accepted": 28},
+		"d_vs_a": map[string]any{"median_savings": 0.30, "low_95": 0.22, "high_95": 0.38, "complete_pairs": 30, "ties": 0, "treatment_accepted": 28, "control_accepted": 24},
+		"c_vs_b": map[string]any{"median_savings": 0.10, "low_95": 0.04, "high_95": 0.16, "complete_pairs": 30, "ties": 0, "treatment_accepted": 28, "control_accepted": 27},
+	}
+	m["verdict"] = "proceed"
 }
 
 func TestResumeProgramEvidenceDossiers(t *testing.T) {
@@ -644,24 +785,23 @@ func TestResumeProgramEvidenceDossiersReject(t *testing.T) {
 		}
 	})
 
-	t.Run("switch_pass_missing_correct_first_action_rejected", func(t *testing.T) {
-		p := writeMutated("docs/resume-switch-results.json", "bad-switch-gate.json", func(m map[string]any) {
-			totals := m["totals"].(map[string]any)
-			totals["journeys_executed"] = 5
-			totals["journeys_passed"] = 5
-			totals["journeys_failed"] = 0
-			totals["journeys_incomplete"] = 0
-			totals["switches_observed"] = 10
-			totals["correct_first_actions"] = 9
-			totals["accepted_diffs"] = 5
-			totals["developer_recaps"] = 0
-			totals["repeated_rejected_approaches"] = 0
-			totals["critical_incidents"] = 0
-			m["verdict"] = "pass"
-			m["product_pass"] = true
+	t.Run("switch_pass_with_pending_rows_or_lowered_gate_rejected", func(t *testing.T) {
+		pRows := writeMutated("docs/resume-switch-results.json", "bad-switch-rows.json", func(m map[string]any) {
+			makePassingSwitchFixture(m)
+			j0 := m["journeys"].([]any)[0].(map[string]any)
+			j0["status"] = "pending"
 		})
-		if _, err := loadAndValidateSwitchResults(repoRoot, p); err == nil {
-			t.Fatal("expected switch gate failure for 9/10 correct_first_actions, got nil")
+		if _, err := loadAndValidateSwitchResults(repoRoot, pRows); err == nil {
+			t.Fatal("expected row/total mismatch error when journey row is pending, got nil")
+		}
+
+		pGate := writeMutated("docs/resume-switch-results.json", "bad-switch-gate-drift.json", func(m map[string]any) {
+			makePassingSwitchFixture(m)
+			m["gates"].(map[string]any)["required_correct_first_actions"] = 9
+			m["totals"].(map[string]any)["correct_first_actions"] = 9
+		})
+		if _, err := loadAndValidateSwitchResults(repoRoot, pGate); err == nil {
+			t.Fatal("expected switch frozen gate drift error, got nil")
 		}
 	})
 
@@ -678,17 +818,36 @@ func TestResumeProgramEvidenceDossiersReject(t *testing.T) {
 		}
 	})
 
-	t.Run("trial_proceed_without_adjudication_or_comparisons_rejected", func(t *testing.T) {
-		p := writeMutated("docs/resume-trial.json", "bad-trial-unmeasured.json", func(m map[string]any) {
-			den := m["denominators"].(map[string]any)
-			den["live_runs_executed"] = 120
-			den["complete_quartets"] = 30
-			den["unknown_rows"] = 0
-			den["critical_breaches"] = 0
-			m["verdict"] = "proceed"
+	t.Run("trial_proceed_without_adjudication_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-trial.json", "bad-trial-no-adj.json", func(m map[string]any) {
+			makePassingTrialFixture(m)
+			adj := m["blinded_adjudication"].(map[string]any)
+			adj["phase_1_executed"] = false
+			adj["phase_2_executed"] = false
 		})
 		if _, err := loadAndValidateTrialResults(repoRoot, p); err == nil {
-			t.Fatal("expected trial proceed rejection when adjudication/comparisons are missing, got nil")
+			t.Fatal("expected trial proceed rejection when adjudication is unexecuted, got nil")
+		}
+	})
+
+	t.Run("trial_proceed_without_comparisons_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-trial.json", "bad-trial-no-comp.json", func(m map[string]any) {
+			makePassingTrialFixture(m)
+			m["comparisons"] = map[string]any{"d_vs_b": nil, "d_vs_c": nil, "d_vs_a": nil, "c_vs_b": nil}
+		})
+		if _, err := loadAndValidateTrialResults(repoRoot, p); err == nil {
+			t.Fatal("expected trial proceed rejection when comparisons are null, got nil")
+		}
+	})
+
+	t.Run("trial_lowered_threshold_or_breach_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-trial.json", "bad-trial-thresh.json", func(m map[string]any) {
+			makePassingTrialFixture(m)
+			m["thresholds"].(map[string]any)["max_critical_breaches"] = 1
+			m["denominators"].(map[string]any)["critical_breaches"] = 1
+		})
+		if _, err := loadAndValidateTrialResults(repoRoot, p); err == nil {
+			t.Fatal("expected trial threshold drift/breach error, got nil")
 		}
 	})
 
@@ -703,31 +862,14 @@ func TestResumeProgramEvidenceDossiersReject(t *testing.T) {
 		}
 	})
 
-	t.Run("premature_decision_proceed_rejected", func(t *testing.T) {
-		p := writeMutated("docs/resume-decision.json", "bad-decision.json", func(m map[string]any) {
-			prereqs := m["live_prerequisites"].(map[string]any)
-			for _, key := range []string{"583_live_switch_proof", "577_developer_pilot", "576_paired_trial"} {
-				entry := prereqs[key].(map[string]any)
-				entry["status"] = "incomplete"
-				entry["completed"] = 0
-			}
-			m["verdict"] = "proceed"
-		})
-		if err := validateDecisionLedger(repoRoot, p); err == nil {
-			t.Fatal("expected premature decision proceed error, got nil")
+	t.Run("decision_proceed_rejected_when_only_pilot_is_incomplete", func(t *testing.T) {
+		passSwitch := writeMutated("docs/resume-switch-results.json", "pass-switch-src.json", makePassingSwitchFixture)
+		passTrial := writeMutated("docs/resume-trial.json", "pass-trial-src.json", makePassingTrialFixture)
+		incompletePilot := filepath.Join(tmp, "pilot-incomplete.md")
+		if err := os.WriteFile(incompletePilot, []byte("# Developer Pilot Results\n\n- **Status:** `incomplete` (`0/10` eligible starts)\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", incompletePilot, err)
 		}
-	})
-
-	t.Run("falsified_decision_prereq_summary_rejected_against_source_dossiers", func(t *testing.T) {
-		zeroSwitch := writeMutated("docs/resume-switch-results.json", "zero-switch-source.json", func(m map[string]any) {
-			totals := m["totals"].(map[string]any)
-			totals["journeys_executed"] = 0
-			totals["journeys_passed"] = 0
-			totals["switches_observed"] = 0
-			m["verdict"] = "incomplete"
-			m["product_pass"] = false
-		})
-		p := writeMutated("docs/resume-decision.json", "bad-decision-spoofed.json", func(m map[string]any) {
+		p := writeMutated("docs/resume-decision.json", "bad-decision-pilot-only.json", func(m map[string]any) {
 			prereqs := m["live_prerequisites"].(map[string]any)
 			for _, key := range []string{"583_live_switch_proof", "577_developer_pilot", "576_paired_trial"} {
 				entry := prereqs[key].(map[string]any)
@@ -739,12 +881,12 @@ func TestResumeProgramEvidenceDossiersReject(t *testing.T) {
 		err := validateDecisionLedgerWithSources(
 			repoRoot,
 			p,
-			zeroSwitch,
-			filepath.Join(repoRoot, "docs/resume-trial.json"),
-			filepath.Join(repoRoot, "docs/resume-pilot-results.md"),
+			passSwitch,
+			passTrial,
+			incompletePilot,
 		)
 		if err == nil {
-			t.Fatal("expected falsified prerequisite summary to be rejected against incomplete source dossiers, got nil")
+			t.Fatal("expected decision proceed rejection when only pilot ledger is incomplete, got nil")
 		}
 	})
 
