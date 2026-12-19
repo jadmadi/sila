@@ -63,7 +63,7 @@ ${BOLD}OPTIONS & TARGETS:${RESET}
                         Outputs release assets and dist/checksums.txt.
   ${BOLD}--release-artifact${RESET}    Require HEAD to be an annotated vMAJOR.MINOR.PATCH tag; runs full-repo coverage sweep.
   ${BOLD}--check${RESET}               Run Go Report Card, compile all packages/tests, and test touched packages (scoped fast preflight)
-  ${BOLD}--no-tests${RESET}            With --check (non-release, non-full), skip the test run when CI runs race tests separately
+  ${BOLD}--no-tests${RESET}            With --check or --release-artifact (non-full), skip local tests when CI runs them separately
   ${BOLD}--full${RESET}                With --check, run the full-repo coverage sweep across all packages instead of scoped packages
   ${BOLD}--base=<ref>${RESET}          Git base ref for --check scoped package selection (default: origin/main or working tree)
   ${BOLD}--install[=<dir>]${RESET}     Copy the native single build into a bin dir (default: ~/.local/bin).
@@ -267,21 +267,21 @@ build_single() {
 }
 
 if [[ "$NO_TESTS_CHECK" == "true" ]]; then
-    if [[ "$CHECK" != "true" ]]; then
-        echo -e "${RED}Error: --no-tests requires --check.${RESET}" >&2
+    if [[ "$CHECK" != "true" && "$RELEASE_ARTIFACT" != "true" ]]; then
+        echo -e "${RED}Error: --no-tests requires --check or --release-artifact.${RESET}" >&2
         exit 2
     fi
-    if [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
-        echo -e "${RED}Error: --no-tests cannot be combined with --full or --release-artifact.${RESET}" >&2
+    if [[ "$FULL_CHECK" == "true" ]]; then
+        echo -e "${RED}Error: --no-tests cannot be combined with --full.${RESET}" >&2
         exit 2
     fi
 fi
 
 if [[ "$RELEASE_ARTIFACT" == "true" || "$CHECK" == "true" ]]; then
-    if [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
+    if [[ "$NO_TESTS_CHECK" == "true" ]]; then
+        echo -e "${BOLD}Running compile & lint quality preflight (Go Report Card & compile-all; tests owned by CI)...${RESET}"
+    elif [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
         echo -e "${BOLD}Running full quality preflight (Go Report Card & full-repo Test Coverage)...${RESET}"
-    elif [[ "$NO_TESTS_CHECK" == "true" ]]; then
-        echo -e "${BOLD}Running compile & lint quality preflight (Go Report Card & compile-all; tests owned by CI race shards)...${RESET}"
     else
         echo -e "${BOLD}Running scoped quality preflight (Go Report Card, compile-all, touched packages)...${RESET}"
     fi
@@ -304,7 +304,7 @@ if [[ "$RELEASE_ARTIFACT" == "true" || "$CHECK" == "true" ]]; then
     fi
     TEST_PARALLEL="${SILA_TEST_PARALLEL:-2}"
 
-    if [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
+    if [[ "$NO_TESTS_CHECK" != "true" && ( "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ) ]]; then
         if ! go test -p="$TEST_PARALLEL" -coverprofile="$COVER_TMP" "${GO_TEST_SKIP[@]+"${GO_TEST_SKIP[@]}"}" ./cmd/... ./internal/... >"$TEST_LOG" 2>&1; then
             echo -e "${RED}Error: Test suite failed during release quality preflight.${RESET}" >&2
             cat "$TEST_LOG" >&2

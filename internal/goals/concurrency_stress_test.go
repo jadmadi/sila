@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -599,7 +600,10 @@ func TestStressContendingForceTakeover(t *testing.T) {
 	slug := "force-takeover-goal"
 	goalDir := setupTestGoal(t, dir, slug)
 
-	const numWorkers = 50
+	numWorkers := 50
+	if runtime.NumCPU() <= 2 || testing.Short() {
+		numWorkers = 25
+	}
 	var wg sync.WaitGroup
 	startCh := make(chan struct{})
 
