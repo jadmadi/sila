@@ -8,6 +8,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
+- Four-arm resume study protocol & offline runner (`resume-study-protocol`, `resume-study-runner`): frozen 30-case/120-assignment manifest, rubric, isolated `RunResume`/`ScoreResume`, opt-in spend-capped driver, and POSIX Arm C controls (`docs/resume-protocol.md`, `docs/resume-rubric.md`, `docs/resume-runbook.md`, `evals/resume-cases.json`, `evals/resume-skill.md`, `evals/resume-{start,end}.sh`, `internal/eval/resume_*.go`).
 - Verification receipt replay & test-only shadow planner (`resume-receipt-cost`, `resume-receipt-reuse`): 7-scenario invalidation replay report and fail-closed SHA-256 shadow reuse tests (`docs/resume-receipts.md`, `docs/resume-receipts.json`, `docs/resume-shadow.md`, `internal/release/resume_replay_test.go`).
 - Session-start latency benchmark (`resume-latency-baseline`): deterministic 0/25/600-goal harness and baseline report (`internal/dream/resume_latency_test.go`, `docs/resume-latency.md`).
 - Cross-agent resume contract (`resume-switch-contract`): Claude → Codex → OpenCode handoff spec, round-trip tests, and automatic `EnsureProject` registration on `handoff` / `save_handoff` (`docs/resume-switch.md`, `evals/resume-switch.json`, `cmd/sila/handoff.go`, `internal/mcp/handlers_project.go`).
