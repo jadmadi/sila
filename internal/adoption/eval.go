@@ -27,6 +27,13 @@ const (
 	SurfaceMapSchemaVersion = "sila/adoption-surface-map/v1"
 	// DefaultOfflineStartedAt is the deterministic clock-free timestamp for offline runs.
 	DefaultOfflineStartedAt = "2026-10-23T00:00:00Z"
+
+	// EvidenceKindScriptedContract labels deterministic offline surface/trigger checks.
+	EvidenceKindScriptedContract = "scripted_contract"
+	// EvidenceKindLiveObservation labels live recorded tool-call traces.
+	EvidenceKindLiveObservation = "live_observation"
+	// EvidenceKindDryRun labels unobserved live execution plans.
+	EvidenceKindDryRun = "dry_run"
 )
 
 // Live threshold constants from R4.2.
@@ -148,6 +155,7 @@ type DryRunCasePlan struct {
 type EvalReport struct {
 	Schema         string           `json:"schema"`
 	Mode           string           `json:"mode"`
+	EvidenceKind   string           `json:"evidence_kind"`
 	CatalogVersion string           `json:"catalog_version"`
 	Harness        string           `json:"harness,omitempty"`
 	DryRun         bool             `json:"dry_run,omitempty"`
@@ -595,6 +603,7 @@ func RunOfflineEvalWithOptions(cases []AdoptionCase, rootDir string, opts Offlin
 	return EvalReport{
 		Schema:         EvalReportSchemaVersion,
 		Mode:           "offline",
+		EvidenceKind:   EvidenceKindScriptedContract,
 		CatalogVersion: catVer,
 		StartedAt:      DefaultOfflineStartedAt,
 		Cases:          results,
@@ -697,6 +706,7 @@ func RunLiveEval(ctx context.Context, cases []AdoptionCase, opts LiveEvalOptions
 		return EvalReport{
 			Schema:         EvalReportSchemaVersion,
 			Mode:           "live",
+			EvidenceKind:   EvidenceKindDryRun,
 			CatalogVersion: catVer,
 			Harness:        harness,
 			DryRun:         true,
@@ -783,6 +793,7 @@ func RunLiveEval(ctx context.Context, cases []AdoptionCase, opts LiveEvalOptions
 	report := EvalReport{
 		Schema:         EvalReportSchemaVersion,
 		Mode:           "live",
+		EvidenceKind:   EvidenceKindLiveObservation,
 		CatalogVersion: catVer,
 		Harness:        harness,
 		StartedAt:      now.Format(time.RFC3339),
