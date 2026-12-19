@@ -12,7 +12,7 @@
 | :---: | :--- | :--- | :---: | :---: | :---: |
 | `563` | 14-day scope charter | [`docs/resume-window.md`](resume-window.md) | `proposed` | Signed charter | No (governance) |
 | `583` | Live 3-agent switch proof | [`docs/resume-switch-results.json`](resume-switch-results.json) | `0 / 5` journeys | `5 / 5` journeys (`10/10` switches) | **Yes** |
-| `577` | External developer pilot | [`docs/resume-pilot-results.md`](resume-pilot-results.md) | `0 / 10` starts | `>= 5`–`10` eligible + Day-7 reuse | **Yes** |
+| `577` | External developer pilot | [`docs/resume-pilot-results.md`](resume-pilot-results.md) | `0 / 10` starts | `10` eligible unaided starts + Day-7 reuse | **Yes** |
 | `576` | Paired four-arm trial | [`docs/resume-trial.json`](resume-trial.json) | `0 / 120` runs | `120` runs (`30` quartets) | **Yes** |
 
 ## 2. Evidence Summary by Dimension

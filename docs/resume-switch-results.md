@@ -47,6 +47,9 @@ correct first actions, `0/5` accepted diffs, `0` critical incidents.
 ## How to Record Live Results
 
 After running each live journey on `v1.2.6`, update the matching `J01..J05`
-entry in `docs/resume-switch-results.json` and the table above with redacted
-observations (elapsed ms, first action, check exits, cost per hop, and
-`first_failing_hop` on any failure), then recompute `totals` and `verdict`.
+entry in `docs/resume-switch-results.json` with the supported schema fields
+(`status`, `first_failing_hop`, `accepted_diff`, `developer_recaps`,
+`repeated_rejected_approach`, and per-hop `elapsed_ms`, `first_action_correct`,
+`assisted`, `cost_usd`), then recompute `totals` and `verdict`. Record redacted
+operation descriptions and test/check exit codes in the Markdown scorecard
+above (not as ad-hoc JSON keys, so strict schema decoding stays clean).

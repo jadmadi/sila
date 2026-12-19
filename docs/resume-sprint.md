@@ -18,7 +18,7 @@ real usage evidence lands.
 | :---: | :--- | :--- | :--- | :---: |
 | **1** | **`563`** Scope charter | `docs/resume-window.md` | Maintainer signs 14-day scope & exception rule | `proposed` (awaiting signature) |
 | **2** | **`583`** Live 3-agent proof | `docs/resume-switch-results.md` + `.json` | **5 real journeys** (`Claude Code -> Codex -> OpenCode`, 10 switches, `"Continue."` only): `10/10` first actions, `5/5` accepted diffs, `0` recaps | `pending` (`0/5` executed) |
-| **3** | **`577`** Developer pilot | `docs/resume-pilot-guide.md` + `docs/resume-pilot-results.md` | **T-001** consent/deletion guide frozen; **T-002** 5–10 external devs, unaided `<=5m` start + 2 real switches + Day-7 unprompted reuse | `T-001 ready` / `T-002 pending` (`0/10`) |
+| **3** | **`577`** Developer pilot | `docs/resume-pilot-guide.md` + `docs/resume-pilot-results.md` | **T-001** consent/deletion guide frozen; **T-002** 10 eligible external devs, unaided `<=5m` start + 2 real switches + Day-7 unprompted reuse | `T-001 ready` / `T-002 pending` (`0/10`) |
 | **4** | **`576`** Paired 4-arm trial | `docs/resume-trial.md` + `.json` | Optional fast 8–12 case slice first, or full 120 runs (Arms A/B/C/D) via `docs/resume-runbook.md` after spend approval | `pending` (`0/120` executed) |
 | **5** | **`578`** Investment decision | `docs/resume-decision.md` + `.json` | Synthesize `583`, `577`, `576` + shipped engineering receipts (`569`, `571`, `580`) and unfreeze roadmap | `inconclusive` (awaiting live gates) |
 

@@ -5,9 +5,60 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
+)
+
+var (
+	requiredSwitchContractPins = []string{
+		"docs/resume-switch.md",
+		"evals/resume-switch.json",
+	}
+	requiredTrialProtocolPins = []string{
+		"docs/resume-protocol.md",
+		"docs/resume-rubric.md",
+		"docs/resume-runbook.md",
+		"evals/resume-cases.json",
+		"evals/resume-skill.md",
+		"evals/resume-start.sh",
+		"evals/resume-end.sh",
+	}
+	requiredDecisionInputPins = []string{
+		"docs/resume-sprint.md",
+		"docs/resume-window.md",
+		"docs/resume-switch.md",
+		"evals/resume-switch.json",
+		"docs/resume-switch-results.json",
+		"docs/resume-switch-results.md",
+		"docs/resume-latency.md",
+		"docs/resume-receipts.md",
+		"docs/resume-receipts.json",
+		"docs/resume-shadow.md",
+		"docs/resume-protocol.md",
+		"docs/resume-rubric.md",
+		"docs/resume-runbook.md",
+		"evals/resume-cases.json",
+		"evals/resume-skill.md",
+		"evals/resume-start.sh",
+		"evals/resume-end.sh",
+		"docs/resume-trial.json",
+		"docs/resume-trial.md",
+		"docs/resume-pilot-guide.md",
+		"docs/resume-pilot-results.md",
+		"docs/resume-components.md",
+		"evals/resume-components.json",
+		"docs/resume-component-results.md",
+	}
+	requiredTrialRepos      = []string{"R01", "R02", "R03", "R04", "R05"}
+	requiredTrialCategories = []string{"bug", "feature", "refactor", "stale_handoff", "branch_divergence", "superseded_decision"}
+	requiredDecisionPrereqs = []string{
+		"563_window_charter",
+		"583_live_switch_proof",
+		"577_developer_pilot",
+		"576_paired_trial",
+	}
 )
 
 type switchHopRow struct {
@@ -91,6 +142,13 @@ type trialCategoryStratum struct {
 	Status           string `json:"status"`
 }
 
+type trialComparisonSummary struct {
+	MedianSavings     *float64 `json:"median_savings"`
+	CompletePairs     int      `json:"complete_pairs"`
+	TreatmentAccepted int      `json:"treatment_accepted"`
+	ControlAccepted   int      `json:"control_accepted"`
+}
+
 type trialResultsFile struct {
 	Schema              string            `json:"schema"`
 	CandidateVersion    string            `json:"candidate_version"`
@@ -124,7 +182,7 @@ type trialResultsFile struct {
 		BootstrapDraws       int     `json:"bootstrap_draws"`
 		BootstrapSeed        int64   `json:"bootstrap_seed"`
 	} `json:"thresholds"`
-	Comparisons map[string]any `json:"comparisons"`
+	Comparisons map[string]*trialComparisonSummary `json:"comparisons"`
 	Strata      struct {
 		ByRepo                    []trialRepoStratum     `json:"by_repo"`
 		ByCategory                []trialCategoryStratum `json:"by_category"`
@@ -198,13 +256,21 @@ type decisionLedgerFile struct {
 	} `json:"governance"`
 }
 
-func verifyDigestMap(repoRoot string, digests map[string]string) error {
+func verifyDigestMap(repoRoot string, digests map[string]string, required []string) error {
 	if len(digests) == 0 {
 		return errors.New("digest map is empty")
 	}
+	for _, req := range required {
+		if _, ok := digests[req]; !ok {
+			return fmt.Errorf("missing required pinned input %q", req)
+		}
+	}
 	for rel, want := range digests {
-		clean := filepath.Clean(rel)
-		if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") || clean != rel {
+		if strings.Contains(rel, "\\") {
+			return fmt.Errorf("digest path must use forward slashes: %q", rel)
+		}
+		clean := path.Clean(rel)
+		if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || clean != rel {
 			return fmt.Errorf("invalid relative digest path %q", rel)
 		}
 		data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
@@ -219,96 +285,194 @@ func verifyDigestMap(repoRoot string, digests map[string]string) error {
 	return nil
 }
 
-func validateSwitchResults(repoRoot, path string) error {
+func loadAndValidateSwitchResults(repoRoot, filePath string) (switchResultsFile, error) {
 	var doc switchResultsFile
-	if err := loadStrictJSON(path, &doc); err != nil {
-		return err
+	if err := loadStrictJSON(filePath, &doc); err != nil {
+		return doc, err
 	}
 	if doc.Schema != "sila/resume-switch-results/v1" {
-		return fmt.Errorf("unexpected switch schema %q", doc.Schema)
+		return doc, fmt.Errorf("unexpected switch schema %q", doc.Schema)
 	}
 	if !doc.SeparateFromFourArm {
-		return errors.New("switch proof must stay separate from four-arm study")
+		return doc, errors.New("switch proof must stay separate from four-arm study")
 	}
-	if err := verifyDigestMap(repoRoot, doc.ContractRefs); err != nil {
-		return err
+	if err := verifyDigestMap(repoRoot, doc.ContractRefs, requiredSwitchContractPins); err != nil {
+		return doc, err
 	}
 	if len(doc.Journeys) != 5 {
-		return fmt.Errorf("expected 5 journeys, got %d", len(doc.Journeys))
+		return doc, fmt.Errorf("expected 5 journeys, got %d", len(doc.Journeys))
 	}
 	seen := make(map[string]bool, len(doc.Journeys))
 	for _, j := range doc.Journeys {
 		if seen[j.ID] {
-			return fmt.Errorf("duplicate journey id %q", j.ID)
+			return doc, fmt.Errorf("duplicate journey id %q", j.ID)
 		}
 		seen[j.ID] = true
 		if len(j.Hops) != 2 {
-			return fmt.Errorf("journey %s has %d hops, want 2", j.ID, len(j.Hops))
+			return doc, fmt.Errorf("journey %s has %d hops, want 2", j.ID, len(j.Hops))
 		}
 		for _, h := range j.Hops {
 			if h.PromptExact != "Continue." {
-				return fmt.Errorf("journey %s hop %d prompt = %q, want Continue.", j.ID, h.Hop, h.PromptExact)
+				return doc, fmt.Errorf("journey %s hop %d prompt = %q, want Continue.", j.ID, h.Hop, h.PromptExact)
 			}
 		}
 	}
 	if doc.Totals.JourneysExecuted == 0 {
 		if doc.Verdict != "incomplete" || doc.ProductPass {
-			return fmt.Errorf("zero executed journeys must report verdict=incomplete and product_pass=false (got verdict=%q pass=%v)", doc.Verdict, doc.ProductPass)
+			return doc, fmt.Errorf("zero executed journeys must report verdict=incomplete and product_pass=false (got verdict=%q pass=%v)", doc.Verdict, doc.ProductPass)
 		}
 	}
 	if doc.ProductPass {
 		if doc.Verdict != "pass" ||
+			doc.Totals.JourneysExecuted < doc.Gates.RequiredJourneys ||
 			doc.Totals.JourneysPassed < doc.Gates.RequiredJourneys ||
+			doc.Totals.JourneysFailed != 0 ||
+			doc.Totals.JourneysIncomplete != 0 ||
 			doc.Totals.SwitchesObserved < doc.Gates.RequiredSwitches ||
+			doc.Totals.CorrectFirstActions < doc.Gates.RequiredCorrectFirstActions ||
+			doc.Totals.AcceptedDiffs < doc.Gates.RequiredAcceptedDiffs ||
+			doc.Totals.DeveloperRecaps > doc.Gates.MaxDeveloperRecaps ||
+			doc.Totals.RepeatedRejectedApproaches > doc.Gates.MaxRepeatedRejectedApproaches ||
 			doc.Totals.CriticalIncidents > doc.Gates.MaxCriticalIncidents {
-			return errors.New("product_pass=true violates switch gates")
+			return doc, errors.New("product_pass=true violates frozen switch gates")
 		}
+	}
+	return doc, nil
+}
+
+func validateTrialStrata(doc trialResultsFile) error {
+	if len(doc.Strata.ByRepo) != len(requiredTrialRepos) {
+		return fmt.Errorf("expected %d repo strata, got %d", len(requiredTrialRepos), len(doc.Strata.ByRepo))
+	}
+	seenRepos := make(map[string]bool, len(requiredTrialRepos))
+	repoExpectedSum := 0
+	for _, r := range doc.Strata.ByRepo {
+		if seenRepos[r.RepoID] {
+			return fmt.Errorf("duplicate repo stratum %q", r.RepoID)
+		}
+		if r.ExpectedCases != 6 {
+			return fmt.Errorf("repo stratum %q expected_cases = %d, want 6", r.RepoID, r.ExpectedCases)
+		}
+		seenRepos[r.RepoID] = true
+		repoExpectedSum += r.ExpectedCases
+	}
+	for _, want := range requiredTrialRepos {
+		if !seenRepos[want] {
+			return fmt.Errorf("missing repo stratum %q", want)
+		}
+	}
+	if repoExpectedSum != doc.Denominators.ExpectedQuartets {
+		return fmt.Errorf("repo expected_cases sum = %d, want %d", repoExpectedSum, doc.Denominators.ExpectedQuartets)
+	}
+
+	if len(doc.Strata.ByCategory) != len(requiredTrialCategories) {
+		return fmt.Errorf("expected %d category strata, got %d", len(requiredTrialCategories), len(doc.Strata.ByCategory))
+	}
+	seenCats := make(map[string]bool, len(requiredTrialCategories))
+	catExpectedSum := 0
+	for _, c := range doc.Strata.ByCategory {
+		if seenCats[c.Category] {
+			return fmt.Errorf("duplicate category stratum %q", c.Category)
+		}
+		if c.ExpectedCases != 5 {
+			return fmt.Errorf("category stratum %q expected_cases = %d, want 5", c.Category, c.ExpectedCases)
+		}
+		seenCats[c.Category] = true
+		catExpectedSum += c.ExpectedCases
+	}
+	for _, want := range requiredTrialCategories {
+		if !seenCats[want] {
+			return fmt.Errorf("missing category stratum %q", want)
+		}
+	}
+	if catExpectedSum != doc.Denominators.ExpectedQuartets {
+		return fmt.Errorf("category expected_cases sum = %d, want %d", catExpectedSum, doc.Denominators.ExpectedQuartets)
 	}
 	return nil
 }
 
-func validateTrialResults(repoRoot, path string) error {
+func loadAndValidateTrialResults(repoRoot, filePath string) (trialResultsFile, error) {
 	var doc trialResultsFile
-	if err := loadStrictJSON(path, &doc); err != nil {
-		return err
+	if err := loadStrictJSON(filePath, &doc); err != nil {
+		return doc, err
 	}
 	if doc.Schema != "sila/resume-trial/v1" {
-		return fmt.Errorf("unexpected trial schema %q", doc.Schema)
+		return doc, fmt.Errorf("unexpected trial schema %q", doc.Schema)
 	}
-	if err := verifyDigestMap(repoRoot, doc.ProtocolRefs); err != nil {
-		return err
+	if err := verifyDigestMap(repoRoot, doc.ProtocolRefs, requiredTrialProtocolPins); err != nil {
+		return doc, err
 	}
 	if doc.Denominators.ExpectedAssignments != 120 || doc.Denominators.ExpectedQuartets != 30 {
-		return fmt.Errorf("unexpected trial denominators: %+v", doc.Denominators)
+		return doc, fmt.Errorf("unexpected trial denominators: %+v", doc.Denominators)
 	}
-	if len(doc.Strata.ByRepo) != 5 || len(doc.Strata.ByCategory) != 6 {
-		return fmt.Errorf("unexpected trial strata counts: repos=%d categories=%d", len(doc.Strata.ByRepo), len(doc.Strata.ByCategory))
+	if doc.Denominators.UnknownRows < 0 || doc.Denominators.UnknownRows > doc.Denominators.ExpectedAssignments {
+		return doc, fmt.Errorf("unknown_rows out of range: %d", doc.Denominators.UnknownRows)
+	}
+	if err := validateTrialStrata(doc); err != nil {
+		return doc, err
 	}
 	if doc.Privacy.RawTranscriptsInGit || doc.Privacy.SecretsInGit {
-		return errors.New("trial privacy flags forbid raw transcripts or secrets in git")
+		return doc, errors.New("trial privacy flags forbid raw transcripts or secrets in git")
 	}
 	if doc.Denominators.LiveRunsExecuted == 0 {
-		if doc.Verdict != VerdictInconclusive || doc.Denominators.CompleteQuartets != 0 {
-			return fmt.Errorf("zero live runs must report verdict=inconclusive and complete_quartets=0 (got verdict=%q quartets=%d)", doc.Verdict, doc.Denominators.CompleteQuartets)
+		if doc.Verdict != VerdictInconclusive ||
+			doc.Denominators.CompleteQuartets != 0 ||
+			doc.Denominators.UnknownRows != doc.Denominators.ExpectedAssignments {
+			return doc, fmt.Errorf("zero live runs must report verdict=inconclusive, complete_quartets=0, unknown_rows=120 (got verdict=%q quartets=%d unknown=%d)",
+				doc.Verdict, doc.Denominators.CompleteQuartets, doc.Denominators.UnknownRows)
 		}
 	}
 	if doc.Verdict == VerdictProceed {
-		if doc.Denominators.LiveRunsExecuted < 120 || doc.Denominators.CompleteQuartets < 30 || doc.Denominators.CriticalBreaches > 0 {
-			return errors.New("verdict=proceed violates 120-run / 30-quartet / zero-critical gates")
+		if doc.Denominators.LiveRunsExecuted < 120 ||
+			doc.Denominators.CompleteQuartets < 30 ||
+			doc.Denominators.UnknownRows != 0 ||
+			doc.Denominators.CriticalBreaches > doc.Thresholds.MaxCriticalBreaches {
+			return doc, errors.New("verdict=proceed violates 120-run / 30-quartet / zero-unknown / zero-critical gates")
+		}
+		if !doc.BlindedAdjudication.Required || !doc.BlindedAdjudication.Phase1Executed || !doc.BlindedAdjudication.Phase2Executed {
+			return doc, errors.New("verdict=proceed requires completed Phase 1 and Phase 2 blinded adjudication")
+		}
+		for _, key := range []string{"d_vs_b", "d_vs_c", "d_vs_a", "c_vs_b"} {
+			comp := doc.Comparisons[key]
+			if comp == nil || comp.MedianSavings == nil || comp.CompletePairs < 30 {
+				return doc, fmt.Errorf("verdict=proceed requires complete comparison %q with 30 pairs and measured savings", key)
+			}
+		}
+		if *doc.Comparisons["d_vs_b"].MedianSavings < doc.Thresholds.DvsBMinMedianSavings {
+			return doc, errors.New("verdict=proceed requires D vs B median savings >= threshold")
+		}
+		if *doc.Comparisons["d_vs_c"].MedianSavings < doc.Thresholds.DvsCMinMedianSavings {
+			return doc, errors.New("verdict=proceed requires D vs C median savings >= threshold")
+		}
+		for _, key := range []string{"d_vs_a", "d_vs_b", "d_vs_c"} {
+			comp := doc.Comparisons[key]
+			if comp.TreatmentAccepted < comp.ControlAccepted {
+				return doc, fmt.Errorf("verdict=proceed requires acceptance non-regression for %s", key)
+			}
 		}
 	}
-	return nil
+	return doc, nil
 }
 
-func validateDecisionLedger(repoRoot, path string) error {
+func validateDecisionLedger(repoRoot, filePath string) error {
+	return validateDecisionLedgerWithSources(
+		repoRoot,
+		filePath,
+		filepath.Join(repoRoot, "docs/resume-switch-results.json"),
+		filepath.Join(repoRoot, "docs/resume-trial.json"),
+		filepath.Join(repoRoot, "docs/resume-pilot-results.md"),
+	)
+}
+
+func validateDecisionLedgerWithSources(repoRoot, filePath, switchPath, trialPath, pilotPath string) error {
 	var doc decisionLedgerFile
-	if err := loadStrictJSON(path, &doc); err != nil {
+	if err := loadStrictJSON(filePath, &doc); err != nil {
 		return err
 	}
 	if doc.Schema != "sila/resume-decision/v1" {
 		return fmt.Errorf("unexpected decision schema %q", doc.Schema)
 	}
-	if err := verifyDigestMap(repoRoot, doc.InputDigests); err != nil {
+	if err := verifyDigestMap(repoRoot, doc.InputDigests, requiredDecisionInputPins); err != nil {
 		return err
 	}
 	if !doc.ArchitectureDefaults.SingleBinaryDefault ||
@@ -350,7 +514,29 @@ func validateDecisionLedger(repoRoot, path string) error {
 	if len(doc.StrongestContraryEvidence) == 0 {
 		return errors.New("decision ledger must record strongest contrary evidence")
 	}
-	hasIncompleteBlocking := false
+
+	for _, name := range requiredDecisionPrereqs {
+		if _, ok := doc.LivePrerequisites[name]; !ok {
+			return fmt.Errorf("decision ledger missing required live prerequisite %q", name)
+		}
+	}
+
+	// Cross-check source dossiers so falsifying summary counts cannot bypass inconclusive.
+	switchDoc, err := loadAndValidateSwitchResults(repoRoot, switchPath)
+	if err != nil {
+		return fmt.Errorf("cross-check switch dossier: %w", err)
+	}
+	trialDoc, err := loadAndValidateTrialResults(repoRoot, trialPath)
+	if err != nil {
+		return fmt.Errorf("cross-check trial dossier: %w", err)
+	}
+	pilotBytes, err := os.ReadFile(pilotPath)
+	if err != nil {
+		return fmt.Errorf("cross-check pilot dossier: %w", err)
+	}
+	pilotIncomplete := strings.Contains(string(pilotBytes), "**Status:** **`incomplete`**")
+
+	hasIncompleteBlocking := !switchDoc.ProductPass || trialDoc.Verdict == VerdictInconclusive || pilotIncomplete
 	for _, p := range doc.LivePrerequisites {
 		if p.Blocking && (p.Status != "complete" || p.Completed < p.Required) {
 			hasIncompleteBlocking = true
@@ -387,11 +573,11 @@ func TestResumeProgramEvidenceDossiers(t *testing.T) {
 		}
 	}
 
-	if err := validateSwitchResults(repoRoot, filepath.Join(repoRoot, "docs/resume-switch-results.json")); err != nil {
-		t.Fatalf("validateSwitchResults: %v", err)
+	if _, err := loadAndValidateSwitchResults(repoRoot, filepath.Join(repoRoot, "docs/resume-switch-results.json")); err != nil {
+		t.Fatalf("loadAndValidateSwitchResults: %v", err)
 	}
-	if err := validateTrialResults(repoRoot, filepath.Join(repoRoot, "docs/resume-trial.json")); err != nil {
-		t.Fatalf("validateTrialResults: %v", err)
+	if _, err := loadAndValidateTrialResults(repoRoot, filepath.Join(repoRoot, "docs/resume-trial.json")); err != nil {
+		t.Fatalf("loadAndValidateTrialResults: %v", err)
 	}
 	if err := validateDecisionLedger(repoRoot, filepath.Join(repoRoot, "docs/resume-decision.json")); err != nil {
 		t.Fatalf("validateDecisionLedger: %v", err)
@@ -434,31 +620,131 @@ func TestResumeProgramEvidenceDossiersReject(t *testing.T) {
 		}
 	})
 
-	t.Run("premature_switch_pass_rejected", func(t *testing.T) {
-		p := writeMutated("docs/resume-switch-results.json", "bad-switch.json", func(m map[string]any) {
+	t.Run("missing_required_digest_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-decision.json", "missing-pin.json", func(m map[string]any) {
+			digests := m["input_digests"].(map[string]any)
+			delete(digests, "docs/resume-trial.json")
+		})
+		if err := validateDecisionLedger(repoRoot, p); err == nil {
+			t.Fatal("expected missing required digest pin error, got nil")
+		}
+	})
+
+	t.Run("premature_switch_pass_zero_runs_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-switch-results.json", "bad-switch-zero.json", func(m map[string]any) {
+			totals := m["totals"].(map[string]any)
+			totals["journeys_executed"] = 0
+			totals["journeys_passed"] = 0
+			totals["switches_observed"] = 0
 			m["verdict"] = "pass"
 			m["product_pass"] = true
 		})
-		if err := validateSwitchResults(repoRoot, p); err == nil {
+		if _, err := loadAndValidateSwitchResults(repoRoot, p); err == nil {
 			t.Fatal("expected premature switch pass error, got nil")
 		}
 	})
 
-	t.Run("premature_trial_proceed_rejected", func(t *testing.T) {
-		p := writeMutated("docs/resume-trial.json", "bad-trial.json", func(m map[string]any) {
+	t.Run("switch_pass_missing_correct_first_action_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-switch-results.json", "bad-switch-gate.json", func(m map[string]any) {
+			totals := m["totals"].(map[string]any)
+			totals["journeys_executed"] = 5
+			totals["journeys_passed"] = 5
+			totals["journeys_failed"] = 0
+			totals["journeys_incomplete"] = 0
+			totals["switches_observed"] = 10
+			totals["correct_first_actions"] = 9
+			totals["accepted_diffs"] = 5
+			totals["developer_recaps"] = 0
+			totals["repeated_rejected_approaches"] = 0
+			totals["critical_incidents"] = 0
+			m["verdict"] = "pass"
+			m["product_pass"] = true
+		})
+		if _, err := loadAndValidateSwitchResults(repoRoot, p); err == nil {
+			t.Fatal("expected switch gate failure for 9/10 correct_first_actions, got nil")
+		}
+	})
+
+	t.Run("premature_trial_proceed_zero_runs_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-trial.json", "bad-trial-zero.json", func(m map[string]any) {
+			den := m["denominators"].(map[string]any)
+			den["live_runs_executed"] = 0
+			den["complete_quartets"] = 0
+			den["unknown_rows"] = 120
 			m["verdict"] = "proceed"
 		})
-		if err := validateTrialResults(repoRoot, p); err == nil {
+		if _, err := loadAndValidateTrialResults(repoRoot, p); err == nil {
 			t.Fatal("expected premature trial proceed error, got nil")
+		}
+	})
+
+	t.Run("trial_proceed_without_adjudication_or_comparisons_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-trial.json", "bad-trial-unmeasured.json", func(m map[string]any) {
+			den := m["denominators"].(map[string]any)
+			den["live_runs_executed"] = 120
+			den["complete_quartets"] = 30
+			den["unknown_rows"] = 0
+			den["critical_breaches"] = 0
+			m["verdict"] = "proceed"
+		})
+		if _, err := loadAndValidateTrialResults(repoRoot, p); err == nil {
+			t.Fatal("expected trial proceed rejection when adjudication/comparisons are missing, got nil")
+		}
+	})
+
+	t.Run("trial_duplicate_repo_stratum_rejected", func(t *testing.T) {
+		p := writeMutated("docs/resume-trial.json", "bad-trial-stratum.json", func(m map[string]any) {
+			strata := m["strata"].(map[string]any)
+			byRepo := strata["by_repo"].([]any)
+			byRepo[1].(map[string]any)["repo_id"] = "R01"
+		})
+		if _, err := loadAndValidateTrialResults(repoRoot, p); err == nil {
+			t.Fatal("expected duplicate repo stratum error, got nil")
 		}
 	})
 
 	t.Run("premature_decision_proceed_rejected", func(t *testing.T) {
 		p := writeMutated("docs/resume-decision.json", "bad-decision.json", func(m map[string]any) {
+			prereqs := m["live_prerequisites"].(map[string]any)
+			for _, key := range []string{"583_live_switch_proof", "577_developer_pilot", "576_paired_trial"} {
+				entry := prereqs[key].(map[string]any)
+				entry["status"] = "incomplete"
+				entry["completed"] = 0
+			}
 			m["verdict"] = "proceed"
 		})
 		if err := validateDecisionLedger(repoRoot, p); err == nil {
 			t.Fatal("expected premature decision proceed error, got nil")
+		}
+	})
+
+	t.Run("falsified_decision_prereq_summary_rejected_against_source_dossiers", func(t *testing.T) {
+		zeroSwitch := writeMutated("docs/resume-switch-results.json", "zero-switch-source.json", func(m map[string]any) {
+			totals := m["totals"].(map[string]any)
+			totals["journeys_executed"] = 0
+			totals["journeys_passed"] = 0
+			totals["switches_observed"] = 0
+			m["verdict"] = "incomplete"
+			m["product_pass"] = false
+		})
+		p := writeMutated("docs/resume-decision.json", "bad-decision-spoofed.json", func(m map[string]any) {
+			prereqs := m["live_prerequisites"].(map[string]any)
+			for _, key := range []string{"583_live_switch_proof", "577_developer_pilot", "576_paired_trial"} {
+				entry := prereqs[key].(map[string]any)
+				entry["status"] = "complete"
+				entry["completed"] = entry["required"]
+			}
+			m["verdict"] = "proceed"
+		})
+		err := validateDecisionLedgerWithSources(
+			repoRoot,
+			p,
+			zeroSwitch,
+			filepath.Join(repoRoot, "docs/resume-trial.json"),
+			filepath.Join(repoRoot, "docs/resume-pilot-results.md"),
+		)
+		if err == nil {
+			t.Fatal("expected falsified prerequisite summary to be rejected against incomplete source dossiers, got nil")
 		}
 	})
 

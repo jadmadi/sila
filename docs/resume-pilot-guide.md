@@ -55,9 +55,14 @@
 Freeze the candidate binary (`v1.2.6`), disposable approved repository, task
 script, and stopwatch rules before Session 1:
 
-1. **Install step (separate clock):** Participant installs `sila v1.2.6` using
-   `README.md` (`## Quickstart`). Record any installation failure separately;
-   do not conflate installer friction with continuity comprehension.
+1. **Install step (separate clock):** Participant installs the pinned
+   `sila v1.2.6` binary from the
+   [v1.2.6 GitHub Release](https://github.com/jadmadi/sila/releases/tag/v1.2.6)
+   (with `checksums.txt` verification, or `go install github.com/jadmadi/sila/cmd/sila@v1.2.6`)
+   instead of the floating `@latest` Quickstart installer, and confirms
+   `sila version` reports `v1.2.6` before starting the session clock. Record
+   any installation failure separately; do not conflate installer friction with
+   continuity comprehension.
 2. **Minute 0–5 unaided comprehension check:** Start the clock after binary
    installation. Without coaching or hints, ask the participant to recover the
    prior decision and safe next action on the disposable repo within **300
