@@ -99,7 +99,7 @@ fi
 # A release identity is an exact SemVer tag. Prereleases are accepted and
 # labeled; Go pseudo-versions are rejected: they identify a source build, not a
 # published release, so treating one as a release would invent a version.
-if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$ ]]; then
   echo "Version must be an exact SemVer tag, for example v0.6.0." >&2
   exit 2
 fi
@@ -216,7 +216,8 @@ publish_release() {
   if [[ -n "$remote_lines" ]]; then
     remote_commit="$(printf '%s\n' "$remote_lines" | awk -v ref="refs/tags/$VERSION^{}" '$2 == ref { print $1; exit }')"
     if [[ -z "$remote_commit" ]]; then
-      remote_commit="$(printf '%s\n' "$remote_lines" | awk -v ref="refs/tags/$VERSION" '$2 == ref { print $1; exit }')"
+      echo "Remote tag $VERSION is lightweight (not annotated); refusing to treat as a published release." >&2
+      exit 1
     fi
     local_commit="$(git rev-parse "$VERSION^{commit}")"
     if [[ "$remote_commit" != "$local_commit" ]]; then

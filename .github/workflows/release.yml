@@ -31,7 +31,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           git fetch --tags --force
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$ ]]; then
             echo "Error: tag '$RELEASE_TAG' is not an exact SemVer tag." >&2
             exit 2
           fi
@@ -98,9 +98,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "==> GitHub Release $RELEASE_TAG already exists; skipping create"
+          DRAFT_STATE="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null || echo missing)"
+          if [[ "$DRAFT_STATE" == "false" ]]; then
+            echo "==> GitHub Release $RELEASE_TAG already published; skipping create"
             exit 0
+          fi
+          if [[ "$DRAFT_STATE" == "true" ]]; then
+            echo "Error: GitHub Release $RELEASE_TAG exists as an unpublished draft; delete or finish publishing it before retrying." >&2
+            exit 1
           fi
           EXTRA_ARGS=()
           if [[ "$RELEASE_TAG" == *-* ]]; then
