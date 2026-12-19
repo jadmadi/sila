@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go)](go.mod)
 [![MCP](https://img.shields.io/badge/MCP-10--Tool%20Default-8A2BE2)](docs/mcp.md)
-[![Release](https://img.shields.io/badge/Release-v1.2.4-orange)](https://github.com/jadmadi/sila/releases)
+[![Release](https://img.shields.io/badge/Release-v1.2.6-orange)](https://github.com/jadmadi/sila/releases)
 
 Start a task in Claude Code, switch to Codex or OpenCode mid-feature, and pick
 up without re-explaining the repository, your decisions, or dead ends. Sila is a
@@ -113,7 +113,7 @@ sila recall "SQLite WAL busy_timeout"
 | :--- | :--- |
 | Linux & macOS | `curl -fsSL https://raw.githubusercontent.com/jadmadi/sila/main/install.sh \| sh` |
 | Windows (PowerShell) | `irm https://raw.githubusercontent.com/jadmadi/sila/main/install.ps1 \| iex` |
-| Go toolchain | `go install github.com/jadmadi/sila/cmd/sila@v1.2.4` |
+| Go toolchain | `go install github.com/jadmadi/sila/cmd/sila@v1.2.6` |
 | From source | `git clone https://github.com/jadmadi/sila.git && cd sila && ./build.sh` |
 | Release assets | [GitHub Releases](https://github.com/jadmadi/sila/releases) |
 

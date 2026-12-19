@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-19
+
 ### Added
 - Component producer-consumer map & controlled omission replay (`resume-component-map`, `resume-component-replay`): 15-component inventory flagging the absent gate cross-session feedback edge plus a 540-run fixture-boundary ablation and 2x2 `recall x outcome` replay harness (`evals/resume-components.json`, `docs/resume-components.md`, `docs/resume-component-results.md`, `internal/eval/resume_components_test.go`).
 - Four-arm resume study protocol & offline runner (`resume-study-protocol`, `resume-study-runner`): frozen 30-case/120-assignment manifest, rubric, isolated `RunResume`/`ScoreResume`, opt-in spend-capped driver, and POSIX Arm C controls (`docs/resume-protocol.md`, `docs/resume-rubric.md`, `docs/resume-runbook.md`, `evals/resume-cases.json`, `evals/resume-skill.md`, `evals/resume-{start,end}.sh`, `internal/eval/resume_*.go`).
