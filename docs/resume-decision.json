@@ -108,7 +108,7 @@
       "measured_benefit": "Project-scoped read-only transcript ingestion with monotone watermarks and turn outcome labels (0/540 leakage).",
       "cost": "Low local SQLite I/O; zero network.",
       "evidence_status": "exercised",
-      "evidence_limit": "Live multi-agent harness drift (Antigravity/Codex/OpenCode format changes) still requires 583 verification."
+      "evidence_limit": "Live Antigravity/Codex/OpenCode switch proof passed 5/5 journeys on v1.2.6 (583); external developer harness drift and retention remain unmeasured (577/576)."
     },
     {
       "id": "shared_store",
@@ -130,7 +130,7 @@
       "measured_benefit": "Excludes superseded and archived facts from prime and recall; omitting lineage leaked +1,025 superseded bytes in 580 replay.",
       "cost": "Sub-millisecond SQLite exclusion query.",
       "evidence_status": "exercised",
-      "evidence_limit": "End-to-end agent avoidance of superseded recommendations requires live 576/583 measurement."
+      "evidence_limit": "583 recorded 5/5 journeys on v1.2.6; blinded 576 avoidance and external developer 577 evidence remain unmeasured."
     },
     {
       "id": "recall",
@@ -152,7 +152,7 @@
       "measured_benefit": "Branch- and HEAD-anchored handoffs with stale suppression and optimistic revision checks prevent promoting expired next actions.",
       "cost": "Single git HEAD probe and bounded JSON/markdown section.",
       "evidence_status": "exercised",
-      "evidence_limit": "Live unprompted 'Continue.' switch accuracy across 3 harnesses is unmeasured until 583."
+      "evidence_limit": "Live 'Continue.' switch accuracy passed 5/5 journeys and 10/10 switches across Antigravity/Codex/OpenCode on v1.2.6 (583); external developer retention and blinded trial lift remain unmeasured (577/576)."
     },
     {
       "id": "rules_and_skills",
@@ -229,7 +229,7 @@
       "measured_benefit": "Default continuity profile exposes bounded core tools directly to MCP-capable harnesses with optimistic revision checks.",
       "cost": "Full 91-tool catalog adds maintenance surface if expanded further.",
       "evidence_status": "exercised",
-      "evidence_limit": "Freeze additional MCP tool categories until live 583/577/576 evidence lands."
+      "evidence_limit": "583 live switch proof passed 5/5 journeys on v1.2.6; keep additional MCP tool categories frozen until 577/576 land."
     },
     {
       "id": "conversational_aliases",
@@ -251,7 +251,7 @@
       "measured_benefit": "Deterministic harness install/connect/status wiring preserving foreign hooks across supported tools.",
       "cost": "Ongoing dialect tracking as upstream harnesses evolve.",
       "evidence_status": "exercised",
-      "evidence_limit": "Pause new harness adapters during sprint; focus on rock-solid Antigravity, Codex, and OpenCode parity for 583."
+      "evidence_limit": "Antigravity, Codex, and OpenCode parity passed 5/5 journeys on v1.2.6 (583); keep new harness adapters paused while 577/576 remain pending."
     },
     {
       "id": "cloud_bridge",

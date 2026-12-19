@@ -36,11 +36,11 @@ Derived from [`evals/resume-components.json`](../evals/resume-components.json) a
 
 | # | Component | Role | Edge Status | Disposition | Summary Rationale & Evidence Limit |
 | :---: | :--- | :--- | :---: | :---: | :--- |
-| 1 | `ingestion` | core | `exercised` | **`retain`** | Read-only project-scoped ingestion (`0/540` leakage); harness drift still needs live `583` check. |
+| 1 | `ingestion` | core | `exercised` | **`retain`** | Read-only project-scoped ingestion (`0/540` leakage); `583` passed 5/5 journeys on `v1.2.6`, while external harness drift and retention remain unmeasured (`577`/`576`). |
 | 2 | `shared_store` | core | `exercised` | **`retain`** | Single local SQLite custody across harnesses; external trust needs `577`. |
-| 3 | `lineage` | core | `exercised` | **`retain`** | Excludes superseded facts (`+1,025` leaked bytes when omitted in `580`); live avoidance needs `576`/`583`. |
+| 3 | `lineage` | core | `exercised` | **`retain`** | Excludes superseded facts (`+1,025` leaked bytes when omitted in `580`); `583` recorded 5/5 journeys, while blinded `576` avoidance remains unmeasured. |
 | 4 | `recall` | core | `exercised` | **`retain`** | `+1.00` `recall x outcome` interaction in `580`; live `D vs C` lift still `unknown` until `576`. |
-| 5 | `handoffs` | core | `exercised` | **`retain`** | Branch/HEAD-anchored handoffs suppress stale next actions; live `"Continue."` rate needs `583`. |
+| 5 | `handoffs` | core | `exercised` | **`retain`** | Branch/HEAD-anchored handoffs suppress stale next actions; `583` passed 5/5 journeys and 10/10 switches on `v1.2.6`, while `577`/`576` retention and lift remain pending. |
 | 6 | `rules_and_skills` | optional | `exercised` | **`optional`** | Opt-in rule audit and lesson-fused skill search; external demand unmeasured. |
 | 7 | `goals` | optional | `exercised` | **`optional`** | `0` delta when omitted on non-goal tasks; keep strictly opt-in for day-one users (`7/7` stale receipts on `main`). |
 | 8 | `ownership` | optional | `exercised` | **`optional`** | Shared flock prevents multi-worktree goal collisions; opt-in only. |
