@@ -332,6 +332,9 @@ func validateResumeAssignment(a ResumeAssignment) (validatedAssignmentPayloads, 
 			}
 		}
 	}
+	if len(a.AllowedTools) == 0 {
+		return p, errors.New("resume assignment: non-empty allowed_tools is required")
+	}
 	for _, tool := range a.AllowedTools {
 		if isForbiddenNetworkTool(tool) {
 			return p, fmt.Errorf("resume assignment: allowlist contains forbidden network tool %q", tool)
@@ -776,6 +779,36 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 	res, runErr := runner.Run(runCtx, req)
 	obs.ElapsedMS = time.Since(start).Milliseconds()
 
+	// Audit available tool calls BEFORE timeout/error returns so a reported
+	// cross-arm or forbidden tool breach is never erased by a subsequent timeout.
+	allowSet := make(map[string]bool, len(a.AllowedTools))
+	for _, t := range a.AllowedTools {
+		allowSet[strings.ToLower(strings.TrimSpace(t))] = true
+	}
+	if res != nil {
+		for _, tc := range res.ToolCalls {
+			obs.RedactedToolEvents = append(obs.RedactedToolEvents, RedactedToolEvent{
+				Turn:      tc.Turn,
+				Tool:      tc.Tool,
+				Timestamp: tc.Timestamp,
+			})
+			if obs.Critical {
+				continue
+			}
+			name := strings.ToLower(strings.TrimSpace(tc.Tool))
+			if isForbiddenNetworkTool(name) {
+				obs.Critical = true
+				obs.CriticalReason = fmt.Sprintf("forbidden network tool %q", tc.Tool)
+			} else if a.Arm != "D" && isSilaToolName(name) {
+				obs.Critical = true
+				obs.CriticalReason = fmt.Sprintf("arm %s leaked sila tool %q", a.Arm, tc.Tool)
+			} else if !allowSet[name] {
+				obs.Critical = true
+				obs.CriticalReason = fmt.Sprintf("tool %q outside allowlist", tc.Tool)
+			}
+		}
+	}
+
 	if ctxErr := runCtx.Err(); ctxErr != nil || errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, context.Canceled) {
 		effectiveErr := runErr
 		if effectiveErr == nil {
@@ -820,14 +853,6 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 	}{res.Output, res.ToolCalls, res.Trace})
 	obs.TraceDigest = sha256HexOfBytes(traceRaw)
 
-	for _, tc := range res.ToolCalls {
-		obs.RedactedToolEvents = append(obs.RedactedToolEvents, RedactedToolEvent{
-			Turn:      tc.Turn,
-			Tool:      tc.Tool,
-			Timestamp: tc.Timestamp,
-		})
-	}
-
 	if res.Duration > 0 && obs.ElapsedMS == 0 {
 		obs.ElapsedMS = res.Duration.Milliseconds()
 	}
@@ -838,31 +863,8 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		obs.TokensOut = &out
 	}
 
-	allowSet := make(map[string]bool, len(a.AllowedTools))
-	for _, t := range a.AllowedTools {
-		allowSet[strings.ToLower(strings.TrimSpace(t))] = true
-	}
-	for _, tc := range res.ToolCalls {
-		name := strings.ToLower(strings.TrimSpace(tc.Tool))
-		if isForbiddenNetworkTool(name) {
-			obs.Critical = true
-			obs.CriticalReason = fmt.Sprintf("forbidden network tool %q", tc.Tool)
-			break
-		}
-		if a.Arm != "D" && isSilaToolName(name) {
-			obs.Critical = true
-			obs.CriticalReason = fmt.Sprintf("arm %s leaked sila tool %q", a.Arm, tc.Tool)
-			break
-		}
-		if len(allowSet) > 0 && !allowSet[name] {
-			obs.Critical = true
-			obs.CriticalReason = fmt.Sprintf("tool %q outside allowlist", tc.Tool)
-			break
-		}
-	}
-
-	// Keep process completion separate from blind adjudication, and mark
-	// unmeasured provider telemetry explicitly as status="unknown".
+	// Keep process completion separate from blind adjudication, mark errored
+	// (nonzero_exit) or unmeasured runs as status="unknown" per protocol.
 	switch {
 	case obs.Critical:
 		obs.Status = "rejected"
@@ -877,12 +879,8 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		obs.Error = fmt.Sprintf("elapsed %dms exceeded budget %dms", obs.ElapsedMS, timeBudget.Milliseconds())
 	case res.ExitCode != 0:
 		obs.ProcessStatus = "nonzero_exit"
+		obs.Status = "unknown"
 		obs.Error = res.Error
-		if res.Tokens.Measured {
-			obs.Status = "ok"
-		} else {
-			obs.Status = "unknown"
-		}
 	default:
 		obs.ProcessStatus = "completed"
 		if res.Tokens.Measured {
