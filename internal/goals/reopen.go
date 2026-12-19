@@ -192,7 +192,11 @@ func GetActiveReopen(rootDir, slug string) (*ReopenRecord, error) {
 	}
 	slug = filepath.Clean(slug)
 	rootDir = resolveGoalsRootDir(rootDir)
-	reopenPath := filepath.Join(rootDir, "goals", slug, "reopen.json")
+	return getActiveReopenInDir(filepath.Join(rootDir, "goals", slug))
+}
+
+func getActiveReopenInDir(goalDir string) (*ReopenRecord, error) {
+	reopenPath := filepath.Join(goalDir, "reopen.json")
 	if !fileExists(reopenPath) {
 		return nil, nil
 	}
