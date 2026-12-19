@@ -355,6 +355,26 @@ func reserveSpendAtomically(privDir, candidateSHA, caseID, arm string, callReser
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	if len(led.Entries) == 0 {
+		var legacy reservationLedger
+		if lerr := loadStrictJSON(filepath.Join(privDir, "reservations.json"), &legacy); lerr == nil {
+			if legacy.CandidateSHA != candidateSHA {
+				return 0, fmt.Errorf("reservations candidate_sha %s != %s", legacy.CandidateSHA, candidateSHA)
+			}
+			for _, e := range legacy.Entries {
+				if _, err := conn.ExecContext(ctx, `INSERT OR REPLACE INTO spend_reservations(case_id,arm,candidate_sha,reserved_usd) VALUES (?,?,?,?)`, e.CaseID, e.Arm, candidateSHA, e.ReservedUSD); err != nil {
+					return 0, err
+				}
+				if e.CaseID == caseID && e.Arm == arm {
+					existingIdx = len(led.Entries)
+				}
+				led.Entries = append(led.Entries, e)
+				led.TotalUSD += e.ReservedUSD
+			}
+		} else if !os.IsNotExist(lerr) {
+			return 0, fmt.Errorf("migrate reservations.json: %w", lerr)
+		}
+	}
 	delta := callReserve
 	if existingIdx >= 0 {
 		delta = callReserve - led.Entries[existingIdx].ReservedUSD

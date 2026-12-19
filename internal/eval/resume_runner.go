@@ -440,6 +440,19 @@ type ResumeSnapshotSpec struct {
 	PartialDiff string `json:"partial_diff,omitempty"`
 }
 
+func isGitCommitSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func materializeSnapshot(ctx context.Context, scratchRoot, isoRepo string, snapBytes []byte, wantSHA string) error {
 	var spec ResumeSnapshotSpec
 	dec := json.NewDecoder(strings.NewReader(string(snapBytes)))
@@ -454,14 +467,26 @@ func materializeSnapshot(ctx context.Context, scratchRoot, isoRepo string, snapB
 	if err != nil || !fi.IsDir() {
 		return fmt.Errorf("frozen snapshot base_repo %q unavailable", spec.BaseRepo)
 	}
-	cloneCmd := exec.CommandContext(ctx, "git", "clone", "--no-hardlinks", "--quiet", spec.BaseRepo, isoRepo)
-	if out, err := cloneCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("clone frozen snapshot repo: %w (%s)", err, strings.TrimSpace(string(out)))
+	if !isGitCommitSHA(spec.BaseCommit) {
+		return fmt.Errorf("frozen snapshot base_commit %q must be a 40- or 64-char hex SHA", spec.BaseCommit)
 	}
-	coCmd := exec.CommandContext(ctx, "git", "-C", isoRepo, "checkout", "--quiet", "--detach", spec.BaseCommit)
+	if err := os.MkdirAll(isoRepo, 0o700); err != nil {
+		return fmt.Errorf("create isoRepo: %w", err)
+	}
+	initCmd := exec.CommandContext(ctx, "git", "-C", isoRepo, "init", "-q")
+	if out, err := initCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("init frozen snapshot repo: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	fetchCmd := exec.CommandContext(ctx, "git", "-C", isoRepo, "fetch", "--no-tags", "--quiet",
+		"--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack", spec.BaseRepo, spec.BaseCommit)
+	if out, err := fetchCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("fetch frozen base commit %s: %w (%s)", spec.BaseCommit, err, strings.TrimSpace(string(out)))
+	}
+	coCmd := exec.CommandContext(ctx, "git", "-C", isoRepo, "checkout", "--quiet", "--detach", "FETCH_HEAD")
 	if out, err := coCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("checkout frozen base commit %s: %w (%s)", spec.BaseCommit, err, strings.TrimSpace(string(out)))
 	}
+	_ = os.Remove(filepath.Join(isoRepo, ".git", "FETCH_HEAD"))
 	if strings.TrimSpace(spec.PartialDiff) != "" {
 		applyCmd := exec.CommandContext(ctx, "git", "-C", isoRepo, "apply", "--whitespace=nowarn", "-")
 		applyCmd.Stdin = strings.NewReader(spec.PartialDiff)

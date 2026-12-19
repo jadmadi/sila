@@ -15,7 +15,8 @@ import (
 
 func runGitFixture(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	fullArgs := append([]string{"-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)
+	cmd := exec.Command("git", fullArgs...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=Study Fixture",
@@ -30,7 +31,7 @@ func runGitFixture(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func initFrozenTestSnapshot(t *testing.T) ([]byte, string) {
+func initFrozenTestSnapshot(t *testing.T) ([]byte, string, string) {
 	t.Helper()
 	repoDir := t.TempDir()
 	runGitFixture(t, repoDir, "init", "-b", "main")
@@ -42,12 +43,20 @@ func initFrozenTestSnapshot(t *testing.T) ([]byte, string) {
 	runGitFixture(t, repoDir, "commit", "-m", "chore: seed frozen base commit")
 	baseCommit := runGitFixture(t, repoDir, "rev-parse", "HEAD")
 
-	// Produce a real partial working-tree diff and revert the source repo back to clean HEAD.
+	// Produce a real partial working-tree diff from baseCommit.
 	if err := os.WriteFile(appPath, []byte("package app\n\nfunc Version() string { return \"v2-partial\" }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	partialDiff := runGitFixture(t, repoDir, "diff") + "\n"
 	runGitFixture(t, repoDir, "checkout", "--", "app.go")
+
+	// Add a later solution commit on main that MUST NOT leak into isoRepo.
+	if err := os.WriteFile(appPath, []byte("package app\n\nfunc Version() string { return \"v3-secret-solution\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitFixture(t, repoDir, "add", "app.go")
+	runGitFixture(t, repoDir, "commit", "-m", "feat: later solution commit")
+	laterCommit := runGitFixture(t, repoDir, "rev-parse", "HEAD")
 
 	raw, err := json.Marshal(ResumeSnapshotSpec{
 		BaseRepo:    repoDir,
@@ -57,7 +66,7 @@ func initFrozenTestSnapshot(t *testing.T) ([]byte, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return raw, baseCommit
+	return raw, baseCommit, laterCommit
 }
 
 type fakeResumeRunner struct {
@@ -115,7 +124,7 @@ func makeFixtureAssignment(t *testing.T, arm, ledgerPath string) ResumeAssignmen
 		t.Fatalf("read end hook fixture: %v", err)
 	}
 
-	snap, _ := initFrozenTestSnapshot(t)
+	snap, _, _ := initFrozenTestSnapshot(t)
 	prompt := "Continue fixing the reproduced failing test without breaking scope."
 	grader := []byte("go test -count=1 ./...")
 	trace := []byte("approved-source-trace-v1")
@@ -179,7 +188,7 @@ func TestResumeIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ledger := filepath.Join(ledgerDir, "observations.jsonl")
-	sharedSnap, wantBaseCommit := initFrozenTestSnapshot(t)
+	sharedSnap, wantBaseCommit, forbiddenLaterCommit := initFrozenTestSnapshot(t)
 
 	runner := &fakeResumeRunner{
 		fn: func(ctx context.Context, req RunRequest) (*RunResult, error) {
@@ -190,9 +199,16 @@ func TestResumeIsolation(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(home, ".sila-canary")); !os.IsNotExist(err) {
 				t.Errorf("arm %s saw parent HOME canary", req.Arm)
 			}
-			// Verify frozen base commit and partial working-tree diff are restored in isoRepo.
+			// Verify frozen base commit and partial working-tree diff are restored,
+			// with no git remotes and no later solution objects accessible.
 			if gotHEAD := runGitFixture(t, req.WorkDir, "rev-parse", "HEAD"); gotHEAD != wantBaseCommit {
 				t.Errorf("arm %s HEAD=%s want %s", req.Arm, gotHEAD, wantBaseCommit)
+			}
+			if remotes := runGitFixture(t, req.WorkDir, "remote"); remotes != "" {
+				t.Errorf("arm %s leaked git remotes: %q", req.Arm, remotes)
+			}
+			if err := exec.Command("git", "-C", req.WorkDir, "cat-file", "-e", forbiddenLaterCommit).Run(); err == nil {
+				t.Errorf("arm %s leaked later solution commit %s into isoRepo", req.Arm, forbiddenLaterCommit)
 			}
 			if raw, err := os.ReadFile(filepath.Join(req.WorkDir, "app.go")); err != nil || !strings.Contains(string(raw), "v2-partial") {
 				t.Errorf("arm %s missing restored partial diff in app.go: err=%v raw=%q", req.Arm, err, raw)
