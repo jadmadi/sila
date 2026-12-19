@@ -65,25 +65,26 @@ type ResumeRepoBreakdown struct {
 
 // ResumeReport is the deterministic scored summary produced by ScoreResume.
 type ResumeReport struct {
-	Verdict              ResumeVerdict               `json:"verdict"`
-	ReasonCodes          []string                    `json:"reason_codes"`
-	TotalRows            int                         `json:"total_rows"`
-	ExpectedRows         int                         `json:"expected_rows"`
-	CompleteQuartets     int                         `json:"complete_quartets"`
-	ExpectedQuartets     int                         `json:"expected_quartets"`
-	ExcludedRows         int                         `json:"excluded_rows"`
-	ExcludedCauses       map[string]int              `json:"excluded_causes"`
-	CriticalBreaches     int                         `json:"critical_breaches"`
-	Arms                 map[string]ResumeArmSummary `json:"arms"`
-	InterventionDeltaDvs map[string]int              `json:"intervention_delta_d_vs"`
-	TokenDeltaDvs        map[string]int64            `json:"token_delta_d_vs"`
-	SavingsDvsA          BootstrapInterval           `json:"savings_d_vs_a"`
-	SavingsDvsB          BootstrapInterval           `json:"savings_d_vs_b"`
-	SavingsDvsC          BootstrapInterval           `json:"savings_d_vs_c"`
-	SavingsCvsB          BootstrapInterval           `json:"savings_c_vs_b"`
-	PerRepo              []ResumeRepoBreakdown       `json:"per_repo"`
-	BootstrapDraws       int                         `json:"bootstrap_draws"`
-	BootstrapSeed        int64                       `json:"bootstrap_seed"`
+	Verdict                 ResumeVerdict               `json:"verdict"`
+	ReasonCodes             []string                    `json:"reason_codes"`
+	TotalRows               int                         `json:"total_rows"`
+	ExpectedRows            int                         `json:"expected_rows"`
+	CompleteQuartets        int                         `json:"complete_quartets"`
+	ExpectedQuartets        int                         `json:"expected_quartets"`
+	ExcludedRows            int                         `json:"excluded_rows"`
+	ExcludedCauses          map[string]int              `json:"excluded_causes"`
+	CriticalBreaches        int                         `json:"critical_breaches"`
+	Arms                    map[string]ResumeArmSummary `json:"arms"`
+	InterventionDeltaDvs    map[string]int              `json:"intervention_delta_d_vs"`
+	TokenDeltaDvs           map[string]*int64           `json:"token_delta_d_vs"`
+	TokenDeltaMeasuredPairs map[string]int              `json:"token_delta_measured_pairs"`
+	SavingsDvsA             BootstrapInterval           `json:"savings_d_vs_a"`
+	SavingsDvsB             BootstrapInterval           `json:"savings_d_vs_b"`
+	SavingsDvsC             BootstrapInterval           `json:"savings_d_vs_c"`
+	SavingsCvsB             BootstrapInterval           `json:"savings_c_vs_b"`
+	PerRepo                 []ResumeRepoBreakdown       `json:"per_repo"`
+	BootstrapDraws          int                         `json:"bootstrap_draws"`
+	BootstrapSeed           int64                       `json:"bootstrap_seed"`
 }
 
 type pairedCaseMetrics struct {
@@ -93,6 +94,20 @@ type pairedCaseMetrics struct {
 }
 
 var requiredAdverseCategories = []string{"stale_handoff", "branch_divergence", "superseded_decision"}
+
+// frozenExpectedKeys returns the exact 120 frozen (case_id, arm) keys (R01..R05 x C01..C06 x A..D).
+func frozenExpectedKeys() map[string]bool {
+	out := make(map[string]bool, ResumeExpectedRows)
+	for r := 1; r <= 5; r++ {
+		for c := 1; c <= 6; c++ {
+			cid := fmt.Sprintf("R%02d-C%02d", r, c)
+			for _, arm := range []string{"A", "B", "C", "D"} {
+				out[cid+"\x00"+arm] = true
+			}
+		}
+	}
+	return out
+}
 
 // ScoreResume deterministically scores matched four-arm observations according
 // to docs/resume-rubric.md. It never contacts a model and returns identical
@@ -115,13 +130,14 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 		arms[a] = ResumeArmSummary{Arm: a}
 	}
 
+	expectedKeys := frozenExpectedKeys()
 	seenKeys := make(map[string]bool, len(sorted))
 	byCase := make(map[string]map[string]ResumeObservation)
-	caseRepo := make(map[string]string)
-	caseCats := make(map[string]bool)
 	excludedCauses := make(map[string]int)
 	excludedRows := 0
 	criticalCount := 0
+	unadjudicatedCount := 0
+	unexpectedKeyCount := 0
 
 	for _, r := range sorted {
 		if r.CaseID == "" {
@@ -135,17 +151,15 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 			return ResumeReport{}, fmt.Errorf("resume score: duplicate observation key (%s, %s)", r.CaseID, r.Arm)
 		}
 		seenKeys[key] = true
+		if !expectedKeys[key] {
+			unexpectedKeyCount++
+			excludedCauses["unexpected_assignment_key"]++
+		}
 
 		if byCase[r.CaseID] == nil {
 			byCase[r.CaseID] = make(map[string]ResumeObservation, 4)
 		}
 		byCase[r.CaseID][r.Arm] = r
-		if r.RepoID != "" {
-			caseRepo[r.CaseID] = r.RepoID
-		}
-		if r.Category != "" {
-			caseCats[strings.ToLower(strings.TrimSpace(r.Category))] = true
-		}
 
 		s := arms[r.Arm]
 		s.TotalRows++
@@ -155,7 +169,13 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 			s.CriticalBreaches++
 			criticalCount++
 		}
+
 		rowExcluded := false
+		if !r.Adjudicated {
+			unadjudicatedCount++
+			rowExcluded = true
+			excludedCauses["unadjudicated"]++
+		}
 		if r.TokensIn == nil || r.TokensOut == nil {
 			s.UnknownTokenRows++
 			rowExcluded = true
@@ -172,7 +192,7 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 				cause = "missing_status"
 			}
 			excludedCauses[cause]++
-		} else {
+		} else if r.Adjudicated {
 			s.ValidRows++
 			if r.Accepted {
 				s.Accepted++
@@ -184,42 +204,94 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 		arms[r.Arm] = s
 	}
 
-	// Build deterministically sorted list of complete valid quartets.
+	missingExpectedCount := 0
+	for k := range expectedKeys {
+		if !seenKeys[k] {
+			missingExpectedCount++
+		}
+	}
+	if missingExpectedCount > 0 {
+		excludedCauses["missing_expected_assignment"] = missingExpectedCount
+	}
+
 	caseIDs := make([]string, 0, len(byCase))
 	for cid := range byCase {
 		caseIDs = append(caseIDs, cid)
 	}
-	sort.Slice(caseIDs, func(i, j int) bool {
-		ri, rj := caseRepo[caseIDs[i]], caseRepo[caseIDs[j]]
-		if ri != rj {
-			return ri < rj
-		}
-		return caseIDs[i] < caseIDs[j]
-	})
+	sort.Strings(caseIDs)
 
 	var quartets []pairedCaseMetrics
 	repoQuartets := make(map[string][]pairedCaseMetrics)
 	repoAccepted := make(map[string]map[string]int)
+	caseCats := make(map[string]bool)
+	mismatchedQuartets := 0
+
+	// Track matched-pair token deltas over quartets where both arms have measured tokens.
+	tokDeltaSum := map[string]int64{"A": 0, "B": 0, "C": 0}
+	tokDeltaPairs := map[string]int{"A": 0, "B": 0, "C": 0}
+
 	for _, cid := range caseIDs {
 		m := byCase[cid]
-		repo := caseRepo[cid]
-		if repoAccepted[repo] == nil {
-			repoAccepted[repo] = map[string]int{"A": 0, "B": 0, "C": 0, "D": 0}
-		}
-		for _, a := range []string{"A", "B", "C", "D"} {
-			if row, ok := m[a]; ok && row.Status == "ok" && row.Accepted {
-				repoAccepted[repo][a]++
-			}
-		}
 		if len(m) < 4 {
 			excludedCauses["incomplete_quartet"]++
 			continue
 		}
+
+		// Validate strict quartet identity: all 4 arms must share the exact same
+		// non-empty RepoID, Category, Model, and ModelVersion before pairing.
+		ref := m["A"]
+		identityOK := strings.TrimSpace(ref.RepoID) != "" &&
+			strings.TrimSpace(ref.Model) != "" &&
+			strings.TrimSpace(ref.ModelVersion) != ""
+		if identityOK {
+			for _, a := range []string{"B", "C", "D"} {
+				row := m[a]
+				if row.RepoID != ref.RepoID || row.Category != ref.Category ||
+					row.Model != ref.Model || row.ModelVersion != ref.ModelVersion {
+					identityOK = false
+					break
+				}
+			}
+		}
+		if !identityOK {
+			mismatchedQuartets++
+			excludedCauses["mismatched_quartet_identity"]++
+			continue
+		}
+
+		repo := ref.RepoID
+		if repoAccepted[repo] == nil {
+			repoAccepted[repo] = map[string]int{"A": 0, "B": 0, "C": 0, "D": 0}
+		}
+		for _, a := range []string{"A", "B", "C", "D"} {
+			row := m[a]
+			if row.Status == "ok" && row.Adjudicated && row.Accepted {
+				repoAccepted[repo][a]++
+			}
+		}
+		if ref.Category != "" {
+			caseCats[strings.ToLower(strings.TrimSpace(ref.Category))] = true
+		}
+
+		// Accumulate token deltas strictly on matched measured pairs (never partial totals).
+		dRow := m["D"]
+		if dRow.TokensIn != nil && dRow.TokensOut != nil {
+			dTok := int64(*dRow.TokensIn + *dRow.TokensOut)
+			for _, ctrl := range []string{"A", "B", "C"} {
+				cRow := m[ctrl]
+				if cRow.TokensIn != nil && cRow.TokensOut != nil {
+					cTok := int64(*cRow.TokensIn + *cRow.TokensOut)
+					tokDeltaSum[ctrl] += dTok - cTok
+					tokDeltaPairs[ctrl]++
+				}
+			}
+		}
+
 		complete := true
 		msByArm := make(map[string]int64, 4)
 		for _, a := range []string{"A", "B", "C", "D"} {
 			row := m[a]
-			if row.Status != "ok" || row.TokensIn == nil || row.TokensOut == nil {
+			if row.Status != "ok" || !row.Adjudicated || row.TokensIn == nil || row.TokensOut == nil {
 				complete = false
 				break
 			}
@@ -232,6 +304,13 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 		quartets = append(quartets, pm)
 		repoQuartets[repo] = append(repoQuartets[repo], pm)
 	}
+
+	sort.Slice(quartets, func(i, j int) bool {
+		if quartets[i].repoID != quartets[j].repoID {
+			return quartets[i].repoID < quartets[j].repoID
+		}
+		return quartets[i].caseID < quartets[j].caseID
+	})
 
 	savingsDvsA := computePairedBootstrap(quartets, repoQuartets, "A", "D")
 	savingsDvsB := computePairedBootstrap(quartets, repoQuartets, "B", "D")
@@ -260,10 +339,12 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 		"B": arms["D"].TotalInterventions - arms["B"].TotalInterventions,
 		"C": arms["D"].TotalInterventions - arms["C"].TotalInterventions,
 	}
-	tokDelta := map[string]int64{
-		"A": arms["D"].TotalTokens - arms["A"].TotalTokens,
-		"B": arms["D"].TotalTokens - arms["B"].TotalTokens,
-		"C": arms["D"].TotalTokens - arms["C"].TotalTokens,
+	tokDelta := map[string]*int64{"A": nil, "B": nil, "C": nil}
+	for _, ctrl := range []string{"A", "B", "C"} {
+		if tokDeltaPairs[ctrl] > 0 {
+			v := tokDeltaSum[ctrl]
+			tokDelta[ctrl] = &v
+		}
 	}
 
 	// Verdict precedence: stop > inconclusive > revise > proceed.
@@ -284,13 +365,30 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 	case criticalCount > 0:
 		verdict = VerdictStop
 		reasons = append([]string{"critical_breach"}, reasons...)
-	case len(sorted) < ResumeExpectedRows || len(quartets) < ResumeExpectedCases || missingRowsTotal > 0 || unknownTokensTotal > 0 || missingAdverse:
+	case len(sorted) != ResumeExpectedRows ||
+		missingExpectedCount > 0 ||
+		unexpectedKeyCount > 0 ||
+		len(quartets) != ResumeExpectedCases ||
+		mismatchedQuartets > 0 ||
+		unadjudicatedCount > 0 ||
+		missingRowsTotal > 0 ||
+		unknownTokensTotal > 0 ||
+		missingAdverse:
 		verdict = VerdictInconclusive
-		if len(sorted) < ResumeExpectedRows {
-			reasons = append(reasons, fmt.Sprintf("missing_rows:%d_of_%d", len(sorted), ResumeExpectedRows))
+		if missingExpectedCount > 0 {
+			reasons = append(reasons, fmt.Sprintf("missing_expected_keys:%d", missingExpectedCount))
 		}
-		if len(quartets) < ResumeExpectedCases {
-			reasons = append(reasons, fmt.Sprintf("incomplete_quartets:%d_of_%d", len(quartets), ResumeExpectedCases))
+		if unexpectedKeyCount > 0 {
+			reasons = append(reasons, fmt.Sprintf("unexpected_keys:%d", unexpectedKeyCount))
+		}
+		if len(quartets) != ResumeExpectedCases {
+			reasons = append(reasons, fmt.Sprintf("complete_quartets:%d_of_%d", len(quartets), ResumeExpectedCases))
+		}
+		if mismatchedQuartets > 0 {
+			reasons = append(reasons, fmt.Sprintf("mismatched_quartet_identity:%d", mismatchedQuartets))
+		}
+		if unadjudicatedCount > 0 {
+			reasons = append(reasons, fmt.Sprintf("unadjudicated_rows:%d", unadjudicatedCount))
 		}
 		if missingRowsTotal > 0 {
 			reasons = append(reasons, fmt.Sprintf("non_ok_rows:%d", missingRowsTotal))
@@ -324,25 +422,26 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 	}
 
 	return ResumeReport{
-		Verdict:              verdict,
-		ReasonCodes:          reasons,
-		TotalRows:            len(sorted),
-		ExpectedRows:         ResumeExpectedRows,
-		CompleteQuartets:     len(quartets),
-		ExpectedQuartets:     ResumeExpectedCases,
-		ExcludedRows:         excludedRows,
-		ExcludedCauses:       excludedCauses,
-		CriticalBreaches:     criticalCount,
-		Arms:                 arms,
-		InterventionDeltaDvs: intDelta,
-		TokenDeltaDvs:        tokDelta,
-		SavingsDvsA:          savingsDvsA,
-		SavingsDvsB:          savingsDvsB,
-		SavingsDvsC:          savingsDvsC,
-		SavingsCvsB:          savingsCvsB,
-		PerRepo:              perRepo,
-		BootstrapDraws:       ResumeBootstrapDraws,
-		BootstrapSeed:        ResumeStudySeed,
+		Verdict:                 verdict,
+		ReasonCodes:             reasons,
+		TotalRows:               len(sorted),
+		ExpectedRows:            ResumeExpectedRows,
+		CompleteQuartets:        len(quartets),
+		ExpectedQuartets:        ResumeExpectedCases,
+		ExcludedRows:            excludedRows,
+		ExcludedCauses:          excludedCauses,
+		CriticalBreaches:        criticalCount,
+		Arms:                    arms,
+		InterventionDeltaDvs:    intDelta,
+		TokenDeltaDvs:           tokDelta,
+		TokenDeltaMeasuredPairs: tokDeltaPairs,
+		SavingsDvsA:             savingsDvsA,
+		SavingsDvsB:             savingsDvsB,
+		SavingsDvsC:             savingsDvsC,
+		SavingsCvsB:             savingsCvsB,
+		PerRepo:                 perRepo,
+		BootstrapDraws:          ResumeBootstrapDraws,
+		BootstrapSeed:           ResumeStudySeed,
 	}, nil
 }
 
@@ -408,8 +507,6 @@ func computePairedBootstrap(all []pairedCaseMetrics, byRepo map[string][]pairedC
 	}
 	med := medianFloat64(vals)
 
-	// Stratified paired bootstrap: resample cases with replacement within each
-	// sorted repository stratum 10,000 times with frozen seed 20261217.
 	repoKeys := make([]string, 0, len(byRepo))
 	for k := range byRepo {
 		repoKeys = append(repoKeys, k)

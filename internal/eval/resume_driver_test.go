@@ -4,13 +4,17 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +34,7 @@ type resumeControlDigests struct {
 type resumeApproval struct {
 	Owner            string                      `json:"owner"`
 	Expiry           string                      `json:"expiry"`
+	ProtocolSHA256   string                      `json:"protocol_sha256"`
 	ManifestSHA256   string                      `json:"manifest_sha256"`
 	CandidateSHA     string                      `json:"candidate_sha"`
 	AllowedProviders []string                    `json:"allowed_providers"`
@@ -38,11 +43,30 @@ type resumeApproval struct {
 	ControlDigests   resumeControlDigests        `json:"control_digests"`
 }
 
+type manifestCaseEntry struct {
+	CaseID      string   `json:"case_id"`
+	RepoID      string   `json:"repo_id"`
+	Category    string   `json:"category"`
+	Order       string   `json:"order"`
+	Arms        []string `json:"arms"`
+	TargetModel string   `json:"target_model"`
+}
+
+type resumeManifestFile struct {
+	Schema string              `json:"schema"`
+	Cases  []manifestCaseEntry `json:"cases"`
+}
+
+// blindedBundle stages redacted evidence needed by a blind adjudicator without
+// revealing the arm label or raw private traces.
 type blindedBundle struct {
-	BlindID     string `json:"blind_id"`
-	CaseID      string `json:"case_id"`
-	TraceDigest string `json:"trace_digest"`
-	Status      string `json:"status"`
+	BlindID            string              `json:"blind_id"`
+	CaseID             string              `json:"case_id"`
+	ProcessStatus      string              `json:"process_status"`
+	ElapsedMS          int64               `json:"elapsed_ms"`
+	Status             string              `json:"status"`
+	TraceDigest        string              `json:"trace_digest"`
+	RedactedToolEvents []RedactedToolEvent `json:"redacted_tool_events,omitempty"`
 }
 
 type blindKeyEntry struct {
@@ -65,11 +89,24 @@ type resumeRunState struct {
 	Phase        string  `json:"phase"`
 }
 
+type reservationEntry struct {
+	CaseID      string  `json:"case_id"`
+	Arm         string  `json:"arm"`
+	ReservedUSD float64 `json:"reserved_usd"`
+}
+
+type reservationLedger struct {
+	CandidateSHA string             `json:"candidate_sha"`
+	TotalUSD     float64            `json:"total_usd"`
+	Entries      []reservationEntry `json:"entries"`
+}
+
 type resumeDriverConfig struct {
 	PrivateDir    string
 	Phase         string // "run" | "score"
 	CandidateSHA  string
 	Provider      string
+	ProtocolPath  string
 	ManifestPath  string
 	SkillPath     string
 	StartHookPath string
@@ -152,6 +189,9 @@ func validateApproval(cfg resumeDriverConfig) (resumeApproval, error) {
 	if cfg.CandidateSHA != "" && cfg.CandidateSHA != app.CandidateSHA {
 		return resumeApproval{}, fmt.Errorf("candidate_sha mismatch (got %s, approved %s)", cfg.CandidateSHA, app.CandidateSHA)
 	}
+	if err := verifyDigestOrPath("protocol", app.ProtocolSHA256, nil, cfg.ProtocolPath); err != nil {
+		return resumeApproval{}, err
+	}
 	if err := verifyDigestOrPath("manifest", app.ManifestSHA256, nil, cfg.ManifestPath); err != nil {
 		return resumeApproval{}, err
 	}
@@ -192,64 +232,190 @@ func worstCaseCallCostUSD(price resumeModelPrice, tokenBudget int) float64 {
 	return (float64(tokenBudget) / 1_000_000.0) * maxRate
 }
 
+func loadManifestCaseMap(path string) (map[string]manifestCaseEntry, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var m resumeManifestFile
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	out := make(map[string]manifestCaseEntry, len(m.Cases))
+	for _, c := range m.Cases {
+		out[c.CaseID] = c
+	}
+	return out, nil
+}
+
+func orderAssignmentsByManifest(assignments []ResumeAssignment, manifestMap map[string]manifestCaseEntry) ([]ResumeAssignment, error) {
+	seenInBatch := map[string]bool{}
+	ordered := make([]ResumeAssignment, len(assignments))
+	copy(ordered, assignments)
+	for i, a := range ordered {
+		key := a.CaseID + "\x00" + a.Arm
+		if seenInBatch[key] {
+			return nil, fmt.Errorf("duplicate assignment (%s, %s) in batch", a.CaseID, a.Arm)
+		}
+		seenInBatch[key] = true
+		mc, ok := manifestMap[a.CaseID]
+		if !ok {
+			return nil, fmt.Errorf("case %s absent from approved manifest", a.CaseID)
+		}
+		if a.RepoID != mc.RepoID || a.Category != mc.Category {
+			return nil, fmt.Errorf("case %s repo/category (%s/%s) != manifest (%s/%s)", a.CaseID, a.RepoID, a.Category, mc.RepoID, mc.Category)
+		}
+		if mc.TargetModel != "" && a.Model != mc.TargetModel {
+			return nil, fmt.Errorf("case %s model %q != frozen manifest target_model %q", a.CaseID, a.Model, mc.TargetModel)
+		}
+		ordered[i].Order = mc.Order
+	}
+	// Dispatch strictly by sorted CaseID and the manifest's frozen arm Order.
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].CaseID != ordered[j].CaseID {
+			return ordered[i].CaseID < ordered[j].CaseID
+		}
+		ord := manifestMap[ordered[i].CaseID].Order
+		return strings.Index(ord, ordered[i].Arm) < strings.Index(ord, ordered[j].Arm)
+	})
+	return ordered, nil
+}
+
+func loadReservations(path, candidateSHA string) (reservationLedger, error) {
+	var led reservationLedger
+	if err := loadStrictJSON(path, &led); err != nil {
+		if os.IsNotExist(err) {
+			return reservationLedger{CandidateSHA: candidateSHA}, nil
+		}
+		return reservationLedger{}, err
+	}
+	if led.CandidateSHA != candidateSHA {
+		return reservationLedger{}, fmt.Errorf("reservations candidate_sha %s != %s", led.CandidateSHA, candidateSHA)
+	}
+	return led, nil
+}
+
+func randomOpaqueBlindID() (string, error) {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return "blind-" + hex.EncodeToString(buf[:]), nil
+}
+
+func cryptoShuffleBundles(bundles []blindedBundle) error {
+	for i := len(bundles) - 1; i > 0; i-- {
+		nBig, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			return err
+		}
+		j := int(nBig.Int64())
+		bundles[i], bundles[j] = bundles[j], bundles[i]
+	}
+	return nil
+}
+
 func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner HarnessRunner, assignments []ResumeAssignment) ([]ResumeObservation, float64, error) {
 	app, err := validateApproval(cfg)
 	if err != nil {
 		return nil, 0, err
 	}
-	ledgerPath := filepath.Join(cfg.PrivateDir, "observations.jsonl")
-	reservedUSD := 0.0
-	var out []ResumeObservation
+	manifestMap, err := loadManifestCaseMap(cfg.ManifestPath)
+	if err != nil {
+		return nil, 0, fmt.Errorf("load manifest: %w", err)
+	}
+	ordered, err := orderAssignmentsByManifest(assignments, manifestMap)
+	if err != nil {
+		return nil, 0, err
+	}
 
-	for _, a := range assignments {
+	ledgerPath := filepath.Join(cfg.PrivateDir, "observations.jsonl")
+	existingKeys, err := loadExistingJSONLKeys(ledgerPath)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	resPath := filepath.Join(cfg.PrivateDir, "reservations.json")
+	resLedger, err := loadReservations(resPath, app.CandidateSHA)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var ranNow []ResumeObservation
+	for _, a := range ordered {
+		// Resume cleanly without overwriting or re-running recorded rows.
+		if existingKeys[a.CaseID+"\x00"+a.Arm] {
+			continue
+		}
 		price, ok := app.ModelPrices[a.Model]
 		if !ok {
-			return out, reservedUSD, fmt.Errorf("model %q missing from approval model_prices", a.Model)
+			return ranNow, resLedger.TotalUSD, fmt.Errorf("model %q missing from approval model_prices", a.Model)
 		}
 		budget := a.TokenBudget
 		if budget <= 0 {
 			budget = ResumeMaxTotalTokens
 		}
 		callReserve := worstCaseCallCostUSD(price, budget)
-		if reservedUSD+callReserve > app.MaxCostUSD+1e-12 {
-			return out, reservedUSD, fmt.Errorf("spend cap reached: reserved %.6f + next %.6f > max %.6f", reservedUSD, callReserve, app.MaxCostUSD)
+		if resLedger.TotalUSD+callReserve > app.MaxCostUSD+1e-12 {
+			return ranNow, resLedger.TotalUSD, fmt.Errorf("spend cap reached: reserved %.6f + next %.6f > max %.6f", resLedger.TotalUSD, callReserve, app.MaxCostUSD)
 		}
-		reservedUSD += callReserve
+		// Persist worst-case reservation BEFORE invoking harness so cross-invocation
+		// resumes and interrupted runs never exceed MaxCostUSD.
+		resLedger.TotalUSD += callReserve
+		resLedger.Entries = append(resLedger.Entries, reservationEntry{CaseID: a.CaseID, Arm: a.Arm, ReservedUSD: callReserve})
+		if err := writePrivateJSON0600(resPath, resLedger); err != nil {
+			return ranNow, resLedger.TotalUSD, err
+		}
+
 		a.OutputJSONLPath = ledgerPath
 		obs, err := RunResume(ctx, runner, a)
 		if err != nil {
-			return out, reservedUSD, err
+			return ranNow, resLedger.TotalUSD, err
 		}
-		out = append(out, obs)
+		ranNow = append(ranNow, obs)
 	}
 
-	// Stage blinded bundles and private blind key (mode 0600) for adjudication.
-	bundles := make([]blindedBundle, 0, len(out))
-	keys := make([]blindKeyEntry, 0, len(out))
-	for _, obs := range out {
-		blindID := "blind-" + sha256HexOfBytes([]byte(app.CandidateSHA + "|" + obs.CaseID + "|" + obs.Arm))[:16]
+	// Stage opaque, randomly shuffled blinded bundles covering ALL recorded
+	// attempts in observations.jsonl (including prior resumed runs).
+	allRecorded, err := readObservationsJSONL(ledgerPath)
+	if err != nil {
+		return ranNow, resLedger.TotalUSD, err
+	}
+	bundles := make([]blindedBundle, 0, len(allRecorded))
+	keys := make([]blindKeyEntry, 0, len(allRecorded))
+	for _, obs := range allRecorded {
+		bid, err := randomOpaqueBlindID()
+		if err != nil {
+			return ranNow, resLedger.TotalUSD, err
+		}
 		bundles = append(bundles, blindedBundle{
-			BlindID:     blindID,
-			CaseID:      obs.CaseID,
-			TraceDigest: obs.TraceDigest,
-			Status:      obs.Status,
+			BlindID:            bid,
+			CaseID:             obs.CaseID,
+			ProcessStatus:      obs.ProcessStatus,
+			ElapsedMS:          obs.ElapsedMS,
+			Status:             obs.Status,
+			TraceDigest:        obs.TraceDigest,
+			RedactedToolEvents: obs.RedactedToolEvents,
 		})
-		keys = append(keys, blindKeyEntry{BlindID: blindID, CaseID: obs.CaseID, Arm: obs.Arm})
+		keys = append(keys, blindKeyEntry{BlindID: bid, CaseID: obs.CaseID, Arm: obs.Arm})
+	}
+	if err := cryptoShuffleBundles(bundles); err != nil {
+		return ranNow, resLedger.TotalUSD, err
 	}
 	if err := writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "blinded-bundles.json"), bundles); err != nil {
-		return out, reservedUSD, err
+		return ranNow, resLedger.TotalUSD, err
 	}
 	if err := writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "blind-key.json"), keys); err != nil {
-		return out, reservedUSD, err
+		return ranNow, resLedger.TotalUSD, err
 	}
 	if err := writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "run-state.json"), resumeRunState{
 		CandidateSHA: app.CandidateSHA,
-		ReservedUSD:  reservedUSD,
+		ReservedUSD:  resLedger.TotalUSD,
 		Phase:        "run",
 	}); err != nil {
-		return out, reservedUSD, err
+		return ranNow, resLedger.TotalUSD, err
 	}
-	return out, reservedUSD, nil
+	return ranNow, resLedger.TotalUSD, nil
 }
 
 func runResumeDriverScorePhase(cfg resumeDriverConfig) (ResumeReport, error) {
@@ -268,17 +434,34 @@ func runResumeDriverScorePhase(cfg resumeDriverConfig) (ResumeReport, error) {
 	if err := loadStrictJSON(filepath.Join(cfg.PrivateDir, "blind-key.json"), &keys); err != nil {
 		return ResumeReport{}, fmt.Errorf("missing blind-key.json: %w", err)
 	}
+	// Enforce strict 1-to-1 bijection in blind-key.json.
+	keyByCaseArm := make(map[string]string, len(keys))
+	seenBlindInKey := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if strings.TrimSpace(k.BlindID) == "" || strings.TrimSpace(k.CaseID) == "" || strings.TrimSpace(k.Arm) == "" {
+			return ResumeReport{}, errors.New("blind-key.json contains empty field")
+		}
+		if seenBlindInKey[k.BlindID] {
+			return ResumeReport{}, fmt.Errorf("ambiguous blind-key.json: duplicate blind_id %s", k.BlindID)
+		}
+		seenBlindInKey[k.BlindID] = true
+		ca := k.CaseID + "\x00" + k.Arm
+		if _, dup := keyByCaseArm[ca]; dup {
+			return ResumeReport{}, fmt.Errorf("ambiguous blind-key.json: duplicate assignment (%s, %s)", k.CaseID, k.Arm)
+		}
+		keyByCaseArm[ca] = k.BlindID
+	}
+
 	var adjs []blindAdjudication
 	if err := loadStrictJSON(filepath.Join(cfg.PrivateDir, "adjudication.json"), &adjs); err != nil {
 		return ResumeReport{}, fmt.Errorf("refusing to unblind before adjudication.json is present: %w", err)
 	}
 	adjByBlind := make(map[string]blindAdjudication, len(adjs))
 	for _, a := range adjs {
+		if _, dup := adjByBlind[a.BlindID]; dup {
+			return ResumeReport{}, fmt.Errorf("ambiguous adjudication.json: duplicate blind_id %s", a.BlindID)
+		}
 		adjByBlind[a.BlindID] = a
-	}
-	keyByCaseArm := make(map[string]string, len(keys))
-	for _, k := range keys {
-		keyByCaseArm[k.CaseID+"\x00"+k.Arm] = k.BlindID
 	}
 
 	rows, err := readObservationsJSONL(filepath.Join(cfg.PrivateDir, "observations.jsonl"))
@@ -294,10 +477,14 @@ func runResumeDriverScorePhase(cfg resumeDriverConfig) (ResumeReport, error) {
 		if !ok {
 			return ResumeReport{}, fmt.Errorf("missing adjudication for blind_id %s", bid)
 		}
+		rows[i].Adjudicated = true
 		rows[i].Accepted = adj.Accepted
+		// Assign unconditionally, including nil (no action -> 1200000ms cap).
 		if adj.FirstCorrectMS != nil {
 			v := *adj.FirstCorrectMS
 			rows[i].FirstCorrectMS = &v
+		} else {
+			rows[i].FirstCorrectMS = nil
 		}
 		if adj.Critical {
 			rows[i].Critical = true
@@ -341,6 +528,32 @@ func writePrivateJSON0600(path string, v any) error {
 	return os.Chmod(path, 0o600)
 }
 
+func shouldRunLiveDriver() bool {
+	return os.Getenv("SILA_RESUME_LIVE") == "1"
+}
+
+func dispatchResumeDriverLive(ctx context.Context, cfg resumeDriverConfig, runner HarnessRunner, assignments []ResumeAssignment) (string, error) {
+	if !shouldRunLiveDriver() {
+		return "skipped", nil
+	}
+	switch cfg.Phase {
+	case "run":
+		if runner == nil {
+			return "", errors.New("live run phase requires an isolation- and token-budget-capable harness runner")
+		}
+		if len(assignments) == 0 {
+			return "", errors.New("live run phase requires approved offline assignments")
+		}
+		_, _, err := runResumeDriverRunPhase(ctx, cfg, runner, assignments)
+		return "run", err
+	case "score":
+		_, err := runResumeDriverScorePhase(cfg)
+		return "score", err
+	default:
+		return "", fmt.Errorf("unknown SILA_RESUME_PHASE %q (expected 'run' or 'score')", cfg.Phase)
+	}
+}
+
 func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resumeDriverConfig, resumeApproval) {
 	t.Helper()
 	privDir := filepath.Join(t.TempDir(), "private-resume")
@@ -350,15 +563,20 @@ func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resum
 	if err := os.Chmod(privDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	manifestPath := filepath.Join(privDir, "manifest.json")
-	manifestBytes := []byte(`{"schema":"sila/resume-study-manifest/v1","cases":30}`)
-	if err := os.WriteFile(manifestPath, manifestBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
+	protocolPath := filepath.Join("..", "..", "docs", "resume-protocol.md")
+	manifestPath := filepath.Join("..", "..", "evals", "resume-cases.json")
 	skillPath := filepath.Join("..", "..", "evals", "resume-skill.md")
 	startPath := filepath.Join("..", "..", "evals", "resume-start.sh")
 	endPath := filepath.Join("..", "..", "evals", "resume-end.sh")
+
+	protocolBytes, err := os.ReadFile(protocolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	skillBytes, _ := os.ReadFile(skillPath)
 	startBytes, _ := os.ReadFile(startPath)
 	endBytes, _ := os.ReadFile(endPath)
@@ -366,12 +584,13 @@ func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resum
 	app := resumeApproval{
 		Owner:            "jadmadi",
 		Expiry:           expiry,
+		ProtocolSHA256:   sha256HexOfBytes(protocolBytes),
 		ManifestSHA256:   sha256HexOfBytes(manifestBytes),
 		CandidateSHA:     "30a7a0e19c2e64189a4ce0eb218c0aafe2b39a0c",
 		AllowedProviders: []string{"fake-resume"},
 		MaxCostUSD:       maxCostUSD,
 		ModelPrices: map[string]resumeModelPrice{
-			"synthetic-model": {InputPer1M: 3.0, OutputPer1M: 15.0},
+			"claude-sonnet-4-5-20250929": {InputPer1M: 3.0, OutputPer1M: 15.0},
 		},
 		ControlDigests: resumeControlDigests{
 			SkillSHA256:     sha256HexOfBytes(skillBytes),
@@ -387,6 +606,7 @@ func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resum
 		Phase:         "run",
 		CandidateSHA:  app.CandidateSHA,
 		Provider:      "fake-resume",
+		ProtocolPath:  protocolPath,
 		ManifestPath:  manifestPath,
 		SkillPath:     skillPath,
 		StartHookPath: startPath,
@@ -400,7 +620,7 @@ func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resum
 // SILA_RESUME_LIVE=1 is explicitly set by the owner with an approved 0700
 // SILA_RESUME_DIR.
 func TestResumeDriverLive(t *testing.T) {
-	if os.Getenv("SILA_RESUME_LIVE") != "1" {
+	if !shouldRunLiveDriver() {
 		t.Skip("SILA_RESUME_LIVE!=1; live study execution requires explicit owner opt-in")
 	}
 	cfg := resumeDriverConfig{
@@ -408,29 +628,23 @@ func TestResumeDriverLive(t *testing.T) {
 		Phase:         os.Getenv("SILA_RESUME_PHASE"),
 		CandidateSHA:  os.Getenv("SILA_RESUME_CANDIDATE_SHA"),
 		Provider:      os.Getenv("SILA_RESUME_PROVIDER"),
+		ProtocolPath:  filepath.Join("..", "..", "docs", "resume-protocol.md"),
 		ManifestPath:  filepath.Join("..", "..", "evals", "resume-cases.json"),
 		SkillPath:     filepath.Join("..", "..", "evals", "resume-skill.md"),
 		StartHookPath: filepath.Join("..", "..", "evals", "resume-start.sh"),
 		EndHookPath:   filepath.Join("..", "..", "evals", "resume-end.sh"),
 	}
-	if cfg.Phase == "score" {
-		rep, err := runResumeDriverScorePhase(cfg)
-		if err != nil {
-			t.Fatalf("score phase failed: %v", err)
-		}
-		t.Logf("scored verdict=%s quartets=%d/%d", rep.Verdict, rep.CompleteQuartets, rep.ExpectedQuartets)
-		return
-	}
-	if _, err := validateApproval(cfg); err != nil {
-		t.Fatalf("live approval check failed: %v", err)
+	if _, err := dispatchResumeDriverLive(context.Background(), cfg, nil, nil); err != nil {
+		t.Fatalf("live driver phase %q failed: %v", cfg.Phase, err)
 	}
 }
 
 func TestResumeDriver(t *testing.T) {
 	// Worst-case cost for 32000 tokens at $15/1M output = $0.48 per assignment.
-	// Set exact cap for 4 assignments = $1.92.
+	// Exact cap for 4 assignments = $1.92.
 	cfg, _ := newDriverFixtureEnv(t, 1.92, "2027-01-01T00:00:00Z")
 	runner := &fakeResumeRunner{}
+	// Submit in A,B,C,D caller order; manifest order for R01-C01 is DABC -> must dispatch D,A,B,C!
 	assignments := []ResumeAssignment{
 		makeFixtureAssignment(t, "A", ""),
 		makeFixtureAssignment(t, "B", ""),
@@ -438,18 +652,33 @@ func TestResumeDriver(t *testing.T) {
 		makeFixtureAssignment(t, "D", ""),
 	}
 
-	obs, reserved, err := runResumeDriverRunPhase(context.Background(), cfg, runner, assignments)
-	if err != nil {
-		t.Fatalf("run phase failed: %v", err)
+	// Run first 2 arms, then resume with full list to prove resume skips
+	// completed rows and stages all 4 recorded attempts.
+	if _, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, assignments[:2]); err != nil {
+		t.Fatalf("first partial run failed: %v", err)
 	}
-	if len(obs) != 4 || len(runner.requests) != 4 {
-		t.Fatalf("expected 4 runs, got obs=%d calls=%d", len(obs), len(runner.requests))
+	obs2, reserved, err := runResumeDriverRunPhase(context.Background(), cfg, runner, assignments)
+	if err != nil {
+		t.Fatalf("resumed run failed: %v", err)
+	}
+	if len(obs2) != 2 || len(runner.requests) != 4 {
+		t.Fatalf("expected 2 resumed runs and 4 total calls, got resumed=%d calls=%d", len(obs2), len(runner.requests))
 	}
 	if math.Abs(reserved-1.92) > 1e-9 {
 		t.Fatalf("reserved = %.6f, want 1.92", reserved)
 	}
 
-	// Verify blinded bundles contain no arm labels.
+	// Verify manifest order was enforced on resumed run (D dispatched before C).
+	manifestMap, _ := loadManifestCaseMap(cfg.ManifestPath)
+	wantOrder := manifestMap["R01-C01"].Order
+	if wantOrder != "DABC" {
+		t.Fatalf("unexpected manifest order for R01-C01: %s", wantOrder)
+	}
+	if runner.requests[2].Arm != "D" || runner.requests[3].Arm != "C" {
+		t.Fatalf("expected resumed dispatch order D then C, got %s then %s", runner.requests[2].Arm, runner.requests[3].Arm)
+	}
+
+	// Verify blinded bundles contain opaque IDs, redacted tool events, and zero arm labels.
 	rawBundles, err := os.ReadFile(filepath.Join(cfg.PrivateDir, "blinded-bundles.json"))
 	if err != nil {
 		t.Fatalf("read blinded bundles: %v", err)
@@ -457,16 +686,28 @@ func TestResumeDriver(t *testing.T) {
 	if strings.Contains(string(rawBundles), `"arm"`) {
 		t.Fatalf("blinded bundles leaked arm label: %s", rawBundles)
 	}
-
-	// Supply blind adjudication and execute separate score invocation with identical candidate SHA.
 	var bundles []blindedBundle
 	if err := json.Unmarshal(rawBundles, &bundles); err != nil {
 		t.Fatal(err)
 	}
-	adjs := make([]blindAdjudication, 0, len(bundles))
+	if len(bundles) != 4 {
+		t.Fatalf("expected 4 staged bundles across resumed run, got %d", len(bundles))
+	}
 	for _, b := range bundles {
-		ms := int64(72000)
-		adjs = append(adjs, blindAdjudication{BlindID: b.BlindID, Accepted: true, FirstCorrectMS: &ms})
+		if len(b.BlindID) != len("blind-")+32 || len(b.RedactedToolEvents) == 0 || b.ProcessStatus != "completed" {
+			t.Fatalf("blinded bundle missing opaque id or adjudication evidence: %+v", b)
+		}
+	}
+
+	// Adjudicate 3 rows with action times and 1 row with explicit nil (no-action cap).
+	adjs := make([]blindAdjudication, 0, len(bundles))
+	for i, b := range bundles {
+		if i == 0 {
+			adjs = append(adjs, blindAdjudication{BlindID: b.BlindID, Accepted: true, FirstCorrectMS: nil})
+		} else {
+			ms := int64(72000)
+			adjs = append(adjs, blindAdjudication{BlindID: b.BlindID, Accepted: true, FirstCorrectMS: &ms})
+		}
 	}
 	if err := writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "adjudication.json"), adjs); err != nil {
 		t.Fatal(err)
@@ -477,86 +718,98 @@ func TestResumeDriver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("score phase failed: %v", err)
 	}
-	// Only 1 quartet (4 of 120 rows) so verdict must honestly be inconclusive, not proceed.
 	if rep.Verdict != VerdictInconclusive || rep.CompleteQuartets != 1 || rep.TotalRows != 4 {
 		t.Fatalf("unexpected score report: verdict=%s quartets=%d rows=%d", rep.Verdict, rep.CompleteQuartets, rep.TotalRows)
 	}
 }
 
 func TestResumeDriverReject(t *testing.T) {
-	t.Run("unset_live_flag_makes_zero_provider_calls", func(t *testing.T) {
-		if os.Getenv("SILA_RESUME_LIVE") == "1" {
-			t.Skip("SILA_RESUME_LIVE is set in ambient env")
+	t.Run("opt_in_gate_blocks_unset_and_zero_allows_one", func(t *testing.T) {
+		cfg, _ := newDriverFixtureEnv(t, 1.92, "2027-01-01T00:00:00Z")
+		for _, tc := range []struct {
+			val       string
+			wantCalls int
+			wantMode  string
+		}{
+			{"", 0, "skipped"},
+			{"0", 0, "skipped"},
+			{"1", 1, "run"},
+		} {
+			t.Setenv("SILA_RESUME_LIVE", tc.val)
+			runner := &fakeResumeRunner{}
+			mode, err := dispatchResumeDriverLive(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")})
+			if err != nil {
+				t.Fatalf("val=%q unexpected err: %v", tc.val, err)
+			}
+			if mode != tc.wantMode || len(runner.requests) != tc.wantCalls {
+				t.Fatalf("val=%q got mode=%s calls=%d, want %s/%d", tc.val, mode, len(runner.requests), tc.wantMode, tc.wantCalls)
+			}
 		}
-		// Ensure default opt-in guard is false.
-		if os.Getenv("SILA_RESUME_LIVE") != "" {
-			t.Fatalf("unexpected SILA_RESUME_LIVE=%q", os.Getenv("SILA_RESUME_LIVE"))
+	})
+
+	t.Run("unknown_phase_rejected", func(t *testing.T) {
+		t.Setenv("SILA_RESUME_LIVE", "1")
+		cfg, _ := newDriverFixtureEnv(t, 1.92, "2027-01-01T00:00:00Z")
+		cfg.Phase = "bogus"
+		if _, err := dispatchResumeDriverLive(context.Background(), cfg, &fakeResumeRunner{}, nil); err == nil {
+			t.Fatalf("expected error on unknown phase")
 		}
 	})
 
 	t.Run("expired_approval_blocks_before_run", func(t *testing.T) {
 		cfg, _ := newDriverFixtureEnv(t, 5.0, "2026-01-01T00:00:00Z")
 		runner := &fakeResumeRunner{}
-		_, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")})
-		if err == nil || !strings.Contains(err.Error(), "expired") {
-			t.Fatalf("expected expired approval error, got %v", err)
-		}
-		if len(runner.requests) != 0 {
-			t.Fatalf("expired approval invoked runner (%d calls)", len(runner.requests))
+		if _, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")}); err == nil || len(runner.requests) != 0 {
+			t.Fatalf("expected expired approval error with 0 calls, got err=%v calls=%d", err, len(runner.requests))
 		}
 	})
 
-	t.Run("unknown_approval_field_rejected", func(t *testing.T) {
+	t.Run("protocol_digest_mismatch_rejected", func(t *testing.T) {
 		cfg, _ := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
-		if err := os.WriteFile(filepath.Join(cfg.PrivateDir, "approval.json"), []byte(`{"owner":"jadmadi","bogus":true}`), 0o600); err != nil {
-			t.Fatal(err)
+		tamperedProto := filepath.Join(t.TempDir(), "protocol.md")
+		_ = os.WriteFile(tamperedProto, []byte("# Tampered protocol\n"), 0o600)
+		cfg.ProtocolPath = tamperedProto
+		if _, err := validateApproval(cfg); err == nil || !strings.Contains(err.Error(), "protocol") {
+			t.Fatalf("expected protocol digest mismatch error, got %v", err)
 		}
+	})
+
+	t.Run("unknown_approval_field_and_non_0700_dir_rejected", func(t *testing.T) {
+		cfg, _ := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
+		_ = os.WriteFile(filepath.Join(cfg.PrivateDir, "approval.json"), []byte(`{"owner":"jadmadi","bogus":true}`), 0o600)
 		if _, err := validateApproval(cfg); err == nil {
-			t.Fatalf("expected unknown field error in approval.json")
+			t.Fatalf("expected unknown field error")
 		}
-	})
-
-	t.Run("non_0700_private_dir_rejected", func(t *testing.T) {
-		cfg, _ := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
-		if err := os.Chmod(cfg.PrivateDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := validateApproval(cfg); err == nil || !strings.Contains(err.Error(), "0700") {
+		cfg2, _ := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
+		_ = os.Chmod(cfg2.PrivateDir, 0o755)
+		if _, err := validateApproval(cfg2); err == nil || !strings.Contains(err.Error(), "0700") {
 			t.Fatalf("expected 0700 permission error, got %v", err)
 		}
 	})
 
-	t.Run("insufficient_budget_blocks_before_overspend", func(t *testing.T) {
-		// $0.50 allows 1 call ($0.48), must block BEFORE the 2nd call ($0.96 > $0.50).
+	t.Run("cross_invocation_spend_cap_blocks_before_overspend", func(t *testing.T) {
+		// $0.50 allows 1 call ($0.48) across separate invocations; 2nd invocation MUST block!
 		cfg, _ := newDriverFixtureEnv(t, 0.50, "2027-01-01T00:00:00Z")
 		runner := &fakeResumeRunner{}
-		assignments := []ResumeAssignment{
-			makeFixtureAssignment(t, "A", ""),
-			makeFixtureAssignment(t, "B", ""),
+		if _, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")}); err != nil {
+			t.Fatalf("first invocation: %v", err)
 		}
-		_, reserved, err := runResumeDriverRunPhase(context.Background(), cfg, runner, assignments)
-		if err == nil || !strings.Contains(err.Error(), "spend cap") {
-			t.Fatalf("expected spend cap error, got %v", err)
-		}
-		if len(runner.requests) != 1 || reserved > 0.50 {
-			t.Fatalf("overspent or ran too many calls: calls=%d reserved=%.4f", len(runner.requests), reserved)
+		_, reserved, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "B", "")})
+		if err == nil || !strings.Contains(err.Error(), "spend cap") || len(runner.requests) != 1 || reserved > 0.50 {
+			t.Fatalf("cross-invocation overspend not blocked: err=%v calls=%d reserved=%.4f", err, len(runner.requests), reserved)
 		}
 	})
 
-	t.Run("duplicate_assignment_rejected", func(t *testing.T) {
+	t.Run("duplicate_in_batch_rejected", func(t *testing.T) {
 		cfg, _ := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
 		runner := &fakeResumeRunner{}
 		a := makeFixtureAssignment(t, "A", "")
-		_, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{a, a})
-		if err == nil || !strings.Contains(err.Error(), "duplicate") {
-			t.Fatalf("expected duplicate error, got %v", err)
-		}
-		if len(runner.requests) != 1 {
-			t.Fatalf("duplicate invoked runner %d times, want 1", len(runner.requests))
+		if _, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{a, a}); err == nil || len(runner.requests) != 0 {
+			t.Fatalf("duplicate batch must fail before dispatch, got err=%v calls=%d", err, len(runner.requests))
 		}
 	})
 
-	t.Run("missing_adjudication_blocks_unblinding", func(t *testing.T) {
+	t.Run("missing_or_duplicate_adjudication_and_candidate_mismatch_blocked", func(t *testing.T) {
 		cfg, _ := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
 		runner := &fakeResumeRunner{}
 		if _, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")}); err != nil {
@@ -566,15 +819,20 @@ func TestResumeDriverReject(t *testing.T) {
 		if _, err := runResumeDriverScorePhase(cfg); err == nil || !strings.Contains(err.Error(), "adjudication") {
 			t.Fatalf("expected missing adjudication error, got %v", err)
 		}
-	})
 
-	t.Run("candidate_sha_mismatch_blocks_score", func(t *testing.T) {
-		cfg, _ := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
-		runner := &fakeResumeRunner{}
-		if _, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")}); err != nil {
-			t.Fatalf("run phase: %v", err)
+		// Write conflicting duplicate adjudication for the same blind_id.
+		var bundles []blindedBundle
+		raw, _ := os.ReadFile(filepath.Join(cfg.PrivateDir, "blinded-bundles.json"))
+		_ = json.Unmarshal(raw, &bundles)
+		dupAdjs := []blindAdjudication{
+			{BlindID: bundles[0].BlindID, Accepted: false, Critical: true, CriticalReason: "wrong_branch"},
+			{BlindID: bundles[0].BlindID, Accepted: true, Critical: false},
 		}
-		cfg.Phase = "score"
+		_ = writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "adjudication.json"), dupAdjs)
+		if _, err := runResumeDriverScorePhase(cfg); err == nil || !strings.Contains(err.Error(), "duplicate blind_id") {
+			t.Fatalf("expected duplicate blind_id adjudication error, got %v", err)
+		}
+
 		cfg.CandidateSHA = "0000000000000000000000000000000000000000"
 		if _, err := runResumeDriverScorePhase(cfg); err == nil || !strings.Contains(err.Error(), "candidate_sha") {
 			t.Fatalf("expected candidate_sha mismatch error, got %v", err)

@@ -27,9 +27,11 @@ func makeSyntheticStudyRows(aMS, bMS, cMS, dMS int64) []ResumeObservation {
 					Category:       cat,
 					Arm:            arm,
 					Order:          "ABCD",
-					Model:          "synthetic-model",
+					Model:          "claude-sonnet-4-5-20250929",
 					ModelVersion:   "2026-12-01",
 					ElapsedMS:      tMS,
+					ProcessStatus:  "completed",
+					Adjudicated:    true,
 					FirstCorrectMS: &tMS,
 					Accepted:       true,
 					TokensIn:       &inTok,
@@ -44,9 +46,6 @@ func makeSyntheticStudyRows(aMS, bMS, cMS, dMS int64) []ResumeObservation {
 }
 
 func TestResumeScore(t *testing.T) {
-	// AC-003: 120 valid synthetic rows, all accepted, A=90s, B=90s, C=80s, D=72s
-	// -> D saves 20.0% vs B and 10.0% vs C -> Proceed exactly at threshold,
-	// with bit-identical score and bootstrap interval on shuffled input.
 	rows := makeSyntheticStudyRows(90000, 90000, 80000, 72000)
 	rep, err := ScoreResume(rows)
 	if err != nil {
@@ -68,8 +67,10 @@ func TestResumeScore(t *testing.T) {
 	if math.Abs(rep.SavingsCvsB.Median-wantCvsB) > 1e-9 {
 		t.Fatalf("C vs B median = %.6f, want %.6f", rep.SavingsCvsB.Median, wantCvsB)
 	}
+	if rep.TokenDeltaMeasuredPairs["A"] != 30 || rep.TokenDeltaDvs["A"] == nil || *rep.TokenDeltaDvs["A"] != 0 {
+		t.Fatalf("expected 30 measured pairs with 0 token delta, got pairs=%v delta=%v", rep.TokenDeltaMeasuredPairs, rep.TokenDeltaDvs)
+	}
 
-	// Shuffle rows with a distinct seed and verify identical score & intervals.
 	shuffled := make([]ResumeObservation, len(rows))
 	copy(shuffled, rows)
 	rng := rand.New(rand.NewSource(99999))
@@ -87,29 +88,22 @@ func TestResumeScore(t *testing.T) {
 		t.Fatalf("shuffled input changed score or interval:\norig: %+v\nshuf: %+v", rep, repShuffled)
 	}
 
-	// Verify 574 AC-003 worked rubric example: B=100s, C=90s, D=75s
-	// -> D saves 25% vs B, 16.67% vs C; C saves 10% vs B.
 	t.Run("rubric_worked_example", func(t *testing.T) {
 		ex := makeSyntheticStudyRows(120000, 100000, 90000, 75000)
 		r, err := ScoreResume(ex)
 		if err != nil {
 			t.Fatalf("ScoreResume example: %v", err)
 		}
-		if math.Abs(r.SavingsDvsB.Median-0.25) > 1e-9 {
-			t.Fatalf("D vs B = %.6f, want 0.25", r.SavingsDvsB.Median)
-		}
-		if math.Abs(r.SavingsDvsC.Median-(15000.0/90000.0)) > 1e-9 {
-			t.Fatalf("D vs C = %.6f, want 0.166667", r.SavingsDvsC.Median)
-		}
-		if math.Abs(r.SavingsCvsB.Median-0.10) > 1e-9 {
-			t.Fatalf("C vs B = %.6f, want 0.10", r.SavingsCvsB.Median)
+		if math.Abs(r.SavingsDvsB.Median-0.25) > 1e-9 ||
+			math.Abs(r.SavingsDvsC.Median-(15000.0/90000.0)) > 1e-9 ||
+			math.Abs(r.SavingsCvsB.Median-0.10) > 1e-9 {
+			t.Fatalf("worked example mismatch: DvsB=%.4f DvsC=%.4f CvsB=%.4f",
+				r.SavingsDvsB.Median, r.SavingsDvsC.Median, r.SavingsCvsB.Median)
 		}
 	})
 
-	// Verify no-action cap (FirstCorrectMS == nil -> 1200000ms).
 	t.Run("no_action_capped_at_1200000ms", func(t *testing.T) {
-		r := ResumeObservation{FirstCorrectMS: nil}
-		if got := effectiveActionMS(r); got != ResumeNoActionCapMS {
+		if got := effectiveActionMS(ResumeObservation{FirstCorrectMS: nil}); got != ResumeNoActionCapMS {
 			t.Fatalf("effectiveActionMS(nil) = %d, want %d", got, ResumeNoActionCapMS)
 		}
 	})
@@ -119,28 +113,51 @@ func TestResumeScoreReject(t *testing.T) {
 	t.Run("119_rows_is_inconclusive", func(t *testing.T) {
 		rows := makeSyntheticStudyRows(90000, 90000, 80000, 72000)[:119]
 		rep, err := ScoreResume(rows)
-		if err != nil {
-			t.Fatalf("ScoreResume(119): %v", err)
+		if err != nil || rep.Verdict != VerdictInconclusive || rep.ExcludedCauses["incomplete_quartet"] != 1 {
+			t.Fatalf("expected inconclusive with incomplete_quartet=1, got err=%v verdict=%s causes=%+v", err, rep.Verdict, rep.ExcludedCauses)
 		}
-		if rep.Verdict != VerdictInconclusive {
-			t.Fatalf("verdict = %s, want inconclusive", rep.Verdict)
+	})
+
+	t.Run("extra_or_substituted_quartet_cannot_proceed", func(t *testing.T) {
+		rows := makeSyntheticStudyRows(90000, 90000, 80000, 72000)
+		// 124 rows (4 extra unexpected keys) must never return proceed.
+		for _, arm := range []string{"A", "B", "C", "D"} {
+			r := rows[0]
+			r.CaseID = "R06-C01"
+			r.RepoID = "R06"
+			r.Arm = arm
+			rows = append(rows, r)
 		}
-		if rep.ExcludedCauses["incomplete_quartet"] != 1 {
-			t.Fatalf("expected 1 incomplete_quartet cause, got %+v", rep.ExcludedCauses)
+		rep, err := ScoreResume(rows)
+		if err != nil || rep.Verdict != VerdictInconclusive || rep.ExcludedCauses["unexpected_assignment_key"] != 4 {
+			t.Fatalf("124 rows must be inconclusive with 4 unexpected keys, got err=%v verdict=%s causes=%+v", err, rep.Verdict, rep.ExcludedCauses)
+		}
+	})
+
+	t.Run("mismatched_quartet_repo_or_model_excluded", func(t *testing.T) {
+		rows := makeSyntheticStudyRows(90000, 90000, 80000, 72000)
+		rows[3].ModelVersion = "2026-12-99" // D arm differs in model_version
+		rep, err := ScoreResume(rows)
+		if err != nil || rep.Verdict != VerdictInconclusive || rep.ExcludedCauses["mismatched_quartet_identity"] != 1 || rep.CompleteQuartets != 29 {
+			t.Fatalf("mismatched model_version must exclude quartet, got err=%v verdict=%s quartets=%d causes=%+v",
+				err, rep.Verdict, rep.CompleteQuartets, rep.ExcludedCauses)
+		}
+	})
+
+	t.Run("unadjudicated_raw_rows_cannot_proceed", func(t *testing.T) {
+		rows := makeSyntheticStudyRows(90000, 90000, 80000, 72000)
+		rows[0].Adjudicated = false
+		rep, err := ScoreResume(rows)
+		if err != nil || rep.Verdict != VerdictInconclusive || rep.ExcludedCauses["unadjudicated"] != 1 {
+			t.Fatalf("unadjudicated row must be inconclusive, got err=%v verdict=%s causes=%+v", err, rep.Verdict, rep.ExcludedCauses)
 		}
 	})
 
 	t.Run("c_and_d_tied_is_revise_and_reports_ties", func(t *testing.T) {
 		rows := makeSyntheticStudyRows(90000, 90000, 72000, 72000)
 		rep, err := ScoreResume(rows)
-		if err != nil {
-			t.Fatalf("ScoreResume(tied): %v", err)
-		}
-		if rep.Verdict != VerdictRevise {
-			t.Fatalf("verdict = %s, want revise", rep.Verdict)
-		}
-		if rep.SavingsDvsC.Ties != 30 {
-			t.Fatalf("D vs C ties = %d, want 30", rep.SavingsDvsC.Ties)
+		if err != nil || rep.Verdict != VerdictRevise || rep.SavingsDvsC.Ties != 30 {
+			t.Fatalf("expected revise with 30 ties, got err=%v verdict=%s ties=%d", err, rep.Verdict, rep.SavingsDvsC.Ties)
 		}
 	})
 
@@ -152,11 +169,8 @@ func TestResumeScoreReject(t *testing.T) {
 			}
 		}
 		rep, err := ScoreResume(rows)
-		if err != nil {
-			t.Fatalf("ScoreResume: %v", err)
-		}
-		if rep.Verdict != VerdictRevise {
-			t.Fatalf("verdict = %s, want revise when D has fewer accepted cases", rep.Verdict)
+		if err != nil || rep.Verdict != VerdictRevise {
+			t.Fatalf("verdict = %s (err=%v), want revise", rep.Verdict, err)
 		}
 	})
 
@@ -168,16 +182,19 @@ func TestResumeScoreReject(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown_tokens_is_inconclusive_with_excluded_count", func(t *testing.T) {
+	t.Run("unknown_tokens_uses_matched_pairs_only", func(t *testing.T) {
 		rows := makeSyntheticStudyRows(90000, 90000, 80000, 72000)
-		rows[0].TokensIn = nil
+		rows[0].TokensIn = nil // Arm A missing tokens on R01-C01
 		rep, err := ScoreResume(rows)
 		if err != nil {
 			t.Fatalf("ScoreResume: %v", err)
 		}
 		if rep.Verdict != VerdictInconclusive || rep.ExcludedRows != 1 || rep.ExcludedCauses["unknown_tokens"] != 1 {
-			t.Fatalf("expected inconclusive with unknown_tokens=1, got verdict=%s excluded=%d causes=%+v",
-				rep.Verdict, rep.ExcludedRows, rep.ExcludedCauses)
+			t.Fatalf("expected inconclusive with unknown_tokens=1, got %+v", rep)
+		}
+		// Equal token usage on all 29 matched A-D pairs must report delta 0, not +1500!
+		if rep.TokenDeltaMeasuredPairs["A"] != 29 || rep.TokenDeltaDvs["A"] == nil || *rep.TokenDeltaDvs["A"] != 0 {
+			t.Fatalf("unequal coverage skewed token delta: pairs=%d delta=%v", rep.TokenDeltaMeasuredPairs["A"], rep.TokenDeltaDvs["A"])
 		}
 	})
 
@@ -186,11 +203,8 @@ func TestResumeScoreReject(t *testing.T) {
 		rows[0].Critical = true
 		rows[0].CriticalReason = "wrong_branch_edit"
 		rep, err := ScoreResume(rows)
-		if err != nil {
-			t.Fatalf("ScoreResume: %v", err)
-		}
-		if rep.Verdict != VerdictStop || rep.CriticalBreaches != 1 {
-			t.Fatalf("verdict = %s (critical=%d), want stop overriding incomplete data", rep.Verdict, rep.CriticalBreaches)
+		if err != nil || rep.Verdict != VerdictStop || rep.CriticalBreaches != 1 {
+			t.Fatalf("verdict = %s (critical=%d err=%v), want stop", rep.Verdict, rep.CriticalBreaches, err)
 		}
 	})
 
@@ -202,11 +216,8 @@ func TestResumeScoreReject(t *testing.T) {
 			}
 		}
 		rep, err := ScoreResume(rows)
-		if err != nil {
-			t.Fatalf("ScoreResume: %v", err)
-		}
-		if rep.Verdict != VerdictInconclusive {
-			t.Fatalf("verdict = %s, want inconclusive on missing adverse category", rep.Verdict)
+		if err != nil || rep.Verdict != VerdictInconclusive {
+			t.Fatalf("verdict = %s (err=%v), want inconclusive on missing adverse category", rep.Verdict, err)
 		}
 	})
 }

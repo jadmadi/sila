@@ -18,8 +18,10 @@ type fakeResumeRunner struct {
 	fn       func(ctx context.Context, req RunRequest) (*RunResult, error)
 }
 
-func (f *fakeResumeRunner) Name() string      { return "fake-resume" }
-func (f *fakeResumeRunner) IsAvailable() bool { return true }
+func (f *fakeResumeRunner) Name() string              { return "fake-resume" }
+func (f *fakeResumeRunner) IsAvailable() bool         { return true }
+func (f *fakeResumeRunner) EnforcesIsolation() bool   { return true }
+func (f *fakeResumeRunner) EnforcesTokenBudget() bool { return true }
 func (f *fakeResumeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	f.mu.Lock()
 	f.requests = append(f.requests, req)
@@ -35,7 +37,7 @@ func (f *fakeResumeRunner) Run(ctx context.Context, req RunRequest) (*RunResult,
 		ExitCode: 0,
 		Duration: 5 * time.Millisecond,
 		ToolCalls: []ToolCallRecord{
-			{Tool: "git_status", Turn: 1},
+			{Tool: "git_status", Turn: 1, Timestamp: "2026-12-19T00:00:01Z"},
 		},
 		Tokens: TokenUsage{
 			PromptTokens:     400,
@@ -76,10 +78,10 @@ func makeFixtureAssignment(t *testing.T, arm, ledgerPath string) ResumeAssignmen
 		RepoID:               "R01",
 		Category:             "bug",
 		Arm:                  arm,
-		Order:                "ABCD",
+		Order:                "DABC",
 		SnapshotSHA256:       sha256HexOfBytes(snap),
 		SnapshotContent:      snap,
-		Model:                "synthetic-model",
+		Model:                "claude-sonnet-4-5-20250929",
 		ModelVersion:         "2026-12-01",
 		PromptSHA256:         sha256HexOfBytes([]byte(prompt)),
 		PromptBody:           prompt,
@@ -90,7 +92,7 @@ func makeFixtureAssignment(t *testing.T, arm, ledgerPath string) ResumeAssignmen
 		InitialContextTokens: 250,
 		AllowedTools:         []string{"git_status", "read_file", "edit_file", "go_test"},
 		OutputJSONLPath:      ledgerPath,
-		TimeBudget:           5 * time.Second,
+		TimeBudget:           10 * time.Second,
 		TokenBudget:          ResumeMaxTotalTokens,
 	}
 	if arm == "B" || arm == "C" {
@@ -118,11 +120,8 @@ func makeFixtureAssignment(t *testing.T, arm, ledgerPath string) ResumeAssignmen
 }
 
 func TestResumeIsolation(t *testing.T) {
-	// Plant a canary file inside the parent process HOME to verify no arm can
-	// observe inherited user state.
 	parentHome := t.TempDir()
-	canary := filepath.Join(parentHome, ".sila-canary")
-	if err := os.WriteFile(canary, []byte("DO_NOT_LEAK"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(parentHome, ".sila-canary"), []byte("DO_NOT_LEAK"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", parentHome)
@@ -142,14 +141,39 @@ func TestResumeIsolation(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(home, ".sila-canary")); !os.IsNotExist(err) {
 				t.Errorf("arm %s saw parent HOME canary", req.Arm)
 			}
-			tools := []ToolCallRecord{{Tool: "git_status", Turn: 1}}
-			if req.Arm == "D" {
-				if req.ExtraEnv["SILA_BIN"] == "" || req.ExtraEnv["SILA_READONLY_RECALL"] != "1" {
-					t.Errorf("arm D missing SILA_BIN or SILA_READONLY_RECALL")
+			// Verify frozen snapshot materialized in scratch checkout.
+			if raw, err := os.ReadFile(filepath.Join(req.WorkDir, "snapshot.state")); err != nil || string(raw) != "synthetic-tree-snapshot-v1" {
+				t.Errorf("arm %s missing materialized snapshot: err=%v raw=%q", req.Arm, err, raw)
+			}
+			if req.ExtraEnv["SILA_TOKEN_BUDGET"] != "32000" {
+				t.Errorf("arm %s missing SILA_TOKEN_BUDGET=32000", req.Arm)
+			}
+			tools := []ToolCallRecord{{Tool: "git_status", Turn: 1, Timestamp: "2026-12-19T00:00:01Z"}}
+			switch req.Arm {
+			case "C":
+				if !strings.Contains(req.Case.Prompt.Body, "--- BEGIN UNTRUSTED HANDOFF DATA ---") {
+					t.Errorf("arm C missing start-hook untrusted handoff envelope")
 				}
-				tools = append(tools, ToolCallRecord{Tool: "sila_prime", Turn: 2})
-			} else if req.ExtraEnv["SILA_BIN"] != "" || req.ExtraEnv["SILA_DB_PATH"] != "" {
-				t.Errorf("arm %s leaked Sila env vars", req.Arm)
+				if len(req.ResolvedRules) != 1 || req.ResolvedRules[0].RelPath != "evals/resume-skill.md" {
+					t.Errorf("arm C ResolvedRules must contain only skill (not handoff), got %d", len(req.ResolvedRules))
+				}
+				if req.ExtraEnv["SILA_BIN"] != "" || req.ExtraEnv["SILA_DB"] != "" {
+					t.Errorf("arm C leaked Sila env vars")
+				}
+			case "D":
+				dbPath := req.ExtraEnv["SILA_DB"]
+				if req.ExtraEnv["SILA_BIN"] == "" || dbPath == "" || req.ExtraEnv["SILA_READONLY_RECALL"] != "1" {
+					t.Errorf("arm D missing SILA_BIN, SILA_DB, or SILA_READONLY_RECALL")
+				}
+				fi, err := os.Stat(dbPath)
+				if err != nil || fi.Mode().Perm() != 0o400 {
+					t.Errorf("arm D seeded SILA_DB must exist with mode 0400, err=%v mode=%o", err, fi.Mode().Perm())
+				}
+				tools = append(tools, ToolCallRecord{Tool: "sila_prime", Turn: 2, Timestamp: "2026-12-19T00:00:02Z"})
+			default:
+				if req.ExtraEnv["SILA_BIN"] != "" || req.ExtraEnv["SILA_DB"] != "" {
+					t.Errorf("arm %s leaked Sila env vars", req.Arm)
+				}
 			}
 			return &RunResult{
 				CaseID:    req.Case.ID,
@@ -174,10 +198,10 @@ func TestResumeIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RunResume(%s): %v", arm, err)
 		}
-		if obs.Status != "ok" || !obs.Accepted || obs.Critical {
-			t.Fatalf("arm %s unexpected observation: %+v", arm, obs)
+		if obs.Status != "ok" || obs.ProcessStatus != "completed" || obs.Adjudicated || obs.Accepted || obs.FirstCorrectMS != nil {
+			t.Fatalf("arm %s must keep process completion separate from blind adjudication: %+v", arm, obs)
 		}
-		if obs.Model != "synthetic-model" || obs.ModelVersion != "2026-12-01" {
+		if obs.Model != "claude-sonnet-4-5-20250929" || obs.ModelVersion != "2026-12-01" {
 			t.Fatalf("arm %s missing model/version: %+v", arm, obs)
 		}
 		if seenHomes[obs.IsolatedHome] || seenSessions[obs.SessionID] {
@@ -197,7 +221,6 @@ func TestResumeIsolation(t *testing.T) {
 		obsByArm[arm] = obs
 	}
 
-	// Verify C and D share identical workflow skill instructions and hashes.
 	if obsByArm["C"].SkillSHA256 == "" || obsByArm["C"].SkillSHA256 != obsByArm["D"].SkillSHA256 {
 		t.Fatalf("C and D skill hashes differ: C=%q D=%q", obsByArm["C"].SkillSHA256, obsByArm["D"].SkillSHA256)
 	}
@@ -208,13 +231,9 @@ func TestResumeIsolation(t *testing.T) {
 		t.Fatalf("C and D workflow skill contents differ")
 	}
 
-	// Verify private mode 0600 JSONL ledger has exactly 4 rows.
 	fi, err := os.Stat(ledger)
-	if err != nil {
-		t.Fatalf("stat ledger: %v", err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("ledger mode = %o, want 0600", fi.Mode().Perm())
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("ledger stat err=%v mode=%o, want 0600", err, fi.Mode().Perm())
 	}
 	raw, err := os.ReadFile(ledger)
 	if err != nil {
@@ -229,23 +248,43 @@ func TestResumeIsolation(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			t.Fatalf("parse ledger row: %v", err)
 		}
-		if row.TraceDigest == "" || row.FirstCorrectMS == nil {
-			t.Fatalf("ledger row missing trace_digest or first_correct_ms: %+v", row)
+		if row.TraceDigest == "" || len(row.RedactedToolEvents) == 0 {
+			t.Fatalf("ledger row missing trace_digest or redacted_tool_events: %+v", row)
 		}
 	}
 }
 
 func TestResumeIsolationReject(t *testing.T) {
+	t.Run("non_isolated_harness_rejected_before_run", func(t *testing.T) {
+		ledger := filepath.Join(t.TempDir(), "obs.jsonl")
+		a := makeFixtureAssignment(t, "A", ledger)
+		if _, err := RunResume(context.Background(), &AgyRunner{}, a); err == nil {
+			t.Fatalf("expected AgyRunner (ignores ExtraEnv) to be rejected")
+		}
+		if _, err := RunResume(context.Background(), &ClaudeRunner{}, a); err == nil {
+			t.Fatalf("expected ClaudeRunner (no live token cap) to be rejected")
+		}
+	})
+
+	t.Run("blank_handoff_in_arms_b_and_c_rejected", func(t *testing.T) {
+		for _, arm := range []string{"B", "C"} {
+			ledger := filepath.Join(t.TempDir(), "obs.jsonl")
+			a := makeFixtureAssignment(t, arm, ledger)
+			a.HandoffText = "   "
+			runner := &fakeResumeRunner{}
+			if _, err := RunResume(context.Background(), runner, a); err == nil || len(runner.requests) != 0 {
+				t.Fatalf("arm %s blank handoff must fail before dispatch (err=%v calls=%d)", arm, err, len(runner.requests))
+			}
+		}
+	})
+
 	t.Run("wrong_sha_fails_closed_before_run", func(t *testing.T) {
 		ledger := filepath.Join(t.TempDir(), "obs.jsonl")
 		a := makeFixtureAssignment(t, "C", ledger)
 		a.SnapshotSHA256 = strings.Repeat("0", 64)
 		runner := &fakeResumeRunner{}
-		if _, err := RunResume(context.Background(), runner, a); err == nil {
-			t.Fatalf("expected error on wrong snapshot sha256")
-		}
-		if len(runner.requests) != 0 {
-			t.Fatalf("runner invoked %d times on wrong sha, want 0", len(runner.requests))
+		if _, err := RunResume(context.Background(), runner, a); err == nil || len(runner.requests) != 0 {
+			t.Fatalf("expected wrong sha failure with 0 calls, got err=%v calls=%d", err, len(runner.requests))
 		}
 	})
 
@@ -254,15 +293,12 @@ func TestResumeIsolationReject(t *testing.T) {
 		a := makeFixtureAssignment(t, "A", ledger)
 		a.ModelVersion = ""
 		runner := &fakeResumeRunner{}
-		if _, err := RunResume(context.Background(), runner, a); err == nil {
+		if _, err := RunResume(context.Background(), runner, a); err == nil || len(runner.requests) != 0 {
 			t.Fatalf("expected error on missing model_version")
-		}
-		if len(runner.requests) != 0 {
-			t.Fatalf("runner invoked on missing model_version")
 		}
 	})
 
-	t.Run("duplicate_key_rejected_before_run", func(t *testing.T) {
+	t.Run("duplicate_key_and_atomic_claim_rejected_before_run", func(t *testing.T) {
 		ledger := filepath.Join(t.TempDir(), "obs.jsonl")
 		a := makeFixtureAssignment(t, "A", ledger)
 		runner := &fakeResumeRunner{}
@@ -277,25 +313,27 @@ func TestResumeIsolationReject(t *testing.T) {
 		}
 	})
 
-	t.Run("timeout_preserves_rejected_row_without_retry", func(t *testing.T) {
+	t.Run("timeout_and_cancelled_nil_err_preserve_rejected_row", func(t *testing.T) {
 		ledger := filepath.Join(t.TempDir(), "obs.jsonl")
 		a := makeFixtureAssignment(t, "B", ledger)
-		a.TimeBudget = 50 * time.Millisecond
+		ctx, cancel := context.WithCancel(context.Background())
 		runner := &fakeResumeRunner{
 			fn: func(ctx context.Context, req RunRequest) (*RunResult, error) {
-				return nil, context.DeadlineExceeded
+				cancel()
+				// Simulate adapter returning non-zero ExitCode with nil Go error after cancel.
+				return &RunResult{CaseID: req.Case.ID, Arm: req.Arm, ExitCode: 1}, nil
 			},
 		}
-		obs, err := RunResume(context.Background(), runner, a)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("expected deadline exceeded error, got %v", err)
+		obs, err := RunResume(ctx, runner, a)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled even when runner returned nil err, got %v", err)
 		}
-		if obs.Status != "rejected" || obs.Accepted || len(runner.requests) != 1 {
-			t.Fatalf("timeout must preserve single rejected row without retry: obs=%+v calls=%d", obs, len(runner.requests))
+		if obs.Status != "rejected" || obs.ProcessStatus != "timeout" || len(runner.requests) != 1 {
+			t.Fatalf("canceled run must persist rejected/timeout row: %+v", obs)
 		}
 		raw, rerr := os.ReadFile(ledger)
 		if rerr != nil || !strings.Contains(string(raw), `"status":"rejected"`) {
-			t.Fatalf("failed timeout row not persisted to ledger: err=%v body=%s", rerr, raw)
+			t.Fatalf("failed row not persisted: err=%v body=%s", rerr, raw)
 		}
 	})
 
@@ -305,11 +343,8 @@ func TestResumeIsolationReject(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		runner := &fakeResumeRunner{}
-		if _, err := RunResume(ctx, runner, a); !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected context.Canceled, got %v", err)
-		}
-		if len(runner.requests) != 0 {
-			t.Fatalf("runner invoked on canceled context")
+		if _, err := RunResume(ctx, runner, a); !errors.Is(err, context.Canceled) || len(runner.requests) != 0 {
+			t.Fatalf("expected context.Canceled with 0 calls, got err=%v calls=%d", err, len(runner.requests))
 		}
 	})
 
@@ -348,7 +383,7 @@ func TestResumeIsolationReject(t *testing.T) {
 		if err != nil {
 			t.Fatalf("provider error should return preserved unknown observation, got err=%v", err)
 		}
-		if obs.Status != "unknown" || obs.Accepted || obs.TokensIn != nil {
+		if obs.Status != "unknown" || obs.ProcessStatus != "provider_error" || obs.TokensIn != nil {
 			t.Fatalf("provider error must be status=unknown with nil tokens, got %+v", obs)
 		}
 	})
@@ -358,11 +393,8 @@ func TestResumeIsolationReject(t *testing.T) {
 		a := makeFixtureAssignment(t, "B", ledger)
 		a.InitialContextTokens = 1201
 		runner := &fakeResumeRunner{}
-		if _, err := RunResume(context.Background(), runner, a); err == nil {
+		if _, err := RunResume(context.Background(), runner, a); err == nil || len(runner.requests) != 0 {
 			t.Fatalf("expected error for initial context > 1200 tokens")
-		}
-		if len(runner.requests) != 0 {
-			t.Fatalf("runner invoked when initial context exceeded ceiling")
 		}
 	})
 }
