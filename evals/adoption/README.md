@@ -13,7 +13,7 @@ Every `sila/adoption-eval/v1` JSON report carries an explicit `evidence_kind` fi
 
 | `evidence_kind` | `mode` | What it measures | What remains unknown |
 | :--- | :--- | :--- | :--- |
-| `scripted_contract` | `offline` | `ScriptedAgent` checks that `AGENTS.md`, `SKILL.md`, `sila salam`/`prime`, and exposed MCP tool descriptions contain the expected trigger strings and tool schemas. | **Independent agent choice** and **task success** — a 100% `scripted_contract` pass verifies wiring only, not that a live model will choose Sila or solve the task. |
+| `scripted_contract` | `offline` | `ScriptedAgent` checks that `AGENTS.md`, `SKILL.md`, `sila salam`/`prime`, and exposed MCP tool descriptions contain the expected trigger strings and profile tool exposure. | **Independent agent choice** and **task success** — a 100% `scripted_contract` pass verifies wiring only, not that a live model will choose Sila or solve the task. |
 | `live_observation` | `live` | Evaluates recorded tool-call traces (`tool_events` or a live harness driver) against first-tool, forbidden-tool, and ordering assertions. Empty traces resolve to `unknown`, never `pass`. | **Task success** — a captured live tool call alone never implies completed or correct engineering work. |
 | `dry_run` | `live` (`dry_run: true`) | Validates the catalog and emits the planned case matrix without launching a live session. Always reports `verdict: "unknown"`. | Both **agent choice** and **task success** remain unobserved. |
 
