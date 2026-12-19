@@ -307,21 +307,34 @@ func verifySwitchRowTotals(doc switchResultsFile) error {
 		if j.Status == "pass" {
 			passed++
 		}
-		if j.AcceptedDiff != nil && *j.AcceptedDiff {
+		if j.AcceptedDiff == nil {
+			return fmt.Errorf("journey %s missing accepted_diff observation", j.ID)
+		}
+		if *j.AcceptedDiff {
 			acceptedDiffs++
 		}
-		if j.DeveloperRecaps != nil {
-			recaps += *j.DeveloperRecaps
+		if j.DeveloperRecaps == nil {
+			return fmt.Errorf("journey %s missing developer_recaps observation", j.ID)
 		}
-		if j.RepeatedRejectedApproach != nil && *j.RepeatedRejectedApproach {
+		recaps += *j.DeveloperRecaps
+		if j.RepeatedRejectedApproach == nil {
+			return fmt.Errorf("journey %s missing repeated_rejected_approach observation", j.ID)
+		}
+		if *j.RepeatedRejectedApproach {
 			repeated++
 		}
 		for _, h := range j.Hops {
 			if h.Status != "pending" {
 				switches++
 			}
-			if h.FirstActionCorrect != nil && *h.FirstActionCorrect {
+			if h.FirstActionCorrect == nil {
+				return fmt.Errorf("journey %s hop %d missing first_action_correct observation", j.ID, h.Hop)
+			}
+			if *h.FirstActionCorrect {
 				correctFirst++
+			}
+			if h.Assisted == nil || *h.Assisted {
+				return fmt.Errorf("journey %s hop %d must explicitly record assisted=false for product pass", j.ID, h.Hop)
 			}
 		}
 	}
@@ -543,6 +556,48 @@ func parsePilotLedgerStatus(raw string) (string, error) {
 	return "", errors.New("pilot ledger missing '- **Status:**' line")
 }
 
+func pilotCellMissing(cell string) bool {
+	v := strings.ToLower(strings.Trim(strings.TrimSpace(cell), "`*"))
+	switch v {
+	case "", "-", "—", "pending", "unknown", "n/a", "not_enrolled", "withdrawn", "missing", "excluded":
+		return true
+	default:
+		return false
+	}
+}
+
+func pilotLedgerComplete(raw string) (bool, error) {
+	status, err := parsePilotLedgerStatus(raw)
+	if err != nil {
+		return false, err
+	}
+	completed := make(map[string]bool, 10)
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "|") || !strings.HasSuffix(trimmed, "|") {
+			continue
+		}
+		cols := strings.Split(strings.Trim(trimmed, "|"), "|")
+		if len(cols) < 9 {
+			continue
+		}
+		id := strings.Trim(strings.TrimSpace(cols[0]), "`*")
+		if len(id) != 3 || id[0] != 'P' {
+			continue
+		}
+		rowStatus := strings.ToLower(strings.Trim(strings.TrimSpace(cols[8]), "`*"))
+		if pilotCellMissing(rowStatus) || pilotCellMissing(cols[2]) || pilotCellMissing(cols[5]) || pilotCellMissing(cols[6]) {
+			continue
+		}
+		completed[id] = true
+	}
+	headingComplete := status == "complete" || status == "pass"
+	if headingComplete && len(completed) < 10 {
+		return false, fmt.Errorf("pilot heading claims %q but only %d/10 P01..P10 rows have completed unaided + Day-7 evidence", status, len(completed))
+	}
+	return headingComplete && len(completed) >= 10, nil
+}
+
 func validateDecisionLedger(repoRoot, filePath string) error {
 	return validateDecisionLedgerWithSources(
 		repoRoot,
@@ -623,13 +678,12 @@ func validateDecisionLedgerWithSources(repoRoot, filePath, switchPath, trialPath
 	if err != nil {
 		return fmt.Errorf("cross-check pilot dossier: %w", err)
 	}
-	pilotStatus, err := parsePilotLedgerStatus(string(pilotBytes))
+	pilotComplete, err := pilotLedgerComplete(string(pilotBytes))
 	if err != nil {
 		return fmt.Errorf("cross-check pilot dossier: %w", err)
 	}
-	pilotIncomplete := pilotStatus != "complete" && pilotStatus != "pass"
 
-	hasIncompleteBlocking := !switchDoc.ProductPass || trialDoc.Verdict == VerdictInconclusive || pilotIncomplete
+	hasIncompleteBlocking := !switchDoc.ProductPass || trialDoc.Verdict == VerdictInconclusive || !pilotComplete
 	for _, p := range doc.LivePrerequisites {
 		if p.Blocking && (p.Status != "complete" || p.Completed < p.Required) {
 			hasIncompleteBlocking = true
@@ -664,6 +718,7 @@ func makePassingSwitchFixture(m map[string]any) {
 			h := rawH.(map[string]any)
 			h["status"] = "pass"
 			h["first_action_correct"] = true
+			h["assisted"] = false
 		}
 	}
 	m["verdict"] = "pass"
@@ -862,13 +917,9 @@ func TestResumeProgramEvidenceDossiersReject(t *testing.T) {
 		}
 	})
 
-	t.Run("decision_proceed_rejected_when_only_pilot_is_incomplete", func(t *testing.T) {
+	t.Run("decision_proceed_rejected_when_pilot_incomplete_or_contradicts_rows", func(t *testing.T) {
 		passSwitch := writeMutated("docs/resume-switch-results.json", "pass-switch-src.json", makePassingSwitchFixture)
 		passTrial := writeMutated("docs/resume-trial.json", "pass-trial-src.json", makePassingTrialFixture)
-		incompletePilot := filepath.Join(tmp, "pilot-incomplete.md")
-		if err := os.WriteFile(incompletePilot, []byte("# Developer Pilot Results\n\n- **Status:** `incomplete` (`0/10` eligible starts)\n"), 0o600); err != nil {
-			t.Fatalf("write %s: %v", incompletePilot, err)
-		}
 		p := writeMutated("docs/resume-decision.json", "bad-decision-pilot-only.json", func(m map[string]any) {
 			prereqs := m["live_prerequisites"].(map[string]any)
 			for _, key := range []string{"583_live_switch_proof", "577_developer_pilot", "576_paired_trial"} {
@@ -878,15 +929,36 @@ func TestResumeProgramEvidenceDossiersReject(t *testing.T) {
 			}
 			m["verdict"] = "proceed"
 		})
-		err := validateDecisionLedgerWithSources(
-			repoRoot,
-			p,
-			passSwitch,
-			passTrial,
-			incompletePilot,
-		)
-		if err == nil {
-			t.Fatal("expected decision proceed rejection when only pilot ledger is incomplete, got nil")
+		for name, body := range map[string]string{
+			"incomplete.md":   "# Pilot\n\n- **Status:** `incomplete` (`0/10`)\n",
+			"contradicted.md": "# Pilot\n\n- **Status:** `complete` (`10/10`)\n| `P01` | `ok` | `—` | `—` | `—` | `—` | `—` | `—` | `not_enrolled` |\n",
+		} {
+			pilotPath := filepath.Join(tmp, name)
+			if err := os.WriteFile(pilotPath, []byte(body), 0o600); err != nil {
+				t.Fatalf("write %s: %v", pilotPath, err)
+			}
+			if err := validateDecisionLedgerWithSources(repoRoot, p, passSwitch, passTrial, pilotPath); err == nil {
+				t.Fatalf("expected decision rejection for %s, got nil", name)
+			}
+		}
+	})
+
+	t.Run("switch_pass_missing_adverse_or_assisted_rejected", func(t *testing.T) {
+		cases := map[string]func(map[string]any){
+			"nil-recaps.json":   func(m map[string]any) { m["journeys"].([]any)[0].(map[string]any)["developer_recaps"] = nil },
+			"nil-repeated.json": func(m map[string]any) { m["journeys"].([]any)[0].(map[string]any)["repeated_rejected_approach"] = nil },
+			"assisted-hop.json": func(m map[string]any) {
+				m["journeys"].([]any)[0].(map[string]any)["hops"].([]any)[0].(map[string]any)["assisted"] = true
+			},
+		}
+		for name, tweak := range cases {
+			p := writeMutated("docs/resume-switch-results.json", name, func(m map[string]any) {
+				makePassingSwitchFixture(m)
+				tweak(m)
+			})
+			if _, err := loadAndValidateSwitchResults(repoRoot, p); err == nil {
+				t.Fatalf("expected switch pass rejection for %s, got nil", name)
+			}
 		}
 	})
 
