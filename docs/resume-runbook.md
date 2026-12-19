@@ -1,0 +1,79 @@
+# Opt-In Live Study Driver Runbook (`575` `resume-study-runner`)
+
+This runbook documents the manual, owner-approved execution and blinded scoring boundary in [`internal/eval/resume_driver_test.go`](../internal/eval/resume_driver_test.go). **No user CLI command is added and no CI job connects to live model providers.**
+
+## 1. Pre-Run Prerequisites & Private Directory (`0700`)
+
+Create a private directory **outside** the Git repository with strict `0700` permissions (symlinks and looser modes such as `0755` fail closed):
+
+```bash
+mkdir -m 0700 -p "$HOME/.local/state/sila-resume-study"
+```
+
+Place `approval.json` (mode `0600`) inside `SILA_RESUME_DIR`. Unknown fields and trailing JSON tokens are rejected (`DisallowUnknownFields`):
+
+```json
+{
+  "owner": "jadmadi",
+  "expiry": "2027-01-15T00:00:00Z",
+  "protocol_sha256": "<sha256 of docs/resume-protocol.md>",
+  "manifest_sha256": "<sha256 of evals/resume-cases.json>",
+  "candidate_sha": "<git rev-parse HEAD>",
+  "allowed_providers": ["claude", "codex"],
+  "max_cost_usd": 25.0,
+  "model_prices": {
+    "claude-sonnet-4-5-20250929": {
+      "input_per_1m_usd": 3.0,
+      "output_per_1m_usd": 15.0
+    }
+  },
+  "control_digests": {
+    "skill_sha256": "cbd31d02a6c985695f036581f57b94d4871dcb867619eb43b649bc9b66327430",
+    "start_hook_sha256": "f0ee93f35f495b9749681daeaf46885db2fb94153b12eae33341b212e12b6d7e",
+    "end_hook_sha256": "78128d69daad65b2ccf8f55d43ac23a92b0e1730cb9807e9d92be9bcf003fc03"
+  }
+}
+```
+
+## 2. Isolated Credentials, Adapter Capability & Spend Boundary
+
+- **Opt-in gate:** `TestResumeDriverLive` skips unless `SILA_RESUME_LIVE=1` is explicitly exported.
+- **Adapter capability gate:** `RunResume` requires a `ResumeCapableRunner` that actively enforces both child environment isolation (`HOME`, `XDG_*`, `SILA_DB`) and cumulative token limits (`SILA_TOKEN_BUDGET`). Adapters that ignore `ExtraEnv` or omit hard token enforcement are rejected before launch.
+- **Credential isolation:** Pass provider API credentials only inside the owner's private invocation shell, never in `approval.json`, `evals/`, or Git. Per-assignment scratch `HOME` / `XDG_*` directories isolate every arm; Arm D receives an OS-locked read-only seeded `SILA_DB` (`0400` file inside `0500` dir).
+- **Persistent worst-case reservation:** Before every invocation, the driver persists worst-case call cost (`token_budget / 1e6 * max(input_per_1m_usd, output_per_1m_usd)`) into `reservations.json` (mode `0600`) so spend limits carry across separate invocations and interrupted runs.
+- **Protocol, manifest & control pins:** Both `run` and `score` verify `docs/resume-protocol.md`, `evals/resume-cases.json`, `evals/resume-skill.md`, `evals/resume-start.sh`, and `evals/resume-end.sh` SHA-256 digests before executing.
+
+## 3. Two-Phase Blinded Execution & Scoring
+
+### Phase 1 — Run & Stage Blinded Bundles (`SILA_RESUME_PHASE=run`)
+
+Live `run` invocations require wiring an isolation- and token-budget-capable `ResumeCapableRunner` and the private offline corpus assignments into `dispatchResumeDriverLive` (the unadorned `go test` entry point fails closed with an explicit error if no capable runner/assignments are supplied, rather than silently succeeding).
+
+Outputs written inside `SILA_RESUME_DIR` (all mode `0600`, never committed to Git):
+- `.claims/<hash>.claim`: Exclusive cross-process lock files (`O_CREATE|O_EXCL`) preventing concurrent or selective duplicate retries.
+- `reservations.json`: Cumulative worst-case USD reservations persisted before each call.
+- `observations.jsonl`: Append-only process telemetry keyed by `(case_id, arm)` (`process_status`, `elapsed_ms`, `redacted_tool_events`; `adjudicated: false` until blind review).
+- `blinded-bundles.json`: Cryptographically random opaque `blind_id`s (preserved across resumes) shuffled independently of execution order, containing `process_status`, `elapsed_ms`, `trace_digest`, and arm-neutral `redacted_tool_events` (stripped of arm labels and Sila tool names).
+- `blind-key.json`: Private 1-to-1 bijection mapping each `blind_id` back to `(case_id, arm)`.
+- `run-state.json`: Records `candidate_sha` and `reserved_usd`.
+
+### Phase 2 — Adjudicate & Score (`SILA_RESUME_PHASE=score`)
+
+1. A blind reviewer inspects `blinded-bundles.json` (plus offline hidden-grader receipts) and writes `adjudication.json` (mode `0600`) with exactly one entry per `blind_id` (`accepted`, `first_correct_ms` or `null`, `critical`, `critical_reason`).
+2. Run a **second invocation** with the **identical `candidate_sha`** (writes `score-report.json` mode `0600` and logs the verdict, reason codes, and quartet denominators):
+
+```bash
+SILA_RESUME_LIVE=1 \
+SILA_RESUME_DIR="$HOME/.local/state/sila-resume-study" \
+SILA_RESUME_PHASE=score \
+SILA_RESUME_CANDIDATE_SHA="$(git rev-parse HEAD)" \
+GOTOOLCHAIN=auto go test -count=1 -v -run '^TestResumeDriverLive$' ./internal/eval
+```
+
+The scorer refuses to unblind if `adjudication.json` is missing or contains duplicate `blind_id`s, if `blind-key.json` is not a strict bijection, if `candidate_sha` differs from `approval.json` or `run-state.json`, or if any protocol, manifest, or control digest changed.
+
+## 4. Redaction, Privacy & Resumption
+
+- Strip absolute user paths, tokens, and raw customer/repo transcripts before sharing any summary.
+- Keep `SILA_RESUME_DIR` private (`0700`) and outside Git.
+- Resuming a partial run skips keys already present in `observations.jsonl` without overwriting, continues in manifest order, carries prior spend reservations from `reservations.json`, and re-stages blinded bundles covering all recorded attempts.
