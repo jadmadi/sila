@@ -103,7 +103,7 @@ if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   echo "Version must be an exact SemVer tag, for example v0.6.0." >&2
   exit 2
 fi
-if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{14}-[0-9a-f]{7,}$ ]]; then
+if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-.*[0-9]{14}-[0-9a-f]{7,}$ ]]; then
   echo "$VERSION looks like a Go pseudo-version (a source build), not a release." >&2
   echo "Publish a real tag such as v0.6.0, or a prerelease such as v0.6.0-rc.1." >&2
   exit 2
@@ -212,7 +212,17 @@ publish_release() {
   if [[ "$PUSH" != true ]]; then
     return 0
   fi
-  if git ls-remote --tags origin "refs/tags/$VERSION" 2>/dev/null | grep -q "refs/tags/$VERSION"; then
+  remote_lines="$(git ls-remote --tags origin "refs/tags/$VERSION" "refs/tags/$VERSION^{}" 2>/dev/null || true)"
+  if [[ -n "$remote_lines" ]]; then
+    remote_commit="$(printf '%s\n' "$remote_lines" | awk -v ref="refs/tags/$VERSION^{}" '$2 == ref { print $1; exit }')"
+    if [[ -z "$remote_commit" ]]; then
+      remote_commit="$(printf '%s\n' "$remote_lines" | awk -v ref="refs/tags/$VERSION" '$2 == ref { print $1; exit }')"
+    fi
+    local_commit="$(git rev-parse "$VERSION^{commit}")"
+    if [[ "$remote_commit" != "$local_commit" ]]; then
+      echo "Remote tag $VERSION points at $remote_commit, not local $local_commit; refusing to publish conflicting identity." >&2
+      exit 1
+    fi
     echo "==> Tag $VERSION already published; not pushing again"
   else
     echo "==> Pushing annotated tag $VERSION"

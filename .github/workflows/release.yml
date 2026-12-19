@@ -9,6 +9,7 @@ permissions:
   contents: write
   id-token: write
   attestations: write
+  actions: read
 
 jobs:
   release:
@@ -34,7 +35,7 @@ jobs:
             echo "Error: tag '$RELEASE_TAG' is not an exact SemVer tag." >&2
             exit 2
           fi
-          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{14}-[0-9a-f]{7,}$ ]]; then
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-.*[0-9]{14}-[0-9a-f]{7,}$ ]]; then
             echo "Error: tag '$RELEASE_TAG' looks like a Go pseudo-version." >&2
             exit 2
           fi
@@ -46,21 +47,36 @@ jobs:
           git describe --tags --exact-match
       - name: Preflight
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           IS_PRERELEASE=false
           [[ "$RELEASE_TAG" == *-* ]] && IS_PRERELEASE=true
+          TAG_SHA="$(git rev-parse HEAD)"
           git fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main
+          ON_MAIN=false
           if git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
-            echo "==> Tagged commit is on main (already verified by main CI); running fast release preflight"
-            ./build.sh --check --no-tests --public --no-install
-            go test -race -count=1 ./internal/release
-          elif [[ "$IS_PRERELEASE" == "true" ]]; then
-            echo "==> Prerelease tag outside main; running full coverage preflight"
-            SILA_TEST_PARALLEL=1 ./build.sh --check --full --public --no-install
-          else
+            ON_MAIN=true
+          fi
+          if [[ "$ON_MAIN" != "true" && "$IS_PRERELEASE" != "true" ]]; then
             echo "Error: stable release tag '$RELEASE_TAG' must point to a commit on main." >&2
             exit 1
+          fi
+          MAIN_CI_GREEN=false
+          if [[ "$ON_MAIN" == "true" ]]; then
+            GREEN_COUNT="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${TAG_SHA}&branch=main&event=push&status=completed&per_page=20" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success")] | length' 2>/dev/null || echo 0)"
+            if [[ "${GREEN_COUNT:-0}" -gt 0 ]]; then
+              MAIN_CI_GREEN=true
+            fi
+          fi
+          if [[ "$MAIN_CI_GREEN" == "true" ]]; then
+            echo "==> Main push CI succeeded for exact commit ${TAG_SHA}; running fast release preflight"
+            ./build.sh --check --no-tests --public --no-install
+            go test -race -count=1 ./internal/release
+          else
+            echo "==> No completed green main push CI run found for ${TAG_SHA}; running full coverage preflight"
+            SILA_TEST_PARALLEL=1 ./build.sh --check --full --public --no-install
           fi
       - name: Build all release assets
         env:
