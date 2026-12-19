@@ -566,6 +566,25 @@ func pilotCellMissing(cell string) bool {
 	}
 }
 
+func pilotRowZeroHints(cell string) bool {
+	v := strings.ToLower(strings.Trim(strings.TrimSpace(cell), "`*"))
+	switch v {
+	case "0", "none", "no", "false":
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidPilotID(id string) bool {
+	switch id {
+	case "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10":
+		return true
+	default:
+		return false
+	}
+}
+
 func pilotLedgerComplete(raw string) (bool, error) {
 	status, err := parsePilotLedgerStatus(raw)
 	if err != nil {
@@ -582,11 +601,10 @@ func pilotLedgerComplete(raw string) (bool, error) {
 			continue
 		}
 		id := strings.Trim(strings.TrimSpace(cols[0]), "`*")
-		if len(id) != 3 || id[0] != 'P' {
+		if !isValidPilotID(id) {
 			continue
 		}
-		rowStatus := strings.ToLower(strings.Trim(strings.TrimSpace(cols[8]), "`*"))
-		if pilotCellMissing(rowStatus) || pilotCellMissing(cols[2]) || pilotCellMissing(cols[5]) || pilotCellMissing(cols[6]) {
+		if pilotCellMissing(cols[8]) || pilotCellMissing(cols[2]) || !pilotRowZeroHints(cols[3]) || pilotCellMissing(cols[5]) || pilotCellMissing(cols[6]) {
 			continue
 		}
 		completed[id] = true
@@ -692,6 +710,9 @@ func validateDecisionLedgerWithSources(repoRoot, filePath, switchPath, trialPath
 	}
 	if hasIncompleteBlocking && doc.Verdict != VerdictInconclusive {
 		return fmt.Errorf("incomplete blocking live prerequisites require verdict=inconclusive, got %q", doc.Verdict)
+	}
+	if doc.Verdict == VerdictProceed && (!switchDoc.ProductPass || trialDoc.Verdict != VerdictProceed || !pilotComplete) {
+		return fmt.Errorf("decision verdict=proceed requires passing switch, complete pilot, and trial verdict=proceed (got trial=%q)", trialDoc.Verdict)
 	}
 	return nil
 }
