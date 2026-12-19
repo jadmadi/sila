@@ -244,13 +244,14 @@ func runEvalAdoption(ui render.UI, dbPath, project, harness, caseFilter string, 
 	}
 
 	fmt.Fprint(os.Stdout, render.RenderHeader(ui, render.Header{Command: "eval adoption", Scope: rep.Mode, Mode: rep.Verdict}))
+	fmt.Fprintf(os.Stdout, "  Evidence: %s\n", adoptionEvidenceLabel(rep.EvidenceKind))
 	if rep.DryRun {
 		fmt.Fprintf(os.Stdout, "  Dry-run plan (%d cases, harness=%s):\n", len(rep.DryRunPlan), rep.Harness)
 		for _, p := range rep.DryRunPlan {
 			fmt.Fprintf(os.Stdout, "    - %-32s expected=%-26s profile=%-10s max_turns=%d\n",
 				p.ID, p.ExpectedFirstTool, p.Profile, p.MaxTurns)
 		}
-		fmt.Fprintf(os.Stdout, "  Verdict: %s (dry-run)\n", strings.ToUpper(rep.Verdict))
+		fmt.Fprintf(os.Stdout, "  Verdict: %s (dry-run; unobserved)\n", strings.ToUpper(rep.Verdict))
 		return
 	}
 
@@ -274,5 +275,21 @@ func runEvalAdoption(ui render.UI, dbPath, project, harness, caseFilter string, 
 	fmt.Fprintf(os.Stdout, "  Verdict: %s\n", strings.ToUpper(rep.Verdict))
 	if rep.Verdict == "fail" {
 		os.Exit(1)
+	}
+}
+
+func adoptionEvidenceLabel(kind string) string {
+	switch kind {
+	case adoption.EvidenceKindScriptedContract:
+		return "scripted_contract (offline surface/trigger contract check; independent agent choice and task success are separate unknowns)"
+	case adoption.EvidenceKindLiveObservation:
+		return "live_observation (recorded tool-call trace; captured tool calls alone do not establish completed task work)"
+	case adoption.EvidenceKindDryRun:
+		return "dry_run (unobserved execution plan; no live session started)"
+	default:
+		if kind == "" {
+			return "unknown"
+		}
+		return kind
 	}
 }
