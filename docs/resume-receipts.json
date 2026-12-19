@@ -1,8 +1,9 @@
 {
   "schema": "sila/resume-receipt-cost/v1",
-  "candidate_sha": "a1db757f01109a030226abc993c3698f816f3534",
+  "candidate_sha": "f063414c56a33a7b59816970d52644c66dd7ee52",
   "go_version": "go1.27.5",
   "decision_rule": "recommend shadow replay only when verdict_discrepancies == 0 and command_reduction_pct >= 30.0",
+  "build_cache_condition": "warmed via one untimed go test invocation per scenario before timing both arms",
   "baseline": {
     "command": "sila goals --no-sync --json",
     "total": 5,
@@ -15,8 +16,8 @@
   "uncached_total_commands": 21,
   "shadow_total_commands": 5,
   "command_reduction_pct": 76.19047619047619,
-  "uncached_total_wall_ms": 8939.517,
-  "shadow_total_wall_ms": 2645.12,
+  "uncached_total_wall_ms": 8403.898000000003,
+  "shadow_total_wall_ms": 2531.2219999999998,
   "verdict_discrepancies": 0,
   "recommendation": "proceed_to_shadow_replay",
   "historical_labor_status": "unknown (not inferred from commit counts)",
@@ -35,8 +36,8 @@
       "shadow_cache_hits": 2,
       "shadow_cache_misses": 1,
       "verdict_discrepancies": 0,
-      "uncached_wall_ms": 1386.875,
-      "shadow_wall_ms": 539.416
+      "uncached_wall_ms": 1230.645,
+      "shadow_wall_ms": 470.56
     },
     {
       "name": "mixed",
@@ -52,8 +53,8 @@
       "shadow_cache_hits": 4,
       "shadow_cache_misses": 1,
       "verdict_discrepancies": 0,
-      "uncached_wall_ms": 1998.895,
-      "shadow_wall_ms": 479.585
+      "uncached_wall_ms": 1907.19,
+      "shadow_wall_ms": 457.819
     },
     {
       "name": "code_only",
@@ -69,8 +70,8 @@
       "shadow_cache_hits": 4,
       "shadow_cache_misses": 1,
       "verdict_discrepancies": 0,
-      "uncached_wall_ms": 2068.062,
-      "shadow_wall_ms": 506.164
+      "uncached_wall_ms": 1975.443,
+      "shadow_wall_ms": 471.708
     },
     {
       "name": "policy",
@@ -86,8 +87,8 @@
       "shadow_cache_hits": 2,
       "shadow_cache_misses": 1,
       "verdict_discrepancies": 0,
-      "uncached_wall_ms": 1288.653,
-      "shadow_wall_ms": 483.132
+      "uncached_wall_ms": 1199.005,
+      "shadow_wall_ms": 468.234
     },
     {
       "name": "lockfile",
@@ -103,8 +104,8 @@
       "shadow_cache_hits": 4,
       "shadow_cache_misses": 1,
       "verdict_discrepancies": 0,
-      "uncached_wall_ms": 2043.702,
-      "shadow_wall_ms": 487.553
+      "uncached_wall_ms": 1913.205,
+      "shadow_wall_ms": 488.121
     },
     {
       "name": "missing_evidence",
@@ -120,8 +121,8 @@
       "shadow_cache_hits": 0,
       "shadow_cache_misses": 0,
       "verdict_discrepancies": 0,
-      "uncached_wall_ms": 58.962,
-      "shadow_wall_ms": 54.626
+      "uncached_wall_ms": 70.602,
+      "shadow_wall_ms": 69.765
     },
     {
       "name": "tampered_evidence",
@@ -138,8 +139,8 @@
       "shadow_cache_hits": 0,
       "shadow_cache_misses": 0,
       "verdict_discrepancies": 0,
-      "uncached_wall_ms": 94.368,
-      "shadow_wall_ms": 94.644
+      "uncached_wall_ms": 107.808,
+      "shadow_wall_ms": 105.015
     }
   ]
 }

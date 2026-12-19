@@ -34,19 +34,11 @@ var shadowEnvAllowlist = map[string]bool{
 }
 
 type shadowCheckSpec struct {
-	GoalSlug                                                                        string
-	SubjectID                                                                       string
-	TreeHash                                                                        string
-	Binary                                                                          string
+	GoalSlug, SubjectID, TreeHash, Binary, Cwd                                      string
 	Argv                                                                            []string
-	Cwd                                                                             string
-	Env                                                                             map[string]string
-	InputDigests                                                                    map[string]string
-	InputRoot                                                                       string
-	Toolchain                                                                       string
-	PolicyVersion                                                                   string
+	Env, InputDigests                                                               map[string]string
+	InputRoot, Toolchain, PolicyVersion, EvidencePath                               string
 	Deterministic, NetworkAccess, TimeDependent, InputsComplete, RunCheckOnVerified bool
-	EvidencePath                                                                    string
 }
 
 type shadowExecResult struct {
@@ -96,13 +88,6 @@ func sha256HexBytes(b []byte) string {
 // computeShadowCacheKey builds a collision-resistant SHA-256 over length-delimited
 // tree, binary, argv, cwd, allowlisted env, complete input digests, toolchain, and policy.
 func computeShadowCacheKey(spec shadowCheckSpec) (string, error) {
-	if !spec.Deterministic || spec.NetworkAccess || spec.TimeDependent || !spec.InputsComplete {
-		return "", errors.New("non-deterministic or incomplete check inputs")
-	}
-	if strings.TrimSpace(spec.TreeHash) == "" || strings.TrimSpace(spec.Binary) == "" || strings.TrimSpace(spec.Cwd) == "" ||
-		strings.TrimSpace(spec.Toolchain) == "" || strings.TrimSpace(spec.PolicyVersion) == "" || len(spec.InputDigests) == 0 {
-		return "", errors.New("missing required tree, binary, cwd, toolchain, policy, or inputs")
-	}
 	envKeys := make([]string, 0, len(spec.Env))
 	for k := range spec.Env {
 		if !shadowEnvAllowlist[k] {
@@ -111,6 +96,13 @@ func computeShadowCacheKey(spec shadowCheckSpec) (string, error) {
 		envKeys = append(envKeys, k)
 	}
 	sort.Strings(envKeys)
+	if !spec.Deterministic || spec.NetworkAccess || spec.TimeDependent || !spec.InputsComplete {
+		return "", errors.New("non-deterministic or incomplete check inputs")
+	}
+	if strings.TrimSpace(spec.TreeHash) == "" || strings.TrimSpace(spec.Binary) == "" || strings.TrimSpace(spec.Cwd) == "" ||
+		strings.TrimSpace(spec.Toolchain) == "" || strings.TrimSpace(spec.PolicyVersion) == "" || len(spec.InputDigests) == 0 {
+		return "", errors.New("missing required tree, binary, cwd, toolchain, policy, or inputs")
+	}
 	inputKeys := make([]string, 0, len(spec.InputDigests))
 	for k, digest := range spec.InputDigests {
 		if strings.TrimSpace(k) == "" || strings.TrimSpace(digest) == "" {
@@ -455,6 +447,7 @@ type receiptCostReport struct {
 	CandidateSHA          string                  `json:"candidate_sha"`
 	GoVersion             string                  `json:"go_version"`
 	DecisionRule          string                  `json:"decision_rule"`
+	BuildCacheCondition   string                  `json:"build_cache_condition"`
 	Baseline              receiptBaselineSummary  `json:"baseline"`
 	GoalCount             int                     `json:"goal_count"`
 	ScenarioCount         int                     `json:"scenario_count"`
@@ -741,6 +734,12 @@ func TestResumeReplay(t *testing.T) {
 
 			specs := buildReplaySpecsForRepo(t, dir, slugs, allowEnv, false)
 
+			// Equalize Go build cache before timing either arm so cold compile
+			// overhead does not bias uncached_wall_ms vs shadow_wall_ms.
+			if len(specs) > 0 {
+				_, _ = realExec(new(atomic.Int32))(context.Background(), specs[0])
+			}
+
 			var uncachedCalls, shadowCalls atomic.Int32
 			uStart := time.Now()
 			refDecisions := make([]shadowDecision, 0, len(specs))
@@ -800,6 +799,7 @@ func TestResumeReplay(t *testing.T) {
 				CandidateSHA:          strings.TrimSpace(string(headOut)),
 				GoVersion:             runtime.Version(),
 				DecisionRule:          "recommend shadow replay only when verdict_discrepancies == 0 and command_reduction_pct >= 30.0",
+				BuildCacheCondition:   "warmed via one untimed go test invocation per scenario before timing both arms",
 				Baseline:              baseline,
 				GoalCount:             len(slugs),
 				ScenarioCount:         len(scenarioReports),
@@ -956,31 +956,31 @@ func TestResumeReplayReject(t *testing.T) {
 		planner := newShadowPlanner()
 		_ = evaluateGoal(context.Background(), baseRepo, specs[0], planner, mkOK(&calls))
 		d1 := evaluateGoal(context.Background(), baseRepo, specs[1], planner, mkOK(&calls))
-		if d1.Verdict != "rejected_env" || d1.CheckPassed || d1.Reused || calls.Load() != 1 {
-			t.Fatalf("unknown env must fail closed without execution (calls=%d d1=%+v)", calls.Load(), d1)
+		specs[1].NetworkAccess = true
+		d2 := evaluateGoal(context.Background(), baseRepo, specs[1], planner, mkOK(&calls))
+		if d1.Verdict != "rejected_env" || d2.Verdict != "rejected_env" || d1.CheckPassed || d2.CheckPassed || calls.Load() != 1 {
+			t.Fatalf("unknown env must fail closed without execution (calls=%d d1=%+v d2=%+v)", calls.Load(), d1, d2)
 		}
 	})
 
 	t.Run("nondeterministic_never_reuses", func(t *testing.T) {
-		for _, mode := range []string{"network", "time", "incomplete"} {
-			t.Run(mode, func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			mod  func(*shadowCheckSpec)
+		}{
+			{"network", func(s *shadowCheckSpec) { s.NetworkAccess = true }},
+			{"time", func(s *shadowCheckSpec) { s.TimeDependent = true }},
+			{"incomplete", func(s *shadowCheckSpec) { s.InputsComplete = false }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
 				specs := buildReplaySpecsForRepo(t, baseRepo, slugs[:2], allowEnv, true)
-				for i := range specs {
-					switch mode {
-					case "network":
-						specs[i].NetworkAccess = true
-					case "time":
-						specs[i].TimeDependent = true
-					case "incomplete":
-						specs[i].InputsComplete = false
-					}
-				}
+				tc.mod(&specs[0])
+				tc.mod(&specs[1])
 				var calls atomic.Int32
 				planner := newShadowPlanner()
 				_ = evaluateGoal(context.Background(), baseRepo, specs[0], planner, mkOK(&calls))
-				d1 := evaluateGoal(context.Background(), baseRepo, specs[1], planner, mkOK(&calls))
-				if d1.Reused || calls.Load() != 2 {
-					t.Fatalf("%s check must never reuse (calls=%d reused=%v)", mode, calls.Load(), d1.Reused)
+				if d1 := evaluateGoal(context.Background(), baseRepo, specs[1], planner, mkOK(&calls)); d1.Reused || calls.Load() != 2 {
+					t.Fatalf("%s check must never reuse (calls=%d reused=%v)", tc.name, calls.Load(), d1.Reused)
 				}
 			})
 		}
