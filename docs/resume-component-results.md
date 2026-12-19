@@ -8,15 +8,18 @@
   - `go test -count=1 -v -run ^TestResumeComponents$ ./internal/eval` (exit `0`, PASS)
   - `go test -count=1 -v -run ^TestResumeComponentsReject$ ./internal/eval` (exit `0`, PASS)
 - **Protocol:** 30 paired repetitions per supported cell (`seed = 20261217`),
-  3 history scales (`1`, `10`, `100` prior sessions), 2 isolated project roots
-  (`repoA` target + `repoB` sibling canary), read-only seeded SQLite stores
-  (`store.OpenRO`), optional inputs removed at the fixture boundary only.
+  3 history scales (`1`, `10`, `100` background history messages representing
+  prior session volume), 2 isolated project roots (`repoA` target + `repoB`
+  sibling canary), read-only seeded SQLite stores (`store.OpenRO`), optional
+  inputs removed at the fixture boundary only.
 
 ## Controlled Omission & Interaction Results
 
 All 18 supported `(scale, cell)` combinations achieved `30/30` deterministic
-output agreement (`det = true`, checked via normalized SHA-256 separately from
-elapsed timing) and `0/30` cross-project leakage (`0/540` total).
+agreement across the audited decision view (`det = true`, hashing `TopFacts`,
+`Lessons`, top transcript `RecallPack` hit, `ActiveGoal.Slug`, and
+correctness/staleness flags separately from elapsed timing and unhashed
+briefing fields) and `0/30` cross-project leakage (`0/540` total).
 
 ### Scale: 1 Prior Session (`n = 30` paired reps / cell)
 

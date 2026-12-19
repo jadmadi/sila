@@ -24,7 +24,7 @@ binary based on feature count.
 | `lineage` | `core` | `internal/store/memory_lifecycle.go:(*Store).NonCurrentMemoryFactIDs` | `internal/dream/prime.go:BuildPrimeBriefWithOptions` | `project` / `enabled` | `exercised` |
 | `recall` | `core` | `internal/dream/recall.go:RecallSolutions` | `internal/dream/prime.go:BuildPrimeBriefWithOptions` | `project` / `enabled` | `exercised` |
 | `handoffs` | `core` | `internal/store/revision.go:(*Store).SaveHandoffChecked` | `internal/dream/prime.go:BuildPrimeBriefWithOptions` | `project+branch` / `enabled` | `exercised` |
-| `rules_and_skills` | `optional` | `internal/skills/catalog.go:SearchCatalogWithLessons` | `cmd/sila/main.go:main` | `project+user` / `opt_in_sync` | `exercised` |
+| `rules_and_skills` | `optional` | `internal/skills/catalog.go:SearchCatalogWithLessons` | `internal/mcp/skills_tools.go:(*Server).handleSkillSearch` | `project+user` / `opt_in_sync` | `exercised` |
 | `goals` | `optional` | `internal/goals/goals.go:ScanGoalsReadOnly` | `internal/dream/prime.go:BuildPrimeBriefWithOptions` | `repo` / `opt_in_when_goals_dir_present` | `exercised` |
 | `ownership` | `optional` | `internal/goals/worktree_state.go:LoadEffectiveClaimReadOnly` | `internal/dream/prime.go:BuildPrimeBriefWithOptions` | `repo+worktree` / `opt_in_when_claimed` | `exercised` |
 | `gates` | `optional` | `cmd/sila/gate_compact.go:writeGateRunReceipt` | *(none — feedback edge absent)* | `repo` / `opt_in` | `absent` |

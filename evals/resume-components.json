@@ -97,11 +97,11 @@
       "producer_symbol": "SearchCatalogWithLessons",
       "input": "Local SKILL.md files, AGENTS.md/GEMINI.md rule blocks, and project lessons",
       "output": "Fused skill search results and rule budget audit diagnostics (internal/gate/rules.go:AuditRuleBudget)",
-      "consumer_path": "cmd/sila/main.go",
-      "consumer_symbol": "main",
+      "consumer_path": "internal/mcp/skills_tools.go",
+      "consumer_symbol": "(*Server).handleSkillSearch",
       "scope": "project+user",
       "default": "opt_in_sync",
-      "disabled_behavior": "Core prime/recall continues unaffected; rule sync and skill lookup return empty unless configured.",
+      "disabled_behavior": "Core prime/recall continues unaffected; MCP lesson-fused skill search and CLI SearchCatalog return empty unless configured.",
       "cost_metric": "rule_budget_bytes, catalog_scan_ms",
       "quality_metric": "rule_budget_compliance, skill_lesson_fusion_hits",
       "evidence": "internal/gate/rules_test.go:TestAuditRuleBudget_Clean; internal/mcp/server_test.go:TestSyncRulesMCPTool",
@@ -259,7 +259,7 @@
       "disabled_behavior": "Zero network requests are made; all core continuity workflows remain 100% local-first.",
       "cost_metric": "payload_bytes, http_timeout_ms",
       "quality_metric": "consent_gate_enforcement, secret_redaction_pass",
-      "evidence": "internal/cloud/publish_test.go:TestBuildPublishPayloadAndRedaction; internal/cloud/client_test.go:TestActiveCloudConsentGate (remote worker ingestion outside checkout is unknown)",
+      "evidence": "cmd/sila/cloud_test.go:TestCloudCLIConfigured; internal/cloud/publish_test.go:TestBuildPublishPayloadAndRedaction; internal/cloud/publish_test.go:TestPublishKnowledgeHTTP; internal/cloud/client_test.go:TestActiveCloudConsentGate (remote worker ingestion outside checkout is unknown)",
       "external_boundary": "Remote Cloudflare Worker and D1 edge storage live in sibling repository jadmadi/sila-worker (outside this checkout; remote consumer runtime behavior is unknown here).",
       "status": "exercised"
     }
