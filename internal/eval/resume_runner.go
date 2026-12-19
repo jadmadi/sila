@@ -432,11 +432,44 @@ func appendObservationJSONL(path string, obs ResumeObservation) error {
 	return f.Close()
 }
 
-func materializeSnapshot(isoRepo string, snapBytes []byte, wantSHA string) error {
-	if err := os.WriteFile(filepath.Join(isoRepo, "snapshot.state"), snapBytes, 0o600); err != nil {
-		return fmt.Errorf("write snapshot state: %w", err)
+// ResumeSnapshotSpec describes a frozen repository checkout and optional
+// partial working-tree diff materialized into the isolated repo before dispatch.
+type ResumeSnapshotSpec struct {
+	BaseRepo    string `json:"base_repo"`
+	BaseCommit  string `json:"base_commit"`
+	PartialDiff string `json:"partial_diff,omitempty"`
+}
+
+func materializeSnapshot(ctx context.Context, scratchRoot, isoRepo string, snapBytes []byte, wantSHA string) error {
+	var spec ResumeSnapshotSpec
+	dec := json.NewDecoder(strings.NewReader(string(snapBytes)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&spec); err != nil {
+		return fmt.Errorf("parse frozen snapshot spec: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(isoRepo, ".resume-snapshot.sha256"), []byte(wantSHA+"\n"), 0o600); err != nil {
+	if strings.TrimSpace(spec.BaseRepo) == "" || strings.TrimSpace(spec.BaseCommit) == "" {
+		return errors.New("frozen snapshot spec requires base_repo and base_commit")
+	}
+	fi, err := os.Stat(spec.BaseRepo)
+	if err != nil || !fi.IsDir() {
+		return fmt.Errorf("frozen snapshot base_repo %q unavailable", spec.BaseRepo)
+	}
+	cloneCmd := exec.CommandContext(ctx, "git", "clone", "--no-hardlinks", "--quiet", spec.BaseRepo, isoRepo)
+	if out, err := cloneCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("clone frozen snapshot repo: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	coCmd := exec.CommandContext(ctx, "git", "-C", isoRepo, "checkout", "--quiet", "--detach", spec.BaseCommit)
+	if out, err := coCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("checkout frozen base commit %s: %w (%s)", spec.BaseCommit, err, strings.TrimSpace(string(out)))
+	}
+	if strings.TrimSpace(spec.PartialDiff) != "" {
+		applyCmd := exec.CommandContext(ctx, "git", "-C", isoRepo, "apply", "--whitespace=nowarn", "-")
+		applyCmd.Stdin = strings.NewReader(spec.PartialDiff)
+		if out, err := applyCmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("apply frozen partial diff: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+	}
+	if err := os.WriteFile(filepath.Join(scratchRoot, ".resume-snapshot.sha256"), []byte(wantSHA+"\n"), 0o600); err != nil {
 		return fmt.Errorf("write snapshot digest: %w", err)
 	}
 	return nil
@@ -545,9 +578,10 @@ func seedArmDReadOnlyStore(ctx context.Context, isoStoreDir, isoRepo, caseID str
 		briefBudget = 200
 	}
 	summary, err := dream.BuildPrimeBriefWithOptions(ro, dream.PrimeOptions{
-		Ctx:        ctx,
-		ProjectDir: isoRepo,
-		MaxTokens:  briefBudget,
+		Ctx:             ctx,
+		ProjectDir:      isoRepo,
+		MaxTokens:       briefBudget,
+		IncludeMarkdown: true,
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("build arm D prime brief: %w", err)
@@ -555,6 +589,9 @@ func seedArmDReadOnlyStore(ctx context.Context, isoStoreDir, isoRepo, caseID str
 	briefMD := ""
 	if summary != nil {
 		briefMD = strings.TrimSpace(summary.Markdown)
+	}
+	if briefMD == "" {
+		return "", "", fmt.Errorf("arm D prime brief is empty for %s", caseID)
 	}
 	return dbPath, briefMD, nil
 }
@@ -647,14 +684,10 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 	isoData := filepath.Join(scratchRoot, "xdg-data")
 	isoCache := filepath.Join(scratchRoot, "xdg-cache")
 	isoRepo := filepath.Join(scratchRoot, "repo")
-	for _, d := range []string{isoHome, isoConfig, isoData, isoCache, isoRepo} {
+	for _, d := range []string{isoHome, isoConfig, isoData, isoCache} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return ResumeObservation{}, err
 		}
-	}
-
-	if err := materializeSnapshot(isoRepo, payloads.snapBytes, a.SnapshotSHA256); err != nil {
-		return ResumeObservation{}, err
 	}
 
 	sessionID := fmt.Sprintf("resume-%s-%s-%s", a.CaseID, a.Arm, sha256HexOfBytes([]byte(fmt.Sprintf("%s|%s|%d", a.CaseID, a.Arm, time.Now().UnixNano())))[:12])
@@ -704,6 +737,13 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		}
 		keepClaim = true
 		return obs, ctxErr
+	}
+
+	if snapErr := materializeSnapshot(runCtx, scratchRoot, isoRepo, payloads.snapBytes, a.SnapshotSHA256); snapErr != nil {
+		if ctxErr := runCtx.Err(); ctxErr != nil {
+			return persistSetupTimeout(ctxErr)
+		}
+		return ResumeObservation{}, snapErr
 	}
 
 	var armDBrief string

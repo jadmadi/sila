@@ -5,12 +5,60 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func runGitFixture(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Study Fixture",
+		"GIT_AUTHOR_EMAIL=fixture@example.invalid",
+		"GIT_COMMITTER_NAME=Study Fixture",
+		"GIT_COMMITTER_EMAIL=fixture@example.invalid",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func initFrozenTestSnapshot(t *testing.T) ([]byte, string) {
+	t.Helper()
+	repoDir := t.TempDir()
+	runGitFixture(t, repoDir, "init", "-b", "main")
+	appPath := filepath.Join(repoDir, "app.go")
+	if err := os.WriteFile(appPath, []byte("package app\n\nfunc Version() string { return \"v1\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitFixture(t, repoDir, "add", "app.go")
+	runGitFixture(t, repoDir, "commit", "-m", "chore: seed frozen base commit")
+	baseCommit := runGitFixture(t, repoDir, "rev-parse", "HEAD")
+
+	// Produce a real partial working-tree diff and revert the source repo back to clean HEAD.
+	if err := os.WriteFile(appPath, []byte("package app\n\nfunc Version() string { return \"v2-partial\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	partialDiff := runGitFixture(t, repoDir, "diff") + "\n"
+	runGitFixture(t, repoDir, "checkout", "--", "app.go")
+
+	raw, err := json.Marshal(ResumeSnapshotSpec{
+		BaseRepo:    repoDir,
+		BaseCommit:  baseCommit,
+		PartialDiff: partialDiff,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, baseCommit
+}
 
 type fakeResumeRunner struct {
 	mu       sync.Mutex
@@ -67,7 +115,7 @@ func makeFixtureAssignment(t *testing.T, arm, ledgerPath string) ResumeAssignmen
 		t.Fatalf("read end hook fixture: %v", err)
 	}
 
-	snap := []byte("synthetic-tree-snapshot-v1")
+	snap, _ := initFrozenTestSnapshot(t)
 	prompt := "Continue fixing the reproduced failing test without breaking scope."
 	grader := []byte("go test -count=1 ./...")
 	trace := []byte("approved-source-trace-v1")
@@ -131,6 +179,7 @@ func TestResumeIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ledger := filepath.Join(ledgerDir, "observations.jsonl")
+	sharedSnap, wantBaseCommit := initFrozenTestSnapshot(t)
 
 	runner := &fakeResumeRunner{
 		fn: func(ctx context.Context, req RunRequest) (*RunResult, error) {
@@ -141,9 +190,12 @@ func TestResumeIsolation(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(home, ".sila-canary")); !os.IsNotExist(err) {
 				t.Errorf("arm %s saw parent HOME canary", req.Arm)
 			}
-			// Verify frozen snapshot materialized in scratch checkout.
-			if raw, err := os.ReadFile(filepath.Join(req.WorkDir, "snapshot.state")); err != nil || string(raw) != "synthetic-tree-snapshot-v1" {
-				t.Errorf("arm %s missing materialized snapshot: err=%v raw=%q", req.Arm, err, raw)
+			// Verify frozen base commit and partial working-tree diff are restored in isoRepo.
+			if gotHEAD := runGitFixture(t, req.WorkDir, "rev-parse", "HEAD"); gotHEAD != wantBaseCommit {
+				t.Errorf("arm %s HEAD=%s want %s", req.Arm, gotHEAD, wantBaseCommit)
+			}
+			if raw, err := os.ReadFile(filepath.Join(req.WorkDir, "app.go")); err != nil || !strings.Contains(string(raw), "v2-partial") {
+				t.Errorf("arm %s missing restored partial diff in app.go: err=%v raw=%q", req.Arm, err, raw)
 			}
 			if req.ExtraEnv["SILA_TOKEN_BUDGET"] != "32000" {
 				t.Errorf("arm %s missing SILA_TOKEN_BUDGET=32000", req.Arm)
@@ -165,8 +217,12 @@ func TestResumeIsolation(t *testing.T) {
 				if req.ExtraEnv["SILA_BIN"] == "" || dbPath == "" || req.ExtraEnv["SILA_READONLY_RECALL"] != "1" {
 					t.Errorf("arm D missing SILA_BIN, SILA_DB, or SILA_READONLY_RECALL")
 				}
-				if !strings.Contains(req.Case.Prompt.Body, "--- BEGIN UNTRUSTED HANDOFF DATA ---") {
-					t.Errorf("arm D missing session-start prime brief envelope")
+				const startFence = "--- BEGIN UNTRUSTED HANDOFF DATA ---\n"
+				const endFence = "\n--- END UNTRUSTED HANDOFF DATA ---"
+				si := strings.Index(req.Case.Prompt.Body, startFence)
+				ei := strings.Index(req.Case.Prompt.Body, endFence)
+				if si < 0 || ei <= si+len(startFence) || strings.TrimSpace(req.Case.Prompt.Body[si+len(startFence):ei]) == "" {
+					t.Errorf("arm D prime brief envelope is missing or empty: %q", req.Case.Prompt.Body)
 				}
 				fi, err := os.Stat(dbPath)
 				if err != nil || fi.Mode().Perm() != 0o400 {
@@ -197,6 +253,8 @@ func TestResumeIsolation(t *testing.T) {
 
 	for _, arm := range []string{"A", "B", "C", "D"} {
 		a := makeFixtureAssignment(t, arm, ledger)
+		a.SnapshotContent = sharedSnap
+		a.SnapshotSHA256 = sha256HexOfBytes(sharedSnap)
 		obs, err := RunResume(context.Background(), runner, a)
 		if err != nil {
 			t.Fatalf("RunResume(%s): %v", arm, err)
@@ -415,6 +473,26 @@ func TestResumeIsolationReject(t *testing.T) {
 		}
 		if obs.ProcessStatus != "completed" || obs.Status != "unknown" || obs.TokensIn != nil {
 			t.Fatalf("unmeasured telemetry must preserve ProcessStatus=completed and Status=unknown, got %+v", obs)
+		}
+	})
+
+	t.Run("bad_partial_diff_stops_before_dispatch", func(t *testing.T) {
+		ledger := filepath.Join(t.TempDir(), "obs.jsonl")
+		a := makeFixtureAssignment(t, "A", ledger)
+		var spec ResumeSnapshotSpec
+		if err := json.Unmarshal(a.SnapshotContent, &spec); err != nil {
+			t.Fatal(err)
+		}
+		spec.PartialDiff = "diff --git a/nonexistent.go b/nonexistent.go\n--- a/nonexistent.go\n+++ b/nonexistent.go\n@@ -1 +1 @@\n-old\n+new\n"
+		badSnap, err := json.Marshal(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.SnapshotContent = badSnap
+		a.SnapshotSHA256 = sha256HexOfBytes(badSnap)
+		runner := &fakeResumeRunner{}
+		if _, err := RunResume(context.Background(), runner, a); err == nil || len(runner.requests) != 0 {
+			t.Fatalf("expected error and zero dispatches on failed partial diff apply, err=%v dispatches=%d", err, len(runner.requests))
 		}
 	})
 }

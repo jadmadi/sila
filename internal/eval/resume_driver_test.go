@@ -1,15 +1,13 @@
 package eval
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"math/big"
 	"os"
@@ -105,23 +103,6 @@ type resumeDriverConfig struct {
 	PrivateDir, Phase, CandidateSHA, Provider                         string
 	ProtocolPath, ManifestPath, SkillPath, StartHookPath, EndHookPath string
 	Now                                                               time.Time
-}
-
-func loadStrictJSON(path string, dst any) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return errors.New("unexpected trailing JSON content")
-	}
-	return nil
 }
 
 func verifyPrivateDir0700(dir string) error {
@@ -313,51 +294,98 @@ func orderAndValidateContiguousBatch(assignments []ResumeAssignment, manifestMap
 	return ordered, nil
 }
 
-// reserveSpendAtomically serializes spend check and durable reservation update
-// across processes, supports stale-lock recovery (>5m), and reuses an existing
-// reservation for the same (case_id, arm) so pre-dispatch retries never double-charge.
+// reserveSpendAtomically serializes spend checks and updates across processes
+// via an OS-locked, crash-released SQLite BEGIN IMMEDIATE transaction, reusing
+// sufficient existing (case_id, arm) reservations while reserving any shortfall.
 func reserveSpendAtomically(privDir, candidateSHA, caseID, arm string, callReserve, maxCostUSD float64) (float64, error) {
-	lockPath := filepath.Join(privDir, "reservations.lock")
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		if os.IsExist(err) {
-			if fi, serr := os.Stat(lockPath); serr == nil && time.Since(fi.ModTime()) > 5*time.Minute {
-				_ = os.Remove(lockPath)
-				f, err = os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-			}
-		}
-		if err != nil {
-			return 0, fmt.Errorf("acquire reservation lock: %w", err)
-		}
+	dbPath := filepath.Join(privDir, "reservations.db")
+	if f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
+		return 0, fmt.Errorf("create reservation db: %w", err)
+	} else {
+		_ = f.Chmod(0o600)
+		_ = f.Close()
 	}
-	_, _ = fmt.Fprintf(f, "pid=%d ts=%s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339Nano))
-	_ = f.Close()
-	defer os.Remove(lockPath)
-
-	resPath := filepath.Join(privDir, "reservations.json")
-	var led reservationLedger
-	if err := loadStrictJSON(resPath, &led); err != nil {
-		if os.IsNotExist(err) {
-			led = reservationLedger{CandidateSHA: candidateSHA}
-		} else {
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(DELETE)")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return 0, fmt.Errorf("acquire reservation lock: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+	const ddl = `CREATE TABLE IF NOT EXISTS spend_reservations (case_id TEXT NOT NULL, arm TEXT NOT NULL, candidate_sha TEXT NOT NULL, reserved_usd REAL NOT NULL, PRIMARY KEY(case_id, arm))`
+	if _, err := conn.ExecContext(ctx, ddl); err != nil {
+		return 0, err
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT case_id, arm, candidate_sha, reserved_usd FROM spend_reservations ORDER BY case_id, arm`)
+	if err != nil {
+		return 0, err
+	}
+	led, existingIdx := reservationLedger{CandidateSHA: candidateSHA}, -1
+	for rows.Next() {
+		var cid, a, csha string
+		var usd float64
+		if err := rows.Scan(&cid, &a, &csha, &usd); err != nil {
+			_ = rows.Close()
 			return 0, err
 		}
-	} else if led.CandidateSHA != candidateSHA {
-		return 0, fmt.Errorf("reservations candidate_sha %s != %s", led.CandidateSHA, candidateSHA)
+		if csha != candidateSHA {
+			_ = rows.Close()
+			return 0, fmt.Errorf("reservations candidate_sha %s != %s", csha, candidateSHA)
+		}
+		if cid == caseID && a == arm {
+			existingIdx = len(led.Entries)
+		}
+		led.Entries = append(led.Entries, reservationEntry{CaseID: cid, Arm: a, ReservedUSD: usd})
+		led.TotalUSD += usd
 	}
-	for _, e := range led.Entries {
-		if e.CaseID == caseID && e.Arm == arm {
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	delta := callReserve
+	if existingIdx >= 0 {
+		delta = callReserve - led.Entries[existingIdx].ReservedUSD
+		if delta <= 1e-12 {
+			_, _ = conn.ExecContext(ctx, "COMMIT")
+			committed = true
 			return led.TotalUSD, nil
 		}
 	}
-	if led.TotalUSD+callReserve > maxCostUSD+1e-12 {
-		return led.TotalUSD, fmt.Errorf("spend cap reached: reserved %.6f + next %.6f > max %.6f", led.TotalUSD, callReserve, maxCostUSD)
+	if led.TotalUSD+delta > maxCostUSD+1e-12 {
+		return led.TotalUSD, fmt.Errorf("spend cap reached: reserved %.6f + next %.6f > max %.6f", led.TotalUSD, delta, maxCostUSD)
 	}
-	led.TotalUSD += callReserve
-	led.Entries = append(led.Entries, reservationEntry{CaseID: caseID, Arm: arm, ReservedUSD: callReserve})
-	if err := writePrivateJSON0600(resPath, led); err != nil {
+	if existingIdx >= 0 {
+		if _, err := conn.ExecContext(ctx, `UPDATE spend_reservations SET reserved_usd=? WHERE case_id=? AND arm=?`, callReserve, caseID, arm); err != nil {
+			return led.TotalUSD, err
+		}
+		led.Entries[existingIdx].ReservedUSD = callReserve
+	} else {
+		if _, err := conn.ExecContext(ctx, `INSERT INTO spend_reservations(case_id,arm,candidate_sha,reserved_usd) VALUES (?,?,?,?)`, caseID, arm, candidateSHA, callReserve); err != nil {
+			return led.TotalUSD, err
+		}
+		led.Entries = append(led.Entries, reservationEntry{CaseID: caseID, Arm: arm, ReservedUSD: callReserve})
+	}
+	led.TotalUSD += delta
+	if err := writePrivateJSON0600(filepath.Join(privDir, "reservations.json"), led); err != nil {
 		return led.TotalUSD, err
 	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return led.TotalUSD, err
+	}
+	committed = true
 	return led.TotalUSD, nil
 }
 
@@ -420,7 +448,8 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 	// Validate prior candidate state, reservations, and blind-key mapping BEFORE
 	// any dispatch or no-call resume so corrupt state or candidate drift fails closed.
 	var totalReserved float64
-	if led, lerr := loadReservationsReadOnly(filepath.Join(cfg.PrivateDir, "reservations.json")); lerr == nil {
+	var led reservationLedger
+	if lerr := loadStrictJSON(filepath.Join(cfg.PrivateDir, "reservations.json"), &led); lerr == nil {
 		if led.CandidateSHA != app.CandidateSHA {
 			return nil, 0, fmt.Errorf("reservations candidate_sha %s != approval %s", led.CandidateSHA, app.CandidateSHA)
 		}
@@ -530,14 +559,6 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 	return ranNow, totalReserved, nil
 }
 
-func loadReservationsReadOnly(path string) (reservationLedger, error) {
-	var led reservationLedger
-	if err := loadStrictJSON(path, &led); err != nil {
-		return reservationLedger{}, err
-	}
-	return led, nil
-}
-
 func runResumeDriverScorePhase(cfg resumeDriverConfig) (ResumeReport, error) {
 	app, err := validateApproval(cfg)
 	if err != nil {
@@ -617,56 +638,6 @@ func runResumeDriverScorePhase(cfg resumeDriverConfig) (ResumeReport, error) {
 		return rep, err
 	}
 	return rep, nil
-}
-
-func readObservationsJSONL(path string) ([]ResumeObservation, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var rows []ResumeObservation
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var r ResumeObservation
-		if err := json.Unmarshal([]byte(line), &r); err != nil {
-			return nil, err
-		}
-		rows = append(rows, r)
-	}
-	return rows, sc.Err()
-}
-
-func writePrivateJSON0600(path string, v any) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.tmp.%d", path, time.Now().UnixNano())
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(append(raw, '\n')); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 func shouldRunLiveDriver() bool {
@@ -950,7 +921,7 @@ func TestResumeDriverReject(t *testing.T) {
 		}
 	})
 
-	t.Run("cross_invocation_spend_cap_blocks_before_overspend", func(t *testing.T) {
+	t.Run("cross_invocation_spend_cap_and_retry_shortfall_blocked", func(t *testing.T) {
 		cfg, _ := newDriverFixtureEnv(t, 0.50, "2027-01-01T00:00:00Z")
 		runner := &fakeResumeRunner{}
 		if _, _, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "D", "")}); err != nil {
@@ -959,6 +930,17 @@ func TestResumeDriverReject(t *testing.T) {
 		_, reserved, err := runResumeDriverRunPhase(context.Background(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")})
 		if err == nil || !strings.Contains(err.Error(), "spend cap") || len(runner.requests) != 1 || reserved > 0.50 {
 			t.Fatalf("cross-invocation overspend not blocked: err=%v calls=%d reserved=%.4f", err, len(runner.requests), reserved)
+		}
+		// Smaller reservation ($0.015) reused at same budget, rejected when retry grows to $0.48 > $0.02 cap.
+		cfgSmall, appSmall := newDriverFixtureEnv(t, 0.02, "2027-01-01T00:00:00Z")
+		if tot, err := reserveSpendAtomically(cfgSmall.PrivateDir, appSmall.CandidateSHA, "R01-C01", "D", 0.015, 0.02); err != nil || math.Abs(tot-0.015) > 1e-9 {
+			t.Fatalf("initial small reserve failed: tot=%.4f err=%v", tot, err)
+		}
+		if tot, err := reserveSpendAtomically(cfgSmall.PrivateDir, appSmall.CandidateSHA, "R01-C01", "D", 0.015, 0.02); err != nil || math.Abs(tot-0.015) > 1e-9 {
+			t.Fatalf("same-budget retry double-charged: tot=%.4f err=%v", tot, err)
+		}
+		if _, err := reserveSpendAtomically(cfgSmall.PrivateDir, appSmall.CandidateSHA, "R01-C01", "D", 0.48, 0.02); err == nil || !strings.Contains(err.Error(), "spend cap") {
+			t.Fatalf("larger-budget retry must fail spend cap, got %v", err)
 		}
 	})
 
