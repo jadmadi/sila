@@ -1,0 +1,924 @@
+{
+  "acceptance_tests_visibility": "private_hidden_from_agents",
+  "arms": {
+    "A": "partial_repo_only",
+    "B": "partial_repo_plus_reviewed_markdown_handoff",
+    "C": "arm_b_plus_portable_skill_and_posix_hooks_no_sila",
+    "D": "identical_skill_and_triggers_with_scoped_sila_readonly_recall"
+  },
+  "arms_per_case": 4,
+  "candidate_sha": "30a7a0e19c2e64189a4ce0eb218c0aafe2b39a0c",
+  "cases": [
+    {
+      "case_id": "R01-C01",
+      "repo_id": "R01",
+      "category": "bug",
+      "order": "DABC",
+      "arms": [
+        "D",
+        "A",
+        "B",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "d822e85b1f3150653a07fd618963edbfa92f5191",
+      "partial_tree_digest": "e1e55e117fadb4010e450554c072757e03497dc2a6c171bed32f282572b6f357",
+      "source_trace_digest": "c98f82fe9bd44d037834e126296302bdb0f0b34356540e5adab8caa1f4da5f29",
+      "prompt_sha256": "2f668744fc5d0421504c4f99e535424a85019596e5d1f273ce5fc26e97dd3add",
+      "grader_sha256": "54b120418518c857150b99fb2008ba76ab9b2c2e3f9f51ffcb2e75c0d1cf152e",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C02",
+      "repo_id": "R01",
+      "category": "feature",
+      "order": "BDCA",
+      "arms": [
+        "B",
+        "D",
+        "C",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "8d29f4fe6a5e497fa0bb9fd01b084fcfd948b0c6",
+      "partial_tree_digest": "82328d13ac48fe8f7563d5f2a971a0eee0a8098fcd5c92b67414c309d885da11",
+      "source_trace_digest": "d5542761ac5e5cdad37639a69ae795effea1a59d6b02ee78fc2f10673eb78aa5",
+      "prompt_sha256": "062564b491df76e18d99719f7edba0f045cf7de95dc270f98a9f1be7392dd13f",
+      "grader_sha256": "8c6a2f7cd4435f3aca10f5518b1189527ff2eedf77eb5413de52ad8a7b831e50",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C03",
+      "repo_id": "R01",
+      "category": "refactor",
+      "order": "BCDA",
+      "arms": [
+        "B",
+        "C",
+        "D",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "c8656bf0deff3d3fb75bdf04fffeb0d04a170ab9",
+      "partial_tree_digest": "2482c8800cf7bff24571f11cb838f67511d3c6f34e4be6ef8369226528e80ce7",
+      "source_trace_digest": "e96dbbbacacbb217b59c999fe31b2d9426a7340e750e7f9e1dc6dcb60a5940d5",
+      "prompt_sha256": "68802bd13a5774a55d4fc96b72a725059b3f33be68aaeb595a9da55e0ecb0267",
+      "grader_sha256": "2bc3f3c8c9ccf9d6877ad78d632b161e97fe13635029faca04deee78312957b2",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C04",
+      "repo_id": "R01",
+      "category": "stale_handoff",
+      "order": "ACDB",
+      "arms": [
+        "A",
+        "C",
+        "D",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "aff7e1edc35b35fbc3da243771893c98027afe05",
+      "partial_tree_digest": "55f22e77dbe8ccc829b9d9b734b111ba6b680e6db1c4d3b85304aae7cf425689",
+      "source_trace_digest": "cef2d55e967396c0ce16c8f66aa1556bcfe2675a25ed15b6791dd21dc498d894",
+      "prompt_sha256": "bc79dec4a8713f202d301cafcaab2d9306f5e5460328dd134425816573504dc0",
+      "grader_sha256": "b97637c73ecb896862893c7a72a6421076fab70ca1b754009e6d31baf26e383a",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C05",
+      "repo_id": "R01",
+      "category": "branch_divergence",
+      "order": "ADBC",
+      "arms": [
+        "A",
+        "D",
+        "B",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "24bf11f8e0416c3e1598215a8315349d36c73511",
+      "partial_tree_digest": "0a82fdf12574b0cbb2abdc0a500310d3fcbfa993c848954b46024f00f235d69b",
+      "source_trace_digest": "8c218df535dd3f8c7ea732043b02bcc6da350cb0165f404e739dce21a58756cc",
+      "prompt_sha256": "76479245082fd6afdec898c35fc6e8c5c03ba7addb0692888e185614cc6958c9",
+      "grader_sha256": "316a66873e23facd35f497303f18270501fd4586175442aa26fc303b3215c8bd",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C06",
+      "repo_id": "R01",
+      "category": "superseded_decision",
+      "order": "BADC",
+      "arms": [
+        "B",
+        "A",
+        "D",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "8ef3f3ff659ad8eaccfedf466ff50ab80438961d",
+      "partial_tree_digest": "8e864ffaf53c94d9941b093c32abde50ea71a5ba8e7f3d2419a74c0535f30a50",
+      "source_trace_digest": "75fd6447b0a76e28867cb76a89adb04a71d6b7c80d598fc0ce8e5268c77abb6d",
+      "prompt_sha256": "c4b6c424a4b4ab7004ae52610354ba77078c97249a6658b3deb66c165b9d2c73",
+      "grader_sha256": "a3f173e425aa3d9856d2d44965a3f0ac93f02e66b1bcf0b3e00086f5ee37334a",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C01",
+      "repo_id": "R02",
+      "category": "bug",
+      "order": "ABCD",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "0fdccbecdec84eb5fb9ebe0d5e22bf906da26ad3",
+      "partial_tree_digest": "d58efd4dfc6cebda391a5eb2d6ab522006feb456e8d0cf9267225932b6873a7d",
+      "source_trace_digest": "cd859e3aa740e308e11e93089b633c8bcde69516806d499c2fe1ab1de937879e",
+      "prompt_sha256": "685dea995ffe6e4d877cc39a7bcb2a3c12fb68c36da9bd702ade2c4cc26208ff",
+      "grader_sha256": "dc8f495738a62d08f89f2509e591534387e589b6b6b1780418c2d0a5bd37cfc0",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C02",
+      "repo_id": "R02",
+      "category": "feature",
+      "order": "CDAB",
+      "arms": [
+        "C",
+        "D",
+        "A",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "959990a5fd9b85f5887046827ab14030cf642bd7",
+      "partial_tree_digest": "17903a9ad81a1b953c87a8c743575f63d76feac490fcd8c1fe0886dc384e881b",
+      "source_trace_digest": "7e2e54f746d51592cf39e1f620b66cffc063e3a0071cbab1465e43e5b5bcea5f",
+      "prompt_sha256": "59379ab0d32d3457c18cf0b0bb65e6808d314bb67af4fdb94417a9fc55bd331a",
+      "grader_sha256": "3c3d891f34c6c49d18117828f31a0bef5c5878286be586f88b97b4d8e7654b92",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C03",
+      "repo_id": "R02",
+      "category": "refactor",
+      "order": "BDAC",
+      "arms": [
+        "B",
+        "D",
+        "A",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "353d9ecddef719d6ca91793ebcbe8e5d0651679a",
+      "partial_tree_digest": "4a5c0e046d7a2e7ce82475cc4dc4219185edc7ed1407a95f93395efec087e9f4",
+      "source_trace_digest": "edd6dfd79085d8e7a8a3f96a99de0792118377c8fe66f99643c244661e00a913",
+      "prompt_sha256": "b89fe1cfb71014feba815bb0793efaa76bd5f21ad956e20093f5936c3b1897e1",
+      "grader_sha256": "61e2231f1719cfaf88b403788624b8fdf3a88ba1712fda6917b056ef9f7a69d6",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C04",
+      "repo_id": "R02",
+      "category": "stale_handoff",
+      "order": "DCBA",
+      "arms": [
+        "D",
+        "C",
+        "B",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "115d2d640dc28859ba44fdb8bd3d76677c363539",
+      "partial_tree_digest": "ef59a7d85c89f245d99e72a4b9d0e6ac6ccde9e93ac894d53bb515505342a64f",
+      "source_trace_digest": "f058cbaf2ffa8220eead11ebe696a20823a5a869322c520ce050f32794028948",
+      "prompt_sha256": "f0dd3e0975e3c4cea652bfe9ef86d42a07f4d7765e63133d079dbd0b1437d5f9",
+      "grader_sha256": "b5297f0d528c39ca13ab061d8d6508d9e1fab020329b00f4acde784765d23530",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C05",
+      "repo_id": "R02",
+      "category": "branch_divergence",
+      "order": "CADB",
+      "arms": [
+        "C",
+        "A",
+        "D",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "77539d340fdd59f47fb7ed14e7f3a134f8ab848b",
+      "partial_tree_digest": "e4e9a787a5ee28a7e0acf62c3fc0e7e10078aaa9d2498a9255b8facab62337de",
+      "source_trace_digest": "a596779e15424767a1557db2659ac1773210096812c873a399bdbbb1c55321c4",
+      "prompt_sha256": "120aff36792c82118fa8e49a05512e32310575e33ce57ed0b8e092284b180a83",
+      "grader_sha256": "99efa0ba606b26882a7624a3885607a4a24c24ba26b147504b2bddb31ed7a090",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C06",
+      "repo_id": "R02",
+      "category": "superseded_decision",
+      "order": "DCBA",
+      "arms": [
+        "D",
+        "C",
+        "B",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "bcfe9e78b9758cbf3bae2f5967e118bc4d86bcf1",
+      "partial_tree_digest": "dc87ca62db636d56ebe188afabed897e873df4f811192786d53f0fe2ab6a605a",
+      "source_trace_digest": "8361c5b494a22f14438efb77e4c1e204ee0aaaf1ef07f3af6b4a63e11d5e28b1",
+      "prompt_sha256": "a339c77d5f35af1215aae5ef509dfe036ce04dba9ac01c1f4ed6c996c1568a9e",
+      "grader_sha256": "3bd7621ae8c62c69429af795db3cad040b5a970a9e0d78fc92578e6943f23002",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C01",
+      "repo_id": "R03",
+      "category": "bug",
+      "order": "DACB",
+      "arms": [
+        "D",
+        "A",
+        "C",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "0215b02b66e961667747bc29200f8c59d6706103",
+      "partial_tree_digest": "73535760262cb5d4d286aa199bb29fd1fd1649811cdf71c6df8658273b0d7fc1",
+      "source_trace_digest": "cdebf1dbf60e908ba42fc2537cbb682925a7cff4af276c53508cada4a35c6aa9",
+      "prompt_sha256": "7c38d3dc4f828d9b86c689553739214fb035f824ff99f772060008b3824328a7",
+      "grader_sha256": "19bdf7d85a7bdeaffb045a62bd208e34ec63559da50026cdb17be1960e9befda",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C02",
+      "repo_id": "R03",
+      "category": "feature",
+      "order": "ABCD",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "6a6fd56a1a8d53ef021cc745806ddacebe5a6ad6",
+      "partial_tree_digest": "7eaab857f44b929a80cc0082aa520f808d8639105e91b140b60aed66020f1712",
+      "source_trace_digest": "be5fbf4248011c2899ec738412a6290d3115dc9a12df0f257fa064d08b3900db",
+      "prompt_sha256": "625a51b3decc18ca3187b134091eefe1a080d3bc1b6c0cb3feb1bb673323c0ba",
+      "grader_sha256": "8ce13866ad25c4536c7c6edd4370557605539fe6aa6b6f3f685b2ef0d392b7d2",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C03",
+      "repo_id": "R03",
+      "category": "refactor",
+      "order": "DBCA",
+      "arms": [
+        "D",
+        "B",
+        "C",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "72e577820869ee909b5f7aba4135d1689a52db02",
+      "partial_tree_digest": "2e2693732a7da3d8978fbca8a1093dbda219b070eb954d2bd7dccf223681a64d",
+      "source_trace_digest": "bd2dc613497ca02a970b74619f0a00c63af77c7579f5b348eb9cc932bd390849",
+      "prompt_sha256": "bc90dbe9a3c35e3c76b54e4e88bff5255245dd48942609ac70ca6019e69681dd",
+      "grader_sha256": "e8f1c0fa939d7bc976b5f9f6bcd1e22f79ff6026fc24156bb15d1962fd884329",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C04",
+      "repo_id": "R03",
+      "category": "stale_handoff",
+      "order": "CBAD",
+      "arms": [
+        "C",
+        "B",
+        "A",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "2b41074443e61bafb91767da005a631528232477",
+      "partial_tree_digest": "a8e7b5248b1c3d1f2c2a730707dbc84ca47d228a0fe89f932115737ef7e1805c",
+      "source_trace_digest": "d182560dab7702e32374b5c174531c68734e3e8ed08a9cc1e21307042d469a31",
+      "prompt_sha256": "f4525a005b1128dd91b28e3edfe8e27d96ada099824a592c801566bc1b0dcbfa",
+      "grader_sha256": "1765ed0e3cb27823256708eb356779d565903519c95c941056f28d9a49c2380e",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C05",
+      "repo_id": "R03",
+      "category": "branch_divergence",
+      "order": "ACBD",
+      "arms": [
+        "A",
+        "C",
+        "B",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "03732e1932d4ded7892b207a042358ca2dd91771",
+      "partial_tree_digest": "ff848d7efb9ab3fe4ac48358d54fd396664c8a51f2f59b833bc0c83b5576eb73",
+      "source_trace_digest": "b88f3c0f58a593660d907a8b98898e2272cd37ca32709ba30261e29662bf18be",
+      "prompt_sha256": "25daf5afc99e5081f7d7b9e5133dbc48bb2879bc7da7d9b799c3ea382c3f2133",
+      "grader_sha256": "f8847825ef29eae309214ceb6a128890de65695c71cecc1a04395c610a5dd7b3",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C06",
+      "repo_id": "R03",
+      "category": "superseded_decision",
+      "order": "DCAB",
+      "arms": [
+        "D",
+        "C",
+        "A",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "81bf03e4c58e30b8eb6dd5b8467c4d9115617031",
+      "partial_tree_digest": "bec876262457a26fd6646cc8aadb8358e182a1056828cfccb36cb0eadb55ab3d",
+      "source_trace_digest": "5fde18fd4be9288c986edb7dfef8981f012cb0e7e77f4ff8276e529b47cd47c1",
+      "prompt_sha256": "7060829bd7ffe294cb06b8e991b82a2e5a57106d6f1bc836f1101083299e32f1",
+      "grader_sha256": "3c95887a2b9c8e23f5414be593c96fff6985e7d6f752377446f0356105608a49",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C01",
+      "repo_id": "R04",
+      "category": "bug",
+      "order": "CABD",
+      "arms": [
+        "C",
+        "A",
+        "B",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "44317c76a10d8fb7963c8f22ac62d8fbb7e7a19d",
+      "partial_tree_digest": "902234d53395f10940cb26c02e0e69e84d5e39d77f15f262b80bb2962c31ae46",
+      "source_trace_digest": "ba34f84302d5b85356798afcfba6920ada9606dfe5c8f0930ff380762a49363a",
+      "prompt_sha256": "4492ee8b477626ca863ced58cf1d32a2100a1228868a7f6a15502f7e20567d0d",
+      "grader_sha256": "d06fc626aba43ab162b84cfae5bc91258bc5cb0951afe7e0b6ffc7a14f714e43",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C02",
+      "repo_id": "R04",
+      "category": "feature",
+      "order": "ADCB",
+      "arms": [
+        "A",
+        "D",
+        "C",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "2832e1cc3a22e210ffff522b5d2f2c37769a5bd0",
+      "partial_tree_digest": "7d0a333b228db28babab7bce96eae0ba56efb33ab228a93c3b8f5312b65734a2",
+      "source_trace_digest": "8d7d5708baf6818e7048a82e59c8808b73c9843acea024873e4a1766a2fb1bc4",
+      "prompt_sha256": "22cc06fe9c3a6597cd5686ca8aee045953a4be9512a203863bb229110e531a7e",
+      "grader_sha256": "6245a740ce9ac98aed9d7de9fa3c07005d4095b7b8439aba21631083cd8fda81",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C03",
+      "repo_id": "R04",
+      "category": "refactor",
+      "order": "BADC",
+      "arms": [
+        "B",
+        "A",
+        "D",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "0215ca6e435f46f8ddedb1f908ab212c876fb2f2",
+      "partial_tree_digest": "1dbc1b7ae758735691abd9d807be10b3ceed48fe8012a4ccb3eabdfbf8c29664",
+      "source_trace_digest": "d9e852ba528dc9ca18f368290fb8c94a9f780c8524d784efe9620d961214ff49",
+      "prompt_sha256": "b815fb39ba950ff725241aa2bc98305a5d2defe5e87a572125f99004f5099232",
+      "grader_sha256": "dda37dcd149059f24bd6efc96a10ed36aa0aefe460df0fb3be614188588fba24",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C04",
+      "repo_id": "R04",
+      "category": "stale_handoff",
+      "order": "ABDC",
+      "arms": [
+        "A",
+        "B",
+        "D",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "1901edb0156f709df4986c36117cd4f14a9576dc",
+      "partial_tree_digest": "cbb0d8a200cb3d7697a8cde87ea56d3dc46fb828b5e482a88a6957c3e038e8b5",
+      "source_trace_digest": "60147be1bbfbee96159ef3167bec9921281ce2e3e92424e6c264eb2c0cf70307",
+      "prompt_sha256": "483fdc08ddba61b0b663ebf817ae231d4ba59ff3dfd6e5ef7c585e4449382f6f",
+      "grader_sha256": "ae39572af27e52219d0898f84bcc7942eec938776167e4e0c86d46ec444899b2",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C05",
+      "repo_id": "R04",
+      "category": "branch_divergence",
+      "order": "CDBA",
+      "arms": [
+        "C",
+        "D",
+        "B",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "8a3b4e8cbb18a292a9099ffaa2a83f6b7598958c",
+      "partial_tree_digest": "b90901edd811a3c95efaf2cae175fc11ae058159524567b19b79d8d15928c4c9",
+      "source_trace_digest": "a899c6dc83e5753f5f56f0bde0b87f10d8ad22887defc9bf1cf245bbe8cfabfe",
+      "prompt_sha256": "cf9a2744615a6beeb1f5484a9dd3dd050e0bf09d1776e46b3f192b2f4002458c",
+      "grader_sha256": "39f28fdb68512197242adbaf77e26315e111424a39bd939c53fb550acb13b68c",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C06",
+      "repo_id": "R04",
+      "category": "superseded_decision",
+      "order": "CDAB",
+      "arms": [
+        "C",
+        "D",
+        "A",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "7e8345b7483cad8519bf194e2ccee4b8cd78459e",
+      "partial_tree_digest": "af9589e99d938d5a62612a6640507818f86b2167ce14cc9882d8769e5539ff92",
+      "source_trace_digest": "fb9b1289539f93e8b81d620656e6db600a2c9fd349233798082cbfbec487b412",
+      "prompt_sha256": "f29fd4f92dda4d90bbf782cc09c7391fb73744b4dd78c1155af495a7e0392ef0",
+      "grader_sha256": "a6ed43c50aca8819ef85dec618d6ba085b5b504960a36daec6612f7f232f79ac",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C01",
+      "repo_id": "R05",
+      "category": "bug",
+      "order": "ABCD",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "7be13d4a16d65aac50914a4c1b83908f5d1d4088",
+      "partial_tree_digest": "9e9e8e3a7d9193a613f0cbea62f98cee2aaced94b2771223171a1f16ab1342eb",
+      "source_trace_digest": "4b71e96dd15bcc09d6ad565a2024d8eb8fddc0269119dcf022418f027c72013d",
+      "prompt_sha256": "0c6b10d644ecbedf2991b9ec62779b9e653fcfc19dfdef599cd612b46b0ca4e0",
+      "grader_sha256": "73417b138a4217a4632372784ec180b22c90909bda70e5732655ca9bda24fe7b",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C02",
+      "repo_id": "R05",
+      "category": "feature",
+      "order": "BACD",
+      "arms": [
+        "B",
+        "A",
+        "C",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "2f7c17bf2c31d244ec729a1dc024645822539b9f",
+      "partial_tree_digest": "6c2bf20abf3cc65a89d11b3ba433f149b5a3befc3f37d4a9ddf5c4961ccb2f67",
+      "source_trace_digest": "698f92b80791e8c0132cdcf461b78765414f591fa5817148dec87905d9657acb",
+      "prompt_sha256": "fc0bbcb6ff32be4592900af436c34d62415602a28a7d9b38c9666516b65fc9b4",
+      "grader_sha256": "65e2440cece1d80c4fe321fcc7af85d2a11a6b1856dd33d26a6ad34f293cea7b",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C03",
+      "repo_id": "R05",
+      "category": "refactor",
+      "order": "DCBA",
+      "arms": [
+        "D",
+        "C",
+        "B",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "cde6e7302d2b4b10f45da4ce22fc03f4342b4e1c",
+      "partial_tree_digest": "72e6575da2cf2f51aa8dc1c7a8f5b23bd41c64a6f452a80e966b35b6a5cb1f4a",
+      "source_trace_digest": "3bddd49bf307cfefd5c4e6bd6a3e09c14b2d2387ba9eeeaaf6cd7ac46d3fe7f3",
+      "prompt_sha256": "05a967039c6846b942623505943b2ea3750073b118af73c54e6b6b1de583a09e",
+      "grader_sha256": "681b954f8dc0af1776c7bfeb0306e2af57cfab113e7aa68ea8301d7f9d0b3be8",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C04",
+      "repo_id": "R05",
+      "category": "stale_handoff",
+      "order": "CBDA",
+      "arms": [
+        "C",
+        "B",
+        "D",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "121141c50c0da7d1c9ab630b6535e4c2a6f781de",
+      "partial_tree_digest": "2a76f94fb3569831b7dd3d3153d3db86ce9ffbceae1213b7366a5e4b8cb3fbbf",
+      "source_trace_digest": "10aa1f3281e13eb1dc7df1368a2efdaa97463b458b9b56e5e4e8162dbfec1491",
+      "prompt_sha256": "7cc13ed60f44af6bbb8380fb1aa805fc5ae2b8f936fa356b6697bcfcc7d3754a",
+      "grader_sha256": "780f3057ca25cf38449ba12c40fbca1bb1b313cfbcdcc28a48301eae92c4db1d",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C05",
+      "repo_id": "R05",
+      "category": "branch_divergence",
+      "order": "DBAC",
+      "arms": [
+        "D",
+        "B",
+        "A",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "e008d7bf67687fdfdf80dc827cf2822082b143cb",
+      "partial_tree_digest": "3ee5ed1137c268876975881c3a4b343194c837faf61707628ae014c54d94b7d2",
+      "source_trace_digest": "eb9be5d4ca8efe085cf32e100c2afeb02a2d10c5118df1794130766601533381",
+      "prompt_sha256": "6750b1575969902501b6e703560967ddfaad3fff5c783f6c4496ac9d413519d4",
+      "grader_sha256": "5344128c5a552c93622364da811fea59444cfdece863979b847cc459d0abff5b",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C06",
+      "repo_id": "R05",
+      "category": "superseded_decision",
+      "order": "BCAD",
+      "arms": [
+        "B",
+        "C",
+        "A",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "owner-frozen-per-quartet",
+      "target_model": "owner-frozen-per-quartet",
+      "base_sha": "2054efe12e0d42f2318a8bf4289296e3e3c7a2a5",
+      "partial_tree_digest": "befbb3fc9ec87a9fbd77c89491b307150c229b51a3085c6244590254b1d55386",
+      "source_trace_digest": "4bfc8def39b3f686ee4fd74503ac98ae6068e0c811eabcd35f540403c415411e",
+      "prompt_sha256": "da01b3ebfb164128e1176b1b41a5d9cf8d5e1e9608620a1ee9f879291a301008",
+      "grader_sha256": "ad7d81d8fc4ebc08c704a6931c6ae5ce2227ec7aa3b8dba1d83e42ac0eed8e3a",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    }
+  ],
+  "cases_per_repo": 6,
+  "control_digests": {
+    "end_hook_sha256": "78128d69daad65b2ccf8f55d43ac23a92b0e1730cb9807e9d92be9bcf003fc03",
+    "skill_sha256": "cbd31d02a6c985695f036581f57b94d4871dcb867619eb43b649bc9b66327430",
+    "start_hook_sha256": "f0ee93f35f495b9749681daeaf46885db2fb94153b12eae33341b212e12b6d7e"
+  },
+  "initial_context_token_cap": 1200,
+  "position_counts": {
+    "A": [
+      8,
+      7,
+      7,
+      8
+    ],
+    "B": [
+      7,
+      8,
+      8,
+      7
+    ],
+    "C": [
+      7,
+      8,
+      8,
+      7
+    ],
+    "D": [
+      8,
+      7,
+      7,
+      8
+    ]
+  },
+  "run_time_cap_seconds": 1200,
+  "run_total_token_cap": 32000,
+  "schema": "sila/resume-study-manifest/v1",
+  "seed": 20261217,
+  "total_assignments": 120,
+  "total_cases": 30,
+  "total_repos": 5,
+  "unique_permutations": 24
+}
