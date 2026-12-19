@@ -25,53 +25,23 @@ const (
 )
 
 var (
-	requiredSwitchContractPins = []string{
-		"docs/resume-switch.md",
-		"evals/resume-switch.json",
-	}
-	requiredTrialProtocolPins = []string{
-		"docs/resume-protocol.md",
-		"docs/resume-rubric.md",
-		"docs/resume-runbook.md",
-		"evals/resume-cases.json",
-		"evals/resume-skill.md",
-		"evals/resume-start.sh",
-		"evals/resume-end.sh",
+	requiredSwitchContractPins = []string{"docs/resume-switch.md", "evals/resume-switch.json"}
+	requiredTrialProtocolPins  = []string{
+		"docs/resume-protocol.md", "docs/resume-rubric.md", "docs/resume-runbook.md",
+		"evals/resume-cases.json", "evals/resume-skill.md", "evals/resume-start.sh", "evals/resume-end.sh",
 	}
 	requiredDecisionInputPins = []string{
-		"docs/resume-sprint.md",
-		"docs/resume-window.md",
-		"docs/resume-switch.md",
-		"evals/resume-switch.json",
-		"docs/resume-switch-results.json",
-		"docs/resume-switch-results.md",
-		"docs/resume-latency.md",
-		"docs/resume-receipts.md",
-		"docs/resume-receipts.json",
-		"docs/resume-shadow.md",
-		"docs/resume-protocol.md",
-		"docs/resume-rubric.md",
-		"docs/resume-runbook.md",
-		"evals/resume-cases.json",
-		"evals/resume-skill.md",
-		"evals/resume-start.sh",
-		"evals/resume-end.sh",
-		"docs/resume-trial.json",
-		"docs/resume-trial.md",
-		"docs/resume-pilot-guide.md",
-		"docs/resume-pilot-results.md",
-		"docs/resume-components.md",
-		"evals/resume-components.json",
-		"docs/resume-component-results.md",
+		"docs/resume-sprint.md", "docs/resume-window.md", "docs/resume-switch.md", "evals/resume-switch.json",
+		"docs/resume-switch-results.json", "docs/resume-switch-results.md", "docs/resume-latency.md",
+		"docs/resume-receipts.md", "docs/resume-receipts.json", "docs/resume-shadow.md",
+		"docs/resume-protocol.md", "docs/resume-rubric.md", "docs/resume-runbook.md",
+		"evals/resume-cases.json", "evals/resume-skill.md", "evals/resume-start.sh", "evals/resume-end.sh",
+		"docs/resume-trial.json", "docs/resume-trial.md", "docs/resume-pilot-guide.md", "docs/resume-pilot-results.md",
+		"docs/resume-components.md", "evals/resume-components.json", "docs/resume-component-results.md",
 	}
 	requiredTrialRepos      = []string{"R01", "R02", "R03", "R04", "R05"}
 	requiredTrialCategories = []string{"bug", "feature", "refactor", "stale_handoff", "branch_divergence", "superseded_decision"}
-	requiredDecisionPrereqs = []string{
-		"563_window_charter",
-		"583_live_switch_proof",
-		"577_developer_pilot",
-		"576_paired_trial",
-	}
+	requiredDecisionPrereqs = []string{"563_window_charter", "583_live_switch_proof", "577_developer_pilot", "576_paired_trial"}
 )
 
 type switchHopRow struct {
@@ -161,8 +131,8 @@ type trialComparisonSummary struct {
 	High95            *float64 `json:"high_95"`
 	CompletePairs     int      `json:"complete_pairs"`
 	Ties              int      `json:"ties"`
-	TreatmentAccepted int      `json:"treatment_accepted"`
-	ControlAccepted   int      `json:"control_accepted"`
+	TreatmentAccepted *int     `json:"treatment_accepted"`
+	ControlAccepted   *int     `json:"control_accepted"`
 }
 
 type trialResultsFile struct {
@@ -530,7 +500,10 @@ func loadAndValidateTrialResults(repoRoot, filePath string) (trialResultsFile, e
 		}
 		for _, key := range []string{"d_vs_a", "d_vs_b", "d_vs_c"} {
 			comp := doc.Comparisons[key]
-			if comp.TreatmentAccepted < comp.ControlAccepted {
+			if comp.TreatmentAccepted == nil || comp.ControlAccepted == nil {
+				return doc, fmt.Errorf("verdict=proceed requires recorded acceptance counts for %s", key)
+			}
+			if *comp.TreatmentAccepted < *comp.ControlAccepted {
 				return doc, fmt.Errorf("verdict=proceed requires acceptance non-regression for %s", key)
 			}
 		}
@@ -913,6 +886,15 @@ func TestResumeProgramEvidenceDossiersReject(t *testing.T) {
 		})
 		if _, err := loadAndValidateTrialResults(repoRoot, p); err == nil {
 			t.Fatal("expected trial proceed rejection when comparisons are null, got nil")
+		}
+		pAcc := writeMutated("docs/resume-trial.json", "bad-trial-no-acc.json", func(m map[string]any) {
+			makePassingTrialFixture(m)
+			dvb := m["comparisons"].(map[string]any)["d_vs_b"].(map[string]any)
+			delete(dvb, "treatment_accepted")
+			delete(dvb, "control_accepted")
+		})
+		if _, err := loadAndValidateTrialResults(repoRoot, pAcc); err == nil {
+			t.Fatal("expected trial proceed rejection when acceptance counts are omitted, got nil")
 		}
 	})
 
