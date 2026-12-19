@@ -39,9 +39,9 @@ func isolatedAdoptionEnv(t *testing.T, binDir string) []string {
 	}
 }
 
-func runAdoptionSubprocess(t *testing.T, workDir string, env []string, args ...string) (stdout, stderr string, exitCode int) {
+func runAdoptionSubprocess(t *testing.T, binPath, workDir string, env []string, args ...string) (stdout, stderr string, exitCode int) {
 	t.Helper()
-	cmd := exec.Command("sila", args...)
+	cmd := exec.Command(binPath, args...)
 	cmd.Dir = workDir
 	cmd.Env = env
 	var outBuf, errBuf bytes.Buffer
@@ -53,7 +53,7 @@ func runAdoptionSubprocess(t *testing.T, workDir string, env []string, args ...s
 		if errors.As(err, &exitErr) {
 			exitCode = exitErr.ExitCode()
 		} else {
-			t.Fatalf("exec sila %v: %v", args, err)
+			t.Fatalf("exec %s %v: %v", binPath, args, err)
 		}
 	}
 	return outBuf.String(), errBuf.String(), exitCode
@@ -63,12 +63,12 @@ func TestResumeAdoption(t *testing.T) {
 	// AC-001: Twelve passing scripted cases are labeled scripted_contract even at 100%,
 	// schema/mode/numeric values/TOON column order are preserved, and a captured live call
 	// is labeled live_observation without claiming completed work.
-	binDir, _ := buildCandidateSilaForAdoption(t)
+	binDir, binPath := buildCandidateSilaForAdoption(t)
 	env := isolatedAdoptionEnv(t, binDir)
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
 
 	// 1. Subprocess JSON check with candidate on PATH across all 12 canonical cases.
-	stdout, stderr, code := runAdoptionSubprocess(t, repoRoot, env,
+	stdout, stderr, code := runAdoptionSubprocess(t, binPath, repoRoot, env,
 		"eval", "adoption", "--offline", "--cases=evals/adoption/cases.json", "--json")
 	if code != 0 {
 		t.Fatalf("sila eval adoption --offline --json exit=%d, want 0\nstderr=%s\nstdout=%s", code, stderr, stdout)
@@ -94,7 +94,7 @@ func TestResumeAdoption(t *testing.T) {
 	}
 
 	// 2. Human output prefixes evidence_kind clearly.
-	humanOut, humanErr, humanCode := runAdoptionSubprocess(t, repoRoot, env,
+	humanOut, humanErr, humanCode := runAdoptionSubprocess(t, binPath, repoRoot, env,
 		"eval", "adoption", "--offline", "--cases=evals/adoption/cases.json", "--no-color")
 	if humanCode != 0 {
 		t.Fatalf("human eval adoption exit=%d, want 0\nstderr=%s", humanCode, humanErr)
@@ -104,7 +104,7 @@ func TestResumeAdoption(t *testing.T) {
 	}
 
 	// 3. TOON preserves exact column ordering.
-	toonOut, toonErr, toonCode := runAdoptionSubprocess(t, repoRoot, env,
+	toonOut, toonErr, toonCode := runAdoptionSubprocess(t, binPath, repoRoot, env,
 		"eval", "adoption", "--offline", "--cases=evals/adoption/cases.json", "--toon")
 	if toonCode != 0 {
 		t.Fatalf("toon eval adoption exit=%d, want 0\nstderr=%s", toonCode, toonErr)
@@ -139,7 +139,7 @@ func TestResumeAdoption(t *testing.T) {
 func TestResumeAdoptionReject(t *testing.T) {
 	// AC-002: Missing trigger fails, dry_run remains unobserved, and empty trace
 	// cannot count as successful discovery.
-	binDir, _ := buildCandidateSilaForAdoption(t)
+	binDir, binPath := buildCandidateSilaForAdoption(t)
 	env := isolatedAdoptionEnv(t, binDir)
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
 
@@ -179,7 +179,7 @@ func TestResumeAdoptionReject(t *testing.T) {
 		if err := os.WriteFile(casesFile, rawCases, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		stdout, _, code := runAdoptionSubprocess(t, brokenRoot, env,
+		stdout, _, code := runAdoptionSubprocess(t, binPath, brokenRoot, env,
 			"eval", "adoption", "--offline", "--cases="+casesFile, "--json")
 		if code == 0 {
 			t.Fatalf("expected non-zero exit when trigger is missing, got exit 0:\n%s", stdout)
@@ -194,7 +194,7 @@ func TestResumeAdoptionReject(t *testing.T) {
 	})
 
 	t.Run("simulated_live_dry_run_remains_unobserved", func(t *testing.T) {
-		stdout, stderr, code := runAdoptionSubprocess(t, repoRoot, env,
+		stdout, stderr, code := runAdoptionSubprocess(t, binPath, repoRoot, env,
 			"eval", "adoption", "--live", "--harness=codex", "--cases=evals/adoption/cases.json", "--dry-run", "--json")
 		if code != 0 {
 			t.Fatalf("dry-run json exit=%d, want 0\nstderr=%s\nstdout=%s", code, stderr, stdout)
@@ -210,7 +210,7 @@ func TestResumeAdoptionReject(t *testing.T) {
 			t.Fatalf("dry-run must remain unobserved: dryRun=%v verdict=%q summary=%+v", rep.DryRun, rep.Verdict, rep.Summary)
 		}
 
-		humanOut, humanErr, humanCode := runAdoptionSubprocess(t, repoRoot, env,
+		humanOut, humanErr, humanCode := runAdoptionSubprocess(t, binPath, repoRoot, env,
 			"eval", "adoption", "--live", "--harness=codex", "--cases=evals/adoption/cases.json", "--dry-run", "--no-color")
 		if humanCode != 0 {
 			t.Fatalf("dry-run human exit=%d, want 0\nstderr=%s", humanCode, humanErr)
@@ -248,7 +248,7 @@ func TestResumeAdoptionReject(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = st.Close()
-		stdout, stderr, code := runAdoptionSubprocess(t, repoRoot, env,
+		stdout, stderr, code := runAdoptionSubprocess(t, binPath, repoRoot, env,
 			"eval", "adoption", "--live", "--harness=codex", "--cases=evals/adoption/cases.json", "--db="+emptyDB, "--json")
 		if code != 0 {
 			t.Fatalf("live empty-store subprocess exit=%d, want 0\nstderr=%s", code, stderr)
