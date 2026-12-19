@@ -7,6 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+- 14-day outcome-gated resume sprint & evidence dossiers (`resume-focus-window`, `resume-switch-proof`, `resume-developer-pilot`, `resume-paired-trial`, `resume-investment-decision`): sprint tracker, scope charter, live 3-agent switch scorecard, frozen developer pilot consent/results guides, four-arm trial ledger, 15-component investment decision dossier (fail-closed `inconclusive` pending live gates), and SHA-256 integrity tests (`docs/resume-{sprint,window,switch-results,pilot-guide,pilot-results,trial,decision}.*`, `internal/eval/resume_evidence_docs_test.go`).
+
 ### Changed
 - Fast CI-driven releases & 2-core test hardening: validate annotated SemVer tags and `main` ancestry in `.github/workflows/release.yml` with idempotent `gh release create`, add `--tag-only` and `--skip-tests` -> `--no-tests` passthrough in `scripts/release.sh` / `build.sh`, and harden `TestCommitResolverPerformance` and `TestStressContendingForceTakeover` on 2-vCPU hosts.
 
