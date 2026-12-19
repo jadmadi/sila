@@ -25,14 +25,43 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Ensure tag identity
+      - name: Verify annotated SemVer tag identity
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           git fetch --tags --force
-          git describe --tags --always
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: tag '$RELEASE_TAG' is not an exact SemVer tag." >&2
+            exit 2
+          fi
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{14}-[0-9a-f]{7,}$ ]]; then
+            echo "Error: tag '$RELEASE_TAG' looks like a Go pseudo-version." >&2
+            exit 2
+          fi
+          TAG_TYPE="$(git cat-file -t "refs/tags/$RELEASE_TAG" 2>/dev/null || echo unknown)"
+          if [[ "$TAG_TYPE" != "tag" ]]; then
+            echo "Error: tag '$RELEASE_TAG' is '$TAG_TYPE'; releases require an annotated tag." >&2
+            exit 1
+          fi
+          git describe --tags --exact-match
       - name: Preflight
         env:
-          GOFLAGS: -p=1
-        run: ./build.sh --check --full --public --no-install
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          IS_PRERELEASE=false
+          [[ "$RELEASE_TAG" == *-* ]] && IS_PRERELEASE=true
+          git fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main
+          if git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
+            echo "==> Tagged commit is on main (already verified by main CI); running fast release preflight"
+            ./build.sh --check --no-tests --public --no-install
+            go test -race -count=1 ./internal/release
+          elif [[ "$IS_PRERELEASE" == "true" ]]; then
+            echo "==> Prerelease tag outside main; running full coverage preflight"
+            SILA_TEST_PARALLEL=1 ./build.sh --check --full --public --no-install
+          else
+            echo "Error: stable release tag '$RELEASE_TAG' must point to a commit on main." >&2
+            exit 1
+          fi
       - name: Build all release assets
         env:
           SILA_BUILD_VERSION: ${{ github.ref_name }}
@@ -51,11 +80,21 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "==> GitHub Release $RELEASE_TAG already exists; skipping create"
+            exit 0
+          fi
+          EXTRA_ARGS=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" \
             dist/sila-* \
             dist/checksums.txt \
             dist/mcp-contract.json \
             dist/release-metadata.json \
             --repo "$GITHUB_REPOSITORY" \
-            --generate-notes
+            --generate-notes \
+            "${EXTRA_ARGS[@]}"

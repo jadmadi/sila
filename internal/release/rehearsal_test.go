@@ -364,3 +364,35 @@ func write(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestReleaseWorkflowTagOnly(t *testing.T) {
+	script := findReleaseScript(t)
+	repo, _ := newRehearsalRepo(t, script)
+	// Remove pre-seeded dist/ to prove --tag-only never requires local build artifacts.
+	if err := os.RemoveAll(filepath.Join(repo, "dist")); err != nil {
+		t.Fatal(err)
+	}
+
+	// --tag-only cannot be combined with --publish (CI release.yml publishes on tag push).
+	if out, err := tryRelease(t, repo, nil, "v0.6.0", "--tag-only", "--publish"); err == nil || !strings.Contains(out, "--tag-only cannot be combined with --publish") {
+		t.Fatalf("expected --tag-only --publish rejection, err=%v out=%s", err, out)
+	}
+
+	// Create annotated tag locally without building dist/.
+	out := runRelease(t, repo, nil, "v0.6.0", "--tag-only")
+	if !strings.Contains(out, "--tag-only") || tagType(t, repo, "v0.6.0") != "tag" || remoteHasTag(t, repo, "v0.6.0") {
+		t.Fatalf("unexpected --tag-only prepare state: remote=%v type=%s out=%s", remoteHasTag(t, repo, "v0.6.0"), tagType(t, repo, "v0.6.0"), out)
+	}
+
+	// Push existing tag without requiring dist/.
+	out = runRelease(t, repo, nil, "v0.6.0", "--tag-only", "--push")
+	if !remoteHasTag(t, repo, "v0.6.0") {
+		t.Fatalf("--tag-only --push did not push tag:\n%s", out)
+	}
+
+	// Repeated --tag-only --push is idempotent.
+	out = runRelease(t, repo, nil, "v0.6.0", "--tag-only", "--push")
+	if !strings.Contains(out, "already published") {
+		t.Fatalf("expected idempotent retry message, got:\n%s", out)
+	}
+}

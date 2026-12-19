@@ -29,16 +29,33 @@ breaking release.
 4. Commit the complete release content. The release script refuses a dirty
    worktree and never creates a commit for you.
 
-## Local release automation
+## Release automation
 
-Run the release script from the repository root:
+### Fast CI-driven release (recommended)
+
+On `main` (where CI already ran the full sharded `-race` and coverage sweeps),
+create and push only the annotated tag so `.github/workflows/release.yml`
+cross-compiles all 6 platform binaries, attests SLSA build provenance, and
+publishes the GitHub Release via `GITHUB_TOKEN`:
+
+```bash
+scripts/release.sh v0.5.0 --tag-only --push
+```
+
+### Local release automation
+
+To build and inspect all platform binaries locally before pushing:
 
 ```bash
 scripts/release.sh v0.5.0 --dry-run
 scripts/release.sh v0.5.0
 ```
 
-The real invocation runs `go test -race ./...`, creates an annotated tag,
+Pass `--skip-tests` when CI already verified the commit to skip the redundant
+local race and full-repo coverage sweeps (Go Report Card and compile-all still
+run).
+
+The full local invocation runs `go test -race ./...`, creates an annotated tag,
 builds every supported platform (uncompressed, via `build.sh --all`), then
 verifies the release with the **host-native** executable — a foreign-platform
 binary cannot be executed, so the check runs `dist/sila-<your-os>-<your-arch>` —

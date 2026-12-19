@@ -7,6 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+- Fast CI-driven releases & 2-core test hardening: validate annotated SemVer tags and `main` ancestry in `.github/workflows/release.yml` with idempotent `gh release create`, add `--tag-only` and `--skip-tests` -> `--no-tests` passthrough in `scripts/release.sh` / `build.sh`, and harden `TestCommitResolverPerformance` and `TestStressContendingForceTakeover` on 2-vCPU hosts.
+
 ## [1.2.6] - 2026-12-19
 
 ### Added
