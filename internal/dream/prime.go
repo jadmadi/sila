@@ -191,6 +191,9 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 	if errors.Is(scanErr, context.Canceled) || errors.Is(scanErr, context.DeadlineExceeded) {
 		return nil, scanErr
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if scanErr == nil && audit != nil && goalsRoot != "" {
 		for i := range audit.Goals {
 			g := audit.Goals[i]
@@ -374,6 +377,9 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 	if effectiveBudget <= 0 {
 		effectiveBudget = compBudget
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	convergePrimeBudget(summary, maxTokens, effectiveBudget, reservedMetadataTokens, minRequiredTokens)
 
 	return summary, nil
@@ -515,6 +521,9 @@ func prunePrimePayloadStep(summary *PrimeSummary, maxTokens, serializedTokens in
 }
 
 func convergePrimeBudget(summary *PrimeSummary, maxTokens, effectiveBudget, reservedMetadataTokens, minRequiredTokens int) {
+	if summary.TopFacts == nil {
+		summary.TopFacts = []store.Fact{}
+	}
 	summary.BudgetMetrics = &PrimeBudgetMetrics{
 		Estimator:              EstimatorDocumentation,
 		MaxTokens:              effectiveBudget,
@@ -530,6 +539,9 @@ func convergePrimeBudget(summary *PrimeSummary, maxTokens, effectiveBudget, rese
 			for cur > maxTokens {
 				if !prunePrimePayloadStep(summary, maxTokens, cur) {
 					break
+				}
+				if summary.TopFacts == nil {
+					summary.TopFacts = []store.Fact{}
 				}
 				cur = measurePrimeSummaryTokens(summary)
 			}

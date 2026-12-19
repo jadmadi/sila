@@ -68,7 +68,7 @@ func IsSensitiveTokenValue(s string) bool {
 // consulting authoritative internal/config metadata (ExplainKey / IsSecret) and generic secret keywords.
 func IsSensitiveKeyName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	if lower == "" || isNonSecretTokenCountFlag(lower) {
+	if lower == "" {
 		return false
 	}
 	if sensitiveKeywords[lower] {
@@ -91,6 +91,32 @@ func isNonSecretTokenCountFlag(name string) bool {
 	default:
 		return false
 	}
+}
+
+// isTokenBudgetValue reports whether val is a numeric token budget (digits with
+// an optional trailing k/K suffix, e.g. "3000" or "8k"). Non-numeric values such
+// as secret keys (e.g. "sk-proj-...") return false so key-based redaction applies.
+func isTokenBudgetValue(val string) bool {
+	s := strings.TrimSpace(val)
+	if s == "" {
+		return false
+	}
+	if last := s[len(s)-1]; last == 'k' || last == 'K' {
+		s = s[:len(s)-1]
+	}
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isAllowedTokenBudgetFlag(flagKey, val string) bool {
+	return isNonSecretTokenCountFlag(flagKey) && isTokenBudgetValue(val)
 }
 
 // IsAllowedNonSecretConfigKey reports whether key is a known, non-secret configuration key in internal/config.
@@ -177,13 +203,15 @@ func DetectSecretDetailed(ast *AST, prod *Production, rawArgs []string, inv *Inv
 				parts := strings.SplitN(arg, "=", 2)
 				fKey := strings.TrimLeft(parts[0], "-")
 				fVal := parts[1]
-				if (!isNonSecretTokenCountFlag(fKey) && IsSensitiveKeyName(fKey)) || IsSensitiveTokenValue(fVal) {
+				if (!isAllowedTokenBudgetFlag(fKey, fVal) && IsSensitiveKeyName(fKey)) || IsSensitiveTokenValue(fVal) {
 					return true, PositionalSecretViolationMsg
 				}
 			} else {
 				fKey := strings.TrimLeft(arg, "-")
-				if !isNonSecretTokenCountFlag(fKey) && IsSensitiveKeyName(fKey) && i+1 < len(rawArgs) && rawArgs[i+1] != "--" {
-					return true, PositionalSecretViolationMsg
+				if i+1 < len(rawArgs) && rawArgs[i+1] != "--" {
+					if !isAllowedTokenBudgetFlag(fKey, rawArgs[i+1]) && IsSensitiveKeyName(fKey) {
+						return true, PositionalSecretViolationMsg
+					}
 				}
 			}
 			continue
@@ -414,7 +442,7 @@ func RedactArgs(args []string, inv *Inventory) ([]string, bool) {
 			parts := strings.SplitN(tok, "=", 2)
 			fKey := strings.TrimLeft(parts[0], "-")
 			fVal := parts[1]
-			if IsSensitiveKeyName(fKey) || IsSensitiveTokenValue(fVal) {
+			if (!isAllowedTokenBudgetFlag(fKey, fVal) && IsSensitiveKeyName(fKey)) || IsSensitiveTokenValue(fVal) {
 				out[i] = parts[0] + "=" + RedactToken(fVal)
 				foundSecret = true
 			}
@@ -422,7 +450,7 @@ func RedactArgs(args []string, inv *Inventory) ([]string, bool) {
 		}
 		if !afterDash && strings.HasPrefix(tok, "-") {
 			fKey := strings.TrimLeft(tok, "-")
-			if IsSensitiveKeyName(fKey) && i+1 < len(out) && out[i+1] != "--" {
+			if i+1 < len(out) && out[i+1] != "--" && !isAllowedTokenBudgetFlag(fKey, out[i+1]) && IsSensitiveKeyName(fKey) {
 				out[i+1] = RedactToken(out[i+1])
 				foundSecret = true
 				i++
