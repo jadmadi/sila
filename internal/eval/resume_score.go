@@ -153,7 +153,12 @@ func ScoreResume(rows []ResumeObservation) (ResumeReport, error) {
 		seenKeys[key] = true
 		if !expectedKeys[key] {
 			unexpectedKeyCount++
+			excludedRows++
 			excludedCauses["unexpected_assignment_key"]++
+			if r.Critical {
+				criticalCount++
+			}
+			continue
 		}
 
 		if byCase[r.CaseID] == nil {

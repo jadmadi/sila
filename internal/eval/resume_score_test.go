@@ -129,8 +129,9 @@ func TestResumeScoreReject(t *testing.T) {
 			rows = append(rows, r)
 		}
 		rep, err := ScoreResume(rows)
-		if err != nil || rep.Verdict != VerdictInconclusive || rep.ExcludedCauses["unexpected_assignment_key"] != 4 {
-			t.Fatalf("124 rows must be inconclusive with 4 unexpected keys, got err=%v verdict=%s causes=%+v", err, rep.Verdict, rep.ExcludedCauses)
+		if err != nil || rep.Verdict != VerdictInconclusive || rep.ExcludedCauses["unexpected_assignment_key"] != 4 || rep.CompleteQuartets != 30 || len(rep.PerRepo) != 5 {
+			t.Fatalf("124 rows must be inconclusive without polluting metrics, got err=%v verdict=%s quartets=%d repos=%d causes=%+v",
+				err, rep.Verdict, rep.CompleteQuartets, len(rep.PerRepo), rep.ExcludedCauses)
 		}
 	})
 

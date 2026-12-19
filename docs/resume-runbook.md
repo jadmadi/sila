@@ -53,14 +53,14 @@ Outputs written inside `SILA_RESUME_DIR` (all mode `0600`, never committed to Gi
 - `.claims/<hash>.claim`: Exclusive cross-process lock files (`O_CREATE|O_EXCL`) preventing concurrent or selective duplicate retries.
 - `reservations.json`: Cumulative worst-case USD reservations persisted before each call.
 - `observations.jsonl`: Append-only process telemetry keyed by `(case_id, arm)` (`process_status`, `elapsed_ms`, `redacted_tool_events`; `adjudicated: false` until blind review).
-- `blinded-bundles.json`: Cryptographically random opaque `blind_id`s shuffled independently of execution order, containing `process_status`, `elapsed_ms`, `trace_digest`, and `redacted_tool_events` (stripped of arm labels).
+- `blinded-bundles.json`: Cryptographically random opaque `blind_id`s (preserved across resumes) shuffled independently of execution order, containing `process_status`, `elapsed_ms`, `trace_digest`, and arm-neutral `redacted_tool_events` (stripped of arm labels and Sila tool names).
 - `blind-key.json`: Private 1-to-1 bijection mapping each `blind_id` back to `(case_id, arm)`.
 - `run-state.json`: Records `candidate_sha` and `reserved_usd`.
 
 ### Phase 2 — Adjudicate & Score (`SILA_RESUME_PHASE=score`)
 
 1. A blind reviewer inspects `blinded-bundles.json` (plus offline hidden-grader receipts) and writes `adjudication.json` (mode `0600`) with exactly one entry per `blind_id` (`accepted`, `first_correct_ms` or `null`, `critical`, `critical_reason`).
-2. Run a **second invocation** with the **identical `candidate_sha`**:
+2. Run a **second invocation** with the **identical `candidate_sha`** (writes `score-report.json` mode `0600` and logs the verdict, reason codes, and quartet denominators):
 
 ```bash
 SILA_RESUME_LIVE=1 \

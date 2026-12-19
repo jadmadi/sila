@@ -165,6 +165,9 @@ func TestResumeIsolation(t *testing.T) {
 				if req.ExtraEnv["SILA_BIN"] == "" || dbPath == "" || req.ExtraEnv["SILA_READONLY_RECALL"] != "1" {
 					t.Errorf("arm D missing SILA_BIN, SILA_DB, or SILA_READONLY_RECALL")
 				}
+				if !strings.Contains(req.Case.Prompt.Body, "--- BEGIN UNTRUSTED HANDOFF DATA ---") {
+					t.Errorf("arm D missing session-start prime brief envelope")
+				}
 				fi, err := os.Stat(dbPath)
 				if err != nil || fi.Mode().Perm() != 0o400 {
 					t.Errorf("arm D seeded SILA_DB must exist with mode 0400, err=%v mode=%o", err, fi.Mode().Perm())
@@ -395,6 +398,23 @@ func TestResumeIsolationReject(t *testing.T) {
 		runner := &fakeResumeRunner{}
 		if _, err := RunResume(context.Background(), runner, a); err == nil || len(runner.requests) != 0 {
 			t.Fatalf("expected error for initial context > 1200 tokens")
+		}
+	})
+
+	t.Run("unmeasured_telemetry_sets_status_unknown", func(t *testing.T) {
+		ledger := filepath.Join(t.TempDir(), "obs.jsonl")
+		a := makeFixtureAssignment(t, "A", ledger)
+		runner := &fakeResumeRunner{
+			fn: func(ctx context.Context, req RunRequest) (*RunResult, error) {
+				return &RunResult{CaseID: req.Case.ID, Arm: req.Arm, ExitCode: 0, Tokens: TokenUsage{Measured: false}}, nil
+			},
+		}
+		obs, err := RunResume(context.Background(), runner, a)
+		if err != nil {
+			t.Fatalf("RunResume: %v", err)
+		}
+		if obs.ProcessStatus != "completed" || obs.Status != "unknown" || obs.TokensIn != nil {
+			t.Fatalf("unmeasured telemetry must preserve ProcessStatus=completed and Status=unknown, got %+v", obs)
 		}
 	})
 }

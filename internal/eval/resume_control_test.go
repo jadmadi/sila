@@ -258,7 +258,7 @@ func TestResumeControlReject(t *testing.T) {
 	t.Run("changed_control_digest_blocks_scored_run", func(t *testing.T) {
 		cfg, _ := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
 		runner := &fakeResumeRunner{}
-		if _, _, err := runResumeDriverRunPhase(t.Context(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")}); err != nil {
+		if _, _, err := runResumeDriverRunPhase(t.Context(), cfg, runner, []ResumeAssignment{makeFixtureAssignment(t, "D", "")}); err != nil {
 			t.Fatalf("run phase: %v", err)
 		}
 		// Tamper with a copy of the skill file and point the score phase at it.

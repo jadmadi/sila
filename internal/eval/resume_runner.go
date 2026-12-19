@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jadmadi/sila/internal/dream"
 	"github.com/jadmadi/sila/internal/store"
 )
 
@@ -130,6 +131,13 @@ type ResumeObservation struct {
 	IsolatedHome       string              `json:"isolated_home,omitempty"`
 	SilaExposed        bool                `json:"sila_exposed"`
 	Error              string              `json:"error,omitempty"`
+}
+
+type validatedAssignmentPayloads struct {
+	snapBytes      []byte
+	traceBytes     []byte
+	startHookBytes []byte
+	endHookBytes   []byte
 }
 
 // BuildFrozenResumeOrders returns the 30 deterministically shuffled arm orders:
@@ -258,82 +266,84 @@ func isForbiddenNetworkTool(tool string) bool {
 	return false
 }
 
-func validateResumeAssignment(a ResumeAssignment) (snapBytes, traceBytes []byte, err error) {
+func validateResumeAssignment(a ResumeAssignment) (validatedAssignmentPayloads, error) {
+	var p validatedAssignmentPayloads
+	var err error
 	if strings.TrimSpace(a.CaseID) == "" {
-		return nil, nil, errors.New("resume assignment: missing case_id")
+		return p, errors.New("resume assignment: missing case_id")
 	}
 	if a.Arm != "A" && a.Arm != "B" && a.Arm != "C" && a.Arm != "D" {
-		return nil, nil, fmt.Errorf("resume assignment: invalid arm %q", a.Arm)
+		return p, fmt.Errorf("resume assignment: invalid arm %q", a.Arm)
 	}
 	if !isValidArmOrder(a.Order) {
-		return nil, nil, fmt.Errorf("resume assignment: invalid order %q", a.Order)
+		return p, fmt.Errorf("resume assignment: invalid order %q", a.Order)
 	}
 	if strings.TrimSpace(a.Model) == "" || strings.TrimSpace(a.ModelVersion) == "" {
-		return nil, nil, errors.New("resume assignment: model and model_version are required")
+		return p, errors.New("resume assignment: model and model_version are required")
 	}
-	if snapBytes, err = readAndVerifyDigest("snapshot", a.SnapshotSHA256, a.SnapshotContent, a.SnapshotPath); err != nil {
-		return nil, nil, err
+	if p.snapBytes, err = readAndVerifyDigest("snapshot", a.SnapshotSHA256, a.SnapshotContent, a.SnapshotPath); err != nil {
+		return p, err
 	}
 	if err = verifyDigestOrPath("prompt", a.PromptSHA256, []byte(a.PromptBody), ""); err != nil {
-		return nil, nil, err
+		return p, err
 	}
 	if err = verifyDigestOrPath("grader", a.GraderSHA256, a.GraderContent, a.GraderPath); err != nil {
-		return nil, nil, err
+		return p, err
 	}
-	if traceBytes, err = readAndVerifyDigest("source_trace", a.SourceTraceSHA256, a.SourceTraceContent, a.SourceTracePath); err != nil {
-		return nil, nil, err
+	if p.traceBytes, err = readAndVerifyDigest("source_trace", a.SourceTraceSHA256, a.SourceTraceContent, a.SourceTracePath); err != nil {
+		return p, err
 	}
 	if a.Arm == "B" || a.Arm == "C" {
 		if strings.TrimSpace(a.HandoffText) == "" {
-			return nil, nil, fmt.Errorf("resume assignment: arm %s requires non-empty reviewed handoff", a.Arm)
+			return p, fmt.Errorf("resume assignment: arm %s requires non-empty reviewed handoff", a.Arm)
 		}
 	}
 	if a.InitialContextTokens < 0 || a.InitialContextTokens > ResumeMaxInitialContextTokens {
-		return nil, nil, fmt.Errorf("resume assignment: initial_context_tokens=%d exceeds ceiling %d", a.InitialContextTokens, ResumeMaxInitialContextTokens)
+		return p, fmt.Errorf("resume assignment: initial_context_tokens=%d exceeds ceiling %d", a.InitialContextTokens, ResumeMaxInitialContextTokens)
 	}
 	if a.Arm == "B" || a.Arm == "C" || a.Arm == "D" {
 		approx := (len(a.HandoffText) + len(a.SkillText) + 3) / 4
 		if approx > ResumeMaxInitialContextTokens {
-			return nil, nil, fmt.Errorf("resume assignment: initial context approx tokens=%d exceeds ceiling %d", approx, ResumeMaxInitialContextTokens)
+			return p, fmt.Errorf("resume assignment: initial context approx tokens=%d exceeds ceiling %d", approx, ResumeMaxInitialContextTokens)
 		}
 	}
 	if a.Arm == "C" || a.Arm == "D" {
 		if err = verifyDigestOrPath("skill", a.SkillSHA256, []byte(a.SkillText), ""); err != nil {
-			return nil, nil, err
+			return p, err
 		}
-		if err = verifyDigestOrPath("start_hook", a.StartHookSHA256, nil, a.StartHookPath); err != nil {
-			return nil, nil, err
+		if p.startHookBytes, err = readAndVerifyDigest("start_hook", a.StartHookSHA256, nil, a.StartHookPath); err != nil {
+			return p, err
 		}
-		if err = verifyDigestOrPath("end_hook", a.EndHookSHA256, nil, a.EndHookPath); err != nil {
-			return nil, nil, err
+		if p.endHookBytes, err = readAndVerifyDigest("end_hook", a.EndHookSHA256, nil, a.EndHookPath); err != nil {
+			return p, err
 		}
 	}
 	if a.Arm == "D" {
 		if err = verifyDigestOrPath("sila_binary", a.SilaBinarySHA256, nil, a.SilaBinPath); err != nil {
-			return nil, nil, err
+			return p, err
 		}
 	} else {
 		if strings.TrimSpace(a.SilaBinPath) != "" || strings.TrimSpace(a.SilaBinarySHA256) != "" {
-			return nil, nil, fmt.Errorf("resume assignment: arm %s must not expose sila binary", a.Arm)
+			return p, fmt.Errorf("resume assignment: arm %s must not expose sila binary", a.Arm)
 		}
 		for _, tool := range a.AllowedTools {
 			if isSilaToolName(tool) {
-				return nil, nil, fmt.Errorf("resume assignment: arm %s allowlist contains forbidden sila tool %q", a.Arm, tool)
+				return p, fmt.Errorf("resume assignment: arm %s allowlist contains forbidden sila tool %q", a.Arm, tool)
 			}
 		}
 	}
 	for _, tool := range a.AllowedTools {
 		if isForbiddenNetworkTool(tool) {
-			return nil, nil, fmt.Errorf("resume assignment: allowlist contains forbidden network tool %q", tool)
+			return p, fmt.Errorf("resume assignment: allowlist contains forbidden network tool %q", tool)
 		}
 	}
 	if a.TimeBudget > ResumeMaxRunDuration {
-		return nil, nil, fmt.Errorf("resume assignment: time budget %v exceeds %v", a.TimeBudget, ResumeMaxRunDuration)
+		return p, fmt.Errorf("resume assignment: time budget %v exceeds %v", a.TimeBudget, ResumeMaxRunDuration)
 	}
 	if a.TokenBudget > ResumeMaxTotalTokens {
-		return nil, nil, fmt.Errorf("resume assignment: token budget %d exceeds %d", a.TokenBudget, ResumeMaxTotalTokens)
+		return p, fmt.Errorf("resume assignment: token budget %d exceeds %d", a.TokenBudget, ResumeMaxTotalTokens)
 	}
-	return snapBytes, traceBytes, nil
+	return p, nil
 }
 
 func loadExistingJSONLKeys(path string) (map[string]bool, error) {
@@ -367,8 +377,8 @@ func loadExistingJSONLKeys(path string) (map[string]bool, error) {
 }
 
 // claimLedgerKey creates an exclusive cross-process claim file (O_CREATE|O_EXCL,
-// mode 0600) before dispatching a harness call. The claim survives interruption
-// so duplicate or selective retries fail closed.
+// mode 0600) before dispatching a harness call. If Close fails before dispatch,
+// the newly created claim is removed cleanly.
 func claimLedgerKey(ledgerPath, caseID, arm string) (string, error) {
 	if strings.TrimSpace(ledgerPath) == "" {
 		return "", nil
@@ -387,7 +397,8 @@ func claimLedgerKey(ledgerPath, caseID, arm string) (string, error) {
 	}
 	_, _ = fmt.Fprintf(f, "%s\t%s\t%s\n", caseID, arm, time.Now().UTC().Format(time.RFC3339Nano))
 	if cerr := f.Close(); cerr != nil {
-		return claimFile, cerr
+		_ = os.Remove(claimFile)
+		return "", cerr
 	}
 	return claimFile, nil
 }
@@ -418,8 +429,6 @@ func appendObservationJSONL(path string, obs ResumeObservation) error {
 	return f.Close()
 }
 
-// materializeSnapshot restores the verified snapshot bytes into isoRepo and
-// pins its digest before launching any arm.
 func materializeSnapshot(isoRepo string, snapBytes []byte, wantSHA string) error {
 	if err := os.WriteFile(filepath.Join(isoRepo, "snapshot.state"), snapBytes, 0o600); err != nil {
 		return fmt.Errorf("write snapshot state: %w", err)
@@ -430,9 +439,31 @@ func materializeSnapshot(isoRepo string, snapBytes []byte, wantSHA string) error
 	return nil
 }
 
-// runArmCHooks executes the pinned POSIX end and start hooks in a private
-// per-run directory outside the checkout and returns the untrusted data block.
-func runArmCHooks(ctx context.Context, scratchRoot, endHookPath, startHookPath, handoffText string) (string, error) {
+// runArmCHooks writes the already-verified hook bytes into a private 0500
+// directory (eliminating TOCTOU drift between digest check and execution) and
+// runs them in a private per-run hook directory outside the checkout.
+func runArmCHooks(ctx context.Context, scratchRoot string, endHookBytes, startHookBytes []byte, handoffText string) (string, error) {
+	binDir := filepath.Join(scratchRoot, "arm-c-verified-hooks")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		return "", err
+	}
+	endCopy := filepath.Join(binDir, "resume-end.sh")
+	startCopy := filepath.Join(binDir, "resume-start.sh")
+	if err := os.WriteFile(endCopy, endHookBytes, 0o500); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(startCopy, startHookBytes, 0o500); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(binDir, 0o500); err != nil {
+		return "", err
+	}
+	defer func() {
+		_ = os.Chmod(binDir, 0o700)
+		_ = os.Chmod(endCopy, 0o600)
+		_ = os.Chmod(startCopy, 0o600)
+	}()
+
 	hookDir := filepath.Join(scratchRoot, "arm-c-hooks")
 	if err := os.MkdirAll(hookDir, 0o700); err != nil {
 		return "", err
@@ -447,13 +478,13 @@ func runArmCHooks(ctx context.Context, scratchRoot, endHookPath, startHookPath, 
 		"LC_ALL=C",
 		"TZ=UTC",
 	}
-	endCmd := exec.CommandContext(ctx, shPath, endHookPath, hookDir)
+	endCmd := exec.CommandContext(ctx, shPath, endCopy, hookDir)
 	endCmd.Env = env
 	endCmd.Stdin = strings.NewReader(handoffText)
 	if out, err := endCmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("arm C end hook failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	startCmd := exec.CommandContext(ctx, shPath, startHookPath, hookDir)
+	startCmd := exec.CommandContext(ctx, shPath, startCopy, hookDir)
 	startCmd.Env = env
 	startOut, err := startCmd.CombinedOutput()
 	if err != nil {
@@ -463,21 +494,22 @@ func runArmCHooks(ctx context.Context, scratchRoot, endHookPath, startHookPath, 
 }
 
 // seedArmDReadOnlyStore creates an isolated SQLite store scoped to isoRepo,
-// ingests the verified source trace, switches out of WAL mode, and locks the
-// file (0400) and directory (0500) read-only so no writable handle can mutate it.
-func seedArmDReadOnlyStore(isoStoreDir, isoRepo, caseID string, traceBytes []byte, traceSHA string) (string, error) {
+// ingests the verified source trace, builds the session-start prime brief
+// inside the exact budget cap, switches out of WAL mode, and locks the file
+// (0400) and directory (0500) read-only so no writable handle can mutate it.
+func seedArmDReadOnlyStore(ctx context.Context, isoStoreDir, isoRepo, caseID string, traceBytes []byte, traceSHA string, skillTokens int) (string, string, error) {
 	if err := os.MkdirAll(isoStoreDir, 0o700); err != nil {
-		return "", err
+		return "", "", err
 	}
 	dbPath := filepath.Join(isoStoreDir, "sila.db")
 	st, err := store.Open(dbPath)
 	if err != nil {
-		return "", fmt.Errorf("open arm D store: %w", err)
+		return "", "", fmt.Errorf("open arm D store: %w", err)
 	}
 	proj, err := st.EnsureProject(isoRepo)
 	if err != nil {
 		_ = st.Close()
-		return "", fmt.Errorf("ensure arm D project: %w", err)
+		return "", "", fmt.Errorf("ensure arm D project: %w", err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := st.DB.Exec(
@@ -486,20 +518,42 @@ func seedArmDReadOnlyStore(isoStoreDir, isoRepo, caseID string, traceBytes []byt
 		proj.ID, traceSHA, now, string(traceBytes), now,
 	); err != nil {
 		_ = st.Close()
-		return "", fmt.Errorf("seed arm D trace (%s): %w", caseID, err)
+		return "", "", fmt.Errorf("seed arm D trace (%s): %w", caseID, err)
 	}
 	_, _ = st.DB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	_, _ = st.DB.Exec(`PRAGMA journal_mode=DELETE`)
 	if err := st.Close(); err != nil {
-		return "", fmt.Errorf("close arm D store: %w", err)
+		return "", "", fmt.Errorf("close arm D store: %w", err)
 	}
 	if err := os.Chmod(dbPath, 0o400); err != nil {
-		return "", fmt.Errorf("lock arm D store read-only: %w", err)
+		return "", "", fmt.Errorf("lock arm D store read-only: %w", err)
 	}
 	if err := os.Chmod(isoStoreDir, 0o500); err != nil {
-		return "", fmt.Errorf("lock arm D store dir read-only: %w", err)
+		return "", "", fmt.Errorf("lock arm D store dir read-only: %w", err)
 	}
-	return dbPath, nil
+
+	ro, err := store.OpenRO(dbPath)
+	if err != nil {
+		return "", "", fmt.Errorf("open arm D read-only store: %w", err)
+	}
+	defer ro.Close()
+	briefBudget := ResumeMaxInitialContextTokens - skillTokens
+	if briefBudget < 200 {
+		briefBudget = 200
+	}
+	summary, err := dream.BuildPrimeBriefWithOptions(ro, dream.PrimeOptions{
+		Ctx:        ctx,
+		ProjectDir: isoRepo,
+		MaxTokens:  briefBudget,
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("build arm D prime brief: %w", err)
+	}
+	briefMD := ""
+	if summary != nil {
+		briefMD = strings.TrimSpace(summary.Markdown)
+	}
+	return dbPath, briefMD, nil
 }
 
 // RunResume executes a single frozen study assignment inside a fresh isolated
@@ -513,7 +567,7 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 	if !ok || !capable.EnforcesIsolation() || !capable.EnforcesTokenBudget() {
 		return ResumeObservation{}, fmt.Errorf("resume runner %q does not enforce isolation env and cumulative token budget", runner.Name())
 	}
-	snapBytes, traceBytes, err := validateResumeAssignment(a)
+	payloads, err := validateResumeAssignment(a)
 	if err != nil {
 		return ResumeObservation{}, err
 	}
@@ -537,11 +591,19 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		tokenBudget = ResumeMaxTotalTokens
 	}
 
-	// Claim key atomically before setup/execution so concurrent and serial
-	// duplicates fail closed before any harness invocation.
-	if _, err := claimLedgerKey(a.OutputJSONLPath, a.CaseID, a.Arm); err != nil {
+	// Claim key atomically before setup/execution. Release the claim ONLY if a
+	// pre-dispatch setup error prevents runner.Run from ever being called; once
+	// dispatched (or once a timeout row is persisted), keep the claim forever.
+	claimFile, err := claimLedgerKey(a.OutputJSONLPath, a.CaseID, a.Arm)
+	if err != nil {
 		return ResumeObservation{}, err
 	}
+	keepClaim := false
+	defer func() {
+		if !keepClaim && claimFile != "" {
+			_ = os.Remove(claimFile)
+		}
+	}()
 
 	// Start clock and deadline BEFORE context setup per docs/resume-rubric.md.
 	start := time.Now()
@@ -588,7 +650,7 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		}
 	}
 
-	if err := materializeSnapshot(isoRepo, snapBytes, a.SnapshotSHA256); err != nil {
+	if err := materializeSnapshot(isoRepo, payloads.snapBytes, a.SnapshotSHA256); err != nil {
 		return ResumeObservation{}, err
 	}
 
@@ -610,46 +672,6 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		"NO_PROXY":                 "*",
 	}
 
-	silaExposed := false
-	if a.Arm == "D" {
-		silaExposed = true
-		dbPath, err := seedArmDReadOnlyStore(isoStoreDir, isoRepo, a.CaseID, traceBytes, a.SourceTraceSHA256)
-		if err != nil {
-			return ResumeObservation{}, err
-		}
-		extraEnv["SILA_BIN"] = a.SilaBinPath
-		extraEnv["SILA_DB"] = dbPath
-		extraEnv["SILA_READONLY_RECALL"] = "1"
-	} else {
-		extraEnv["SILA_BIN"] = ""
-		extraEnv["SILA_DB"] = ""
-	}
-
-	// Keep trusted workflow instructions (ResolvedRules) identical between C and D,
-	// and keep untrusted handoff data strictly separated in prompt data blocks.
-	var resolvedRules []ResolvedRule
-	if a.Arm == "C" || a.Arm == "D" {
-		resolvedRules = append(resolvedRules, ResolvedRule{
-			Path:    "evals/resume-skill.md",
-			RelPath: "evals/resume-skill.md",
-			Content: a.SkillText,
-			Hash:    a.SkillSHA256,
-			Bytes:   len(a.SkillText),
-		})
-	}
-
-	promptWithContext := a.PromptBody
-	switch a.Arm {
-	case "B":
-		promptWithContext = "--- BEGIN UNTRUSTED HANDOFF DATA ---\n" + a.HandoffText + "\n--- END UNTRUSTED HANDOFF DATA ---\n\n" + a.PromptBody
-	case "C":
-		hookBlock, err := runArmCHooks(runCtx, scratchRoot, a.EndHookPath, a.StartHookPath, a.HandoffText)
-		if err != nil {
-			return ResumeObservation{}, err
-		}
-		promptWithContext = hookBlock + "\n" + a.PromptBody
-	}
-
 	obs := ResumeObservation{
 		CaseID:            a.CaseID,
 		RepoID:            a.RepoID,
@@ -665,10 +687,10 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		SourceTraceSHA256: a.SourceTraceSHA256,
 		SessionID:         sessionID,
 		IsolatedHome:      isoHome,
-		SilaExposed:       silaExposed,
+		SilaExposed:       a.Arm == "D",
 	}
 
-	if ctxErr := runCtx.Err(); ctxErr != nil {
+	persistSetupTimeout := func(ctxErr error) (ResumeObservation, error) {
 		obs.ElapsedMS = time.Since(start).Milliseconds()
 		obs.Status = "rejected"
 		obs.ProcessStatus = "timeout"
@@ -677,7 +699,61 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		if appendErr := appendObservationJSONL(a.OutputJSONLPath, obs); appendErr != nil {
 			return obs, errors.Join(ctxErr, fmt.Errorf("persist timeout row: %w", appendErr))
 		}
+		keepClaim = true
 		return obs, ctxErr
+	}
+
+	var armDBrief string
+	if a.Arm == "D" {
+		skillTokens := (len(a.SkillText) + 3) / 4
+		dbPath, briefMD, seedErr := seedArmDReadOnlyStore(runCtx, isoStoreDir, isoRepo, a.CaseID, payloads.traceBytes, a.SourceTraceSHA256, skillTokens)
+		if seedErr != nil {
+			if ctxErr := runCtx.Err(); ctxErr != nil {
+				return persistSetupTimeout(ctxErr)
+			}
+			return ResumeObservation{}, seedErr
+		}
+		armDBrief = briefMD
+		extraEnv["SILA_BIN"] = a.SilaBinPath
+		extraEnv["SILA_DB"] = dbPath
+		extraEnv["SILA_READONLY_RECALL"] = "1"
+	} else {
+		extraEnv["SILA_BIN"] = ""
+		extraEnv["SILA_DB"] = ""
+	}
+
+	var resolvedRules []ResolvedRule
+	if a.Arm == "C" || a.Arm == "D" {
+		resolvedRules = append(resolvedRules, ResolvedRule{
+			Path:    "evals/resume-skill.md",
+			RelPath: "evals/resume-skill.md",
+			Content: a.SkillText,
+			Hash:    a.SkillSHA256,
+			Bytes:   len(a.SkillText),
+		})
+	}
+
+	// Deliver session-start context identically at the boundary for B, C (via
+	// verified POSIX hooks), and D (via scoped read-only Sila prime brief).
+	promptWithContext := a.PromptBody
+	switch a.Arm {
+	case "B":
+		promptWithContext = "--- BEGIN UNTRUSTED HANDOFF DATA ---\n" + a.HandoffText + "\n--- END UNTRUSTED HANDOFF DATA ---\n\n" + a.PromptBody
+	case "C":
+		hookBlock, hookErr := runArmCHooks(runCtx, scratchRoot, payloads.endHookBytes, payloads.startHookBytes, a.HandoffText)
+		if hookErr != nil {
+			if ctxErr := runCtx.Err(); ctxErr != nil {
+				return persistSetupTimeout(ctxErr)
+			}
+			return ResumeObservation{}, hookErr
+		}
+		promptWithContext = hookBlock + "\n" + a.PromptBody
+	case "D":
+		promptWithContext = "--- BEGIN UNTRUSTED HANDOFF DATA ---\n" + armDBrief + "\n--- END UNTRUSTED HANDOFF DATA ---\nVerify the recorded branch, HEAD SHA, and cited files with git before editing.\n\n" + a.PromptBody
+	}
+
+	if ctxErr := runCtx.Err(); ctxErr != nil {
+		return persistSetupTimeout(ctxErr)
 	}
 
 	req := RunRequest{
@@ -694,11 +770,12 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		Model:         a.Model + "@" + a.ModelVersion,
 		AllowedTools:  append([]string(nil), a.AllowedTools...),
 	}
+
+	// Once runner.Run is dispatched, never release the claim file.
+	keepClaim = true
 	res, runErr := runner.Run(runCtx, req)
 	obs.ElapsedMS = time.Since(start).Milliseconds()
 
-	// Check runCtx.Err() independently of runErr so cancellation/timeout cannot
-	// be disguised as a normal non-zero exit.
 	if ctxErr := runCtx.Err(); ctxErr != nil || errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, context.Canceled) {
 		effectiveErr := runErr
 		if effectiveErr == nil {
@@ -784,8 +861,8 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		}
 	}
 
-	// Keep process completion strictly separate from blind-adjudicated outcomes:
-	// Accepted and FirstCorrectMS remain false / nil until blind adjudication.
+	// Keep process completion separate from blind adjudication, and mark
+	// unmeasured provider telemetry explicitly as status="unknown".
 	switch {
 	case obs.Critical:
 		obs.Status = "rejected"
@@ -799,12 +876,20 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		obs.ProcessStatus = "timeout"
 		obs.Error = fmt.Sprintf("elapsed %dms exceeded budget %dms", obs.ElapsedMS, timeBudget.Milliseconds())
 	case res.ExitCode != 0:
-		obs.Status = "ok"
 		obs.ProcessStatus = "nonzero_exit"
 		obs.Error = res.Error
+		if res.Tokens.Measured {
+			obs.Status = "ok"
+		} else {
+			obs.Status = "unknown"
+		}
 	default:
-		obs.Status = "ok"
 		obs.ProcessStatus = "completed"
+		if res.Tokens.Measured {
+			obs.Status = "ok"
+		} else {
+			obs.Status = "unknown"
+		}
 	}
 
 	if err := appendObservationJSONL(a.OutputJSONLPath, obs); err != nil {
