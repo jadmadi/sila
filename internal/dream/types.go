@@ -1,10 +1,125 @@
 package dream
 
 import (
+	"context"
+	"path/filepath"
+	"strings"
+	"sync"
+
 	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/store"
 	"github.com/jadmadi/sila/internal/symbols"
 )
+
+// GoalScanner scans a normalized goals root and returns its read-only audit result.
+type GoalScanner func(rootDir string) (*goals.AuditResult, error)
+
+type goalSnapshotEntry struct {
+	root  string
+	audit *goals.AuditResult
+	err   error
+}
+
+// GoalSnapshot caches read-only goal audit results for the lifetime of a single
+// request, keyed by normalized resolved goals root. Callers construct a fresh
+// snapshot per request and never store instances in package globals.
+type GoalSnapshot struct {
+	mu      sync.Mutex
+	scanner GoalScanner
+	entries map[string]goalSnapshotEntry
+}
+
+// NewGoalSnapshot creates a request-local GoalSnapshot backed by goals.ScanGoalsReadOnly.
+func NewGoalSnapshot() *GoalSnapshot {
+	return &GoalSnapshot{
+		scanner: goals.ScanGoalsReadOnly,
+		entries: make(map[string]goalSnapshotEntry),
+	}
+}
+
+// NewGoalSnapshotWithScanner creates a request-local GoalSnapshot using a custom
+// scanner (primarily for deterministic testing).
+func NewGoalSnapshotWithScanner(scanner GoalScanner) *GoalSnapshot {
+	if scanner == nil {
+		scanner = goals.ScanGoalsReadOnly
+	}
+	return &GoalSnapshot{
+		scanner: scanner,
+		entries: make(map[string]goalSnapshotEntry),
+	}
+}
+
+// NormalizeGoalRoot resolves dir to its canonical goals root path so calls from
+// the repository root, nested subdirectories, or symlinks share one snapshot key.
+// Returns "" when no goals root exists for dir.
+func NormalizeGoalRoot(dir string, allowEnv bool) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	target := goals.CanonicalGoalsRootForTarget(dir, allowEnv)
+	root := goals.FindGoalsRoot(target)
+	if root == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		abs = filepath.Clean(root)
+	}
+	if eval, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = eval
+	}
+	return filepath.Clean(abs)
+}
+
+// Load returns the cached read-only goal audit for dir's normalized goals root,
+// scanning at most once per resolved root within this snapshot.
+func (s *GoalSnapshot) Load(dir string, allowEnv bool) (string, *goals.AuditResult, error) {
+	return s.LoadContext(context.Background(), dir, allowEnv)
+}
+
+// LoadContext returns the cached read-only goal audit for dir's normalized goals
+// root, respecting ctx cancellation before invoking the underlying scanner.
+// A non-nil error distinguishes unavailable goal state from an empty goal list.
+func (s *GoalSnapshot) LoadContext(ctx context.Context, dir string, allowEnv bool) (string, *goals.AuditResult, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
+	}
+	root := NormalizeGoalRoot(dir, allowEnv)
+	if root == "" {
+		return "", nil, nil
+	}
+	if s == nil {
+		audit, err := goals.ScanGoalsReadOnly(root)
+		return root, audit, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.entries == nil {
+		s.entries = make(map[string]goalSnapshotEntry)
+	}
+	if entry, ok := s.entries[root]; ok {
+		return entry.root, entry.audit, entry.err
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
+	}
+	scanner := s.scanner
+	if scanner == nil {
+		scanner = goals.ScanGoalsReadOnly
+	}
+	audit, err := scanner(root)
+	s.entries[root] = goalSnapshotEntry{
+		root:  root,
+		audit: audit,
+		err:   err,
+	}
+	return root, audit, err
+}
 
 // EstimatorDocumentation defines the canonical token estimator formula used across Sila.
 const EstimatorDocumentation = "chars/4 (store.EstimateTokens: (len+3)/4)"
@@ -45,6 +160,8 @@ type PrimeOptions struct {
 	Context            *RecallContext       `json:"context,omitempty"`
 	IncludeArchived    bool                 `json:"include_archived,omitempty"`
 	IncludeStale       bool                 `json:"include_stale,omitempty"`
+	Ctx                context.Context      `json:"-"`
+	GoalSnapshot       *GoalSnapshot        `json:"-"`
 }
 
 // RecallContext scopes ranking to the task at hand. Paths are

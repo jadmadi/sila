@@ -68,7 +68,7 @@ func IsSensitiveTokenValue(s string) bool {
 // consulting authoritative internal/config metadata (ExplainKey / IsSecret) and generic secret keywords.
 func IsSensitiveKeyName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	if lower == "" {
+	if lower == "" || isNonSecretTokenCountFlag(lower) {
 		return false
 	}
 	if sensitiveKeywords[lower] {
@@ -82,6 +82,15 @@ func IsSensitiveKeyName(name string) bool {
 		return doc.IsSecret
 	}
 	return config.IsSecret(lower) || config.IsSecret(norm)
+}
+
+func isNonSecretTokenCountFlag(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "max-tokens", "max_tokens":
+		return true
+	default:
+		return false
+	}
 }
 
 // IsAllowedNonSecretConfigKey reports whether key is a known, non-secret configuration key in internal/config.
@@ -168,12 +177,12 @@ func DetectSecretDetailed(ast *AST, prod *Production, rawArgs []string, inv *Inv
 				parts := strings.SplitN(arg, "=", 2)
 				fKey := strings.TrimLeft(parts[0], "-")
 				fVal := parts[1]
-				if IsSensitiveKeyName(fKey) || IsSensitiveTokenValue(fVal) {
+				if (!isNonSecretTokenCountFlag(fKey) && IsSensitiveKeyName(fKey)) || IsSensitiveTokenValue(fVal) {
 					return true, PositionalSecretViolationMsg
 				}
 			} else {
 				fKey := strings.TrimLeft(arg, "-")
-				if IsSensitiveKeyName(fKey) && i+1 < len(rawArgs) && rawArgs[i+1] != "--" {
+				if !isNonSecretTokenCountFlag(fKey) && IsSensitiveKeyName(fKey) && i+1 < len(rawArgs) && rawArgs[i+1] != "--" {
 					return true, PositionalSecretViolationMsg
 				}
 			}

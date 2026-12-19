@@ -524,7 +524,11 @@ func GetActiveCertification(rootDir, slug string) (*CertificationRecord, error) 
 	}
 	slug = filepath.Clean(slug)
 	rootDir = resolveGoalsRootDir(rootDir)
-	certPath := filepath.Join(rootDir, "goals", slug, "certification.json")
+	return getActiveCertificationInDir(filepath.Join(rootDir, "goals", slug))
+}
+
+func getActiveCertificationInDir(goalDir string) (*CertificationRecord, error) {
+	certPath := filepath.Join(goalDir, "certification.json")
 	if !fileExists(certPath) {
 		return nil, nil
 	}
@@ -838,7 +842,11 @@ func GetActiveAuditReceipt(rootDir, slug string) (*AuditReceipt, error) {
 	}
 	slug = filepath.Clean(slug)
 	rootDir = resolveGoalsRootDir(rootDir)
-	receiptPath := filepath.Join(rootDir, "goals", slug, "audit-receipt.json")
+	return getActiveAuditReceiptInDir(filepath.Join(rootDir, "goals", slug))
+}
+
+func getActiveAuditReceiptInDir(goalDir string) (*AuditReceipt, error) {
+	receiptPath := filepath.Join(goalDir, "audit-receipt.json")
 	if !fileExists(receiptPath) {
 		return nil, nil
 	}

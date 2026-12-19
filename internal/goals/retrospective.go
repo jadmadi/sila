@@ -26,8 +26,10 @@ func GetActiveRetrospective(rootDir, slug string) (*RetrospectiveRecord, error) 
 	}
 	slug = filepath.Clean(slug)
 	rootDir = resolveGoalsRootDir(rootDir)
-	goalDir := filepath.Join(rootDir, "goals", slug)
+	return getActiveRetrospectiveInDir(filepath.Join(rootDir, "goals", slug), slug)
+}
 
+func getActiveRetrospectiveInDir(goalDir, slug string) (*RetrospectiveRecord, error) {
 	jsonPath := filepath.Join(goalDir, "retrospective.json")
 	if fileExists(jsonPath) {
 		if data, err := os.ReadFile(jsonPath); err == nil {

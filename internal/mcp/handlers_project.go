@@ -321,122 +321,7 @@ func (s *Server) handleProjectTool(req JSONRPCRequest, name string, rawArgs json
 		return true
 
 	case "prime_context":
-		var args struct {
-			Project            string          `json:"project"`
-			MaxFacts           int             `json:"max_facts"`
-			Budget             int             `json:"budget"`
-			MaxTokens          int             `json:"max_tokens"`
-			CachePinned        bool            `json:"cache_pinned"`
-			IncludeMarkdown    bool            `json:"include_markdown"`
-			AllGoals           bool            `json:"all_goals"`
-			DisableCodebaseMap bool            `json:"disable_codebase_map"`
-			CodebaseMapChars   int             `json:"codebase_map_chars"`
-			Context            json.RawMessage `json:"context"`
-			IncludeArchived    bool            `json:"include_archived"`
-			Graph              bool            `json:"graph"`
-		}
-		if len(rawArgs) > 0 {
-			if err := json.Unmarshal(rawArgs, &args); err != nil {
-				s.sendError(req.ID, -32602, "Invalid params", err.Error())
-				return true
-			}
-		}
-		projectDir, _ := s.resolveTargetProjectDir(args.Project)
-		if projectDir != "" {
-			_, _ = agents.EnsureInstructionAlias(projectDir)
-		}
-		projectID, err := s.resolveTargetProject(args.Project)
-		if err != nil {
-			s.sendError(req.ID, -32602, "Invalid params", err.Error())
-			return true
-		}
-		ctxPtr, present, err := decodeRecallContextArg(args.Context)
-		if err != nil {
-			s.sendError(req.ID, -32602, "Invalid params", err.Error())
-			return true
-		}
-		if present {
-			normalized, _, vErr := dream.ValidateRecallContext(*ctxPtr, projectDir)
-			if vErr != nil {
-				s.sendError(req.ID, -32602, "Invalid params", vErr.Error())
-				return true
-			}
-			ctxPtr = &normalized
-		}
-		targetTokens := args.MaxTokens
-		if targetTokens <= 0 {
-			targetTokens = args.Budget
-		}
-		if targetTokens <= 0 {
-			targetTokens = 20000
-		}
-		projSel := args.Project
-		if projSel == "" {
-			projSel = projectDir
-		}
-		if projSel == "" {
-			projSel = projectID
-		}
-		prime, err := dream.BuildPrimeBriefWithOptions(s.store, dream.PrimeOptions{
-			ProjectSel:         projSel,
-			ProjectDir:         projectDir,
-			MaxFacts:           args.MaxFacts,
-			MaxTokens:          targetTokens,
-			Budget:             targetTokens,
-			CachePinned:        args.CachePinned,
-			IncludeMarkdown:    args.IncludeMarkdown,
-			AllGoals:           args.AllGoals,
-			DisableCodebaseMap: args.DisableCodebaseMap,
-			CodebaseMapChars:   args.CodebaseMapChars,
-			Context:            ctxPtr,
-			IncludeArchived:    args.IncludeArchived,
-		})
-		if err != nil {
-			s.sendError(req.ID, -32603, "Internal error", err.Error())
-			return true
-		}
-		if prime.Error != "" {
-			s.sendToolError(req.ID, prime, prime.Error)
-			return true
-		}
-		outputMD := prime.Markdown
-		if outputMD == "" {
-			outputMD = dream.FormatPrimeMarkdown(prime)
-		}
-		if args.CachePinned {
-			outputMD = FormatCachePinnedPrimeMarkdown(prime)
-		}
-		window := 6 * time.Hour
-		if cfg, cfgErr := config.Load(""); cfgErr == nil {
-			window = cfg.WelcomeBackWindow()
-		}
-		stateBlock := dream.LoadStateBlock(context.Background(), s.store, projectID, projectDir, time.Now().UTC(), window, 1200)
-		if stateBlock != "" {
-			outputMD = stateBlock + "\n" + outputMD
-		}
-		prime.StateBlock = stateBlock
-		if cards, cerr := s.store.LatestSessionCards(context.Background(), projectID, 3); cerr == nil {
-			outputMD += dream.FormatSessionCards(cards, 3)
-		}
-		curBranch := dream.DetectGitContext(projectDir).Branch
-		if disputedLine, derr := s.store.DisputedFactLineForBranch(projectID, curBranch); derr == nil && disputedLine != "" {
-			outputMD = disputedLine + "\n\n" + outputMD
-		}
-		outputMD = FilterProfileToolReferences(outputMD, s.Profile())
-		outputMD = applyProfileScopedPrimeContract(outputMD, s.Profile(), projectID)
-		if args.IncludeMarkdown {
-			prime.Markdown = outputMD
-		}
-		if args.Graph {
-			if section := graphBriefSection(projectDir); section != "" {
-				outputMD += "\n\n" + section
-				if args.IncludeMarkdown {
-					prime.Markdown = outputMD
-				}
-			}
-		}
-		s.sendToolResult(req.ID, prime, outputMD)
-		return true
+		return s.handlePrimeContextWithContext(context.Background(), req, rawArgs, nil)
 
 	case "save_handoff":
 		var args struct {
@@ -815,4 +700,169 @@ func applyProfileScopedPrimeContract(markdown, profile, projectID string) string
 		return markdown
 	}
 	return compact + rest[end+len(endMarker):]
+}
+
+// handlePrimeContextWithContext executes prime_context using a single request-local
+// GoalSnapshot shared between BuildPrimeBriefWithOptions and LoadStateBlockWithSnapshot,
+// honoring ctx cancellation and finalizing budget metrics after attaching StateBlock.
+func (s *Server) handlePrimeContextWithContext(ctx context.Context, req JSONRPCRequest, rawArgs json.RawMessage, snapshot *dream.GoalSnapshot) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		s.sendError(req.ID, -32800, "Request cancelled", err.Error())
+		return true
+	}
+
+	var args struct {
+		Project            string          `json:"project"`
+		MaxFacts           int             `json:"max_facts"`
+		Budget             int             `json:"budget"`
+		MaxTokens          int             `json:"max_tokens"`
+		CachePinned        bool            `json:"cache_pinned"`
+		IncludeMarkdown    bool            `json:"include_markdown"`
+		AllGoals           bool            `json:"all_goals"`
+		DisableCodebaseMap bool            `json:"disable_codebase_map"`
+		CodebaseMapChars   int             `json:"codebase_map_chars"`
+		Context            json.RawMessage `json:"context"`
+		IncludeArchived    bool            `json:"include_archived"`
+		Graph              bool            `json:"graph"`
+	}
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			s.sendError(req.ID, -32602, "Invalid params", err.Error())
+			return true
+		}
+	}
+	projectDir, _ := s.resolveTargetProjectDir(args.Project)
+	if projectDir != "" {
+		_, _ = agents.EnsureInstructionAlias(projectDir)
+	}
+	projectID, err := s.resolveTargetProject(args.Project)
+	if err != nil {
+		s.sendError(req.ID, -32602, "Invalid params", err.Error())
+		return true
+	}
+	ctxPtr, present, err := decodeRecallContextArg(args.Context)
+	if err != nil {
+		s.sendError(req.ID, -32602, "Invalid params", err.Error())
+		return true
+	}
+	if present {
+		normalized, _, vErr := dream.ValidateRecallContext(*ctxPtr, projectDir)
+		if vErr != nil {
+			s.sendError(req.ID, -32602, "Invalid params", vErr.Error())
+			return true
+		}
+		ctxPtr = &normalized
+	}
+	targetTokens := args.MaxTokens
+	if targetTokens <= 0 {
+		targetTokens = args.Budget
+	}
+	if targetTokens <= 0 {
+		targetTokens = 20000
+	}
+	projSel := args.Project
+	if projSel == "" {
+		projSel = projectDir
+	}
+	if projSel == "" {
+		projSel = projectID
+	}
+
+	if snapshot == nil {
+		snapshot = dream.NewGoalSnapshot()
+	}
+	prime, err := dream.BuildPrimeBriefWithOptions(s.store, dream.PrimeOptions{
+		ProjectSel:         projSel,
+		ProjectDir:         projectDir,
+		MaxFacts:           args.MaxFacts,
+		MaxTokens:          targetTokens,
+		Budget:             targetTokens,
+		CachePinned:        args.CachePinned,
+		IncludeMarkdown:    args.IncludeMarkdown,
+		AllGoals:           args.AllGoals,
+		DisableCodebaseMap: args.DisableCodebaseMap,
+		CodebaseMapChars:   args.CodebaseMapChars,
+		Context:            ctxPtr,
+		IncludeArchived:    args.IncludeArchived,
+		Ctx:                ctx,
+		GoalSnapshot:       snapshot,
+	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			s.sendError(req.ID, -32800, "Request cancelled", err.Error())
+			return true
+		}
+		s.sendError(req.ID, -32603, "Internal error", err.Error())
+		return true
+	}
+	if err := ctx.Err(); err != nil {
+		s.sendError(req.ID, -32800, "Request cancelled", err.Error())
+		return true
+	}
+	if prime.Error != "" {
+		s.sendToolError(req.ID, prime, prime.Error)
+		return true
+	}
+
+	outputMD := prime.Markdown
+	if outputMD == "" {
+		outputMD = dream.FormatPrimeMarkdown(prime)
+	}
+	if args.CachePinned {
+		outputMD = FormatCachePinnedPrimeMarkdown(prime)
+	}
+	window := 6 * time.Hour
+	if cfg, cfgErr := config.Load(""); cfgErr == nil {
+		window = cfg.WelcomeBackWindow()
+	}
+	stateDir := prime.ProjectDir
+	if stateDir == "" {
+		stateDir = projectDir
+	}
+	stateBlock := dream.LoadStateBlockWithSnapshot(ctx, s.store, projectID, stateDir, time.Now().UTC(), window, 1200, snapshot)
+	if err := ctx.Err(); err != nil {
+		s.sendError(req.ID, -32800, "Request cancelled", err.Error())
+		return true
+	}
+	if stateBlock != "" {
+		outputMD = stateBlock + "\n" + outputMD
+	}
+	prime.StateBlock = stateBlock
+	if cards, cerr := s.store.LatestSessionCards(ctx, projectID, 3); cerr == nil {
+		outputMD += dream.FormatSessionCards(cards, 3)
+	}
+	if err := ctx.Err(); err != nil {
+		s.sendError(req.ID, -32800, "Request cancelled", err.Error())
+		return true
+	}
+	curBranch := prime.Git.Branch
+	if curBranch == "" && projectDir != "" {
+		curBranch = dream.DetectGitContext(projectDir).Branch
+	}
+	if disputedLine, derr := s.store.DisputedFactLineForBranch(projectID, curBranch); derr == nil && disputedLine != "" {
+		outputMD = disputedLine + "\n\n" + outputMD
+	}
+	outputMD = FilterProfileToolReferences(outputMD, s.Profile())
+	outputMD = applyProfileScopedPrimeContract(outputMD, s.Profile(), projectID)
+	if args.IncludeMarkdown {
+		prime.Markdown = outputMD
+	}
+	if args.Graph {
+		if section := graphBriefSection(projectDir); section != "" {
+			outputMD += "\n\n" + section
+			if args.IncludeMarkdown {
+				prime.Markdown = outputMD
+			}
+		}
+	}
+	dream.FinalizePrimeBudget(prime, targetTokens)
+	if prime.Error != "" {
+		s.sendToolError(req.ID, prime, prime.Error)
+		return true
+	}
+	s.sendToolResult(req.ID, prime, outputMD)
+	return true
 }

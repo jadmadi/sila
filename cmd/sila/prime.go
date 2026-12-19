@@ -158,6 +158,7 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 		}
 	}
 
+	goalSnap := dream.NewGoalSnapshot()
 	summary, err := dream.BuildPrimeBriefWithOptions(st, dream.PrimeOptions{
 		ProjectSel:         project,
 		ProjectDir:         cwd,
@@ -172,6 +173,7 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 		CodebaseMapChars:   opts.CodebaseMapChars,
 		IncludeArchived:    opts.IncludeArchived,
 		IncludeStale:       opts.IncludeStale,
+		GoalSnapshot:       goalSnap,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila: %v\n", err)
@@ -179,6 +181,7 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 	}
 	summary.Initialized = !storeCreated
 	if opts.Strict && !summary.Initialized {
+		dream.FinalizePrimeBudget(summary, hardMaxTokens)
 		if jsonOut {
 			emitJSON(summary)
 			os.Exit(3)
@@ -187,8 +190,16 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 		os.Exit(3)
 	}
 
-	stateBlock := dream.LoadStateBlock(context.Background(), st, summary.ProjectID, cwd, time.Now().UTC(), stateBlockWindow(), 1200)
-	summary.StateBlock = stateBlock
+	var stateBlock string
+	if summary.Error == "" {
+		stateDir := summary.ProjectDir
+		if stateDir == "" {
+			stateDir = cwd
+		}
+		stateBlock = dream.LoadStateBlockWithSnapshot(context.Background(), st, summary.ProjectID, stateDir, time.Now().UTC(), stateBlockWindow(), 1200, goalSnap)
+		summary.StateBlock = stateBlock
+	}
+	dream.FinalizePrimeBudget(summary, hardMaxTokens)
 
 	if summary.Error != "" {
 		if jsonOut {

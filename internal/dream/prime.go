@@ -3,6 +3,7 @@ package dream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,6 +44,14 @@ func BuildPrimeBriefWithPressure(st *store.Store, projectSel, projectDir string,
 // BuildPrimeBriefWithOptions gathers session context with explicit envelope budgeting, bounded completed goals,
 // and single canonical representation selection.
 func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSummary, error) {
+	ctx := opts.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	maxFacts := opts.MaxFacts
 	if maxFacts <= 0 {
 		maxFacts = 5
@@ -172,20 +181,27 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 	// 4. Detect runbook in selected project
 	summary.Runbook = DetectRunbook(resolvedDir)
 
-	// 5. Goals aggregation and bounding
+	// 5. Goals aggregation and bounding via request-local GoalSnapshot
 	var allCompleted []goals.Goal
-	if goalsRoot := goals.FindGoalsRoot(goals.CanonicalGoalsRootForTarget(resolvedDir, implicitProject)); goalsRoot != "" {
-		if audit, err := goals.ScanGoalsReadOnly(goalsRoot); err == nil && audit != nil {
-			for i := range audit.Goals {
-				g := &audit.Goals[i]
-				if g.Claim != nil && summary.ActiveGoal == nil {
-					summary.ActiveGoal = g
-					if vc, err := goals.LoadContract(goalsRoot, g.Slug); err == nil && vc != nil {
-						summary.ActiveContract = vc
-					}
-				} else if g.Status == "implemented" {
-					allCompleted = append(allCompleted, *g)
+	snap := opts.GoalSnapshot
+	if snap == nil {
+		snap = NewGoalSnapshot()
+	}
+	goalsRoot, audit, scanErr := snap.LoadContext(ctx, resolvedDir, implicitProject)
+	if errors.Is(scanErr, context.Canceled) || errors.Is(scanErr, context.DeadlineExceeded) {
+		return nil, scanErr
+	}
+	if scanErr == nil && audit != nil && goalsRoot != "" {
+		for i := range audit.Goals {
+			g := audit.Goals[i]
+			if g.Claim != nil && summary.ActiveGoal == nil {
+				gCopy := g
+				summary.ActiveGoal = &gCopy
+				if vc, err := goals.LoadContract(goalsRoot, g.Slug); err == nil && vc != nil {
+					summary.ActiveContract = vc
 				}
+			} else if g.Status == "implemented" {
+				allCompleted = append(allCompleted, g)
 			}
 		}
 	}
@@ -562,6 +578,22 @@ func convergePrimeBudget(summary *PrimeSummary, maxTokens, effectiveBudget, rese
 			}
 		}
 	}
+}
+
+// FinalizePrimeBudget re-converges BudgetMetrics (and prunes optional projections
+// when maxTokens > 0) after callers attach post-build fields such as StateBlock
+// or Initialized so SerializedTotalTokens matches the final emitted JSON bytes.
+func FinalizePrimeBudget(summary *PrimeSummary, maxTokens int) {
+	if summary == nil || summary.BudgetMetrics == nil {
+		return
+	}
+	reserved := summary.BudgetMetrics.ReservedMetadataTokens
+	minRequired := summary.BudgetMetrics.MinimumRequiredTokens
+	effectiveBudget := maxTokens
+	if effectiveBudget <= 0 {
+		effectiveBudget = summary.BudgetMetrics.MaxTokens
+	}
+	convergePrimeBudget(summary, maxTokens, effectiveBudget, reserved, minRequired)
 }
 
 // FormatPrimeMarkdown formats the session priming summary as an LLM-optimized Markdown briefing.

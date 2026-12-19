@@ -80,7 +80,14 @@ func VerificationPath(rootDir, slug string) string {
 
 // LoadVerification reads a verification record, returning nil when absent.
 func LoadVerification(rootDir, slug string) (*VerificationRecord, error) {
-	p := VerificationPath(rootDir, slug)
+	return loadVerificationPath(VerificationPath(rootDir, slug))
+}
+
+func loadVerificationInDir(goalDir string) (*VerificationRecord, error) {
+	return loadVerificationPath(filepath.Join(goalDir, "verification.json"))
+}
+
+func loadVerificationPath(p string) (*VerificationRecord, error) {
 	data, err := os.ReadFile(p)
 	if os.IsNotExist(err) {
 		return nil, nil
