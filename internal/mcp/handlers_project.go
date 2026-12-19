@@ -863,6 +863,9 @@ func (s *Server) handlePrimeContextWithContext(ctx context.Context, req JSONRPCR
 		s.sendToolError(req.ID, prime, prime.Error)
 		return true
 	}
+	if args.IncludeMarkdown {
+		outputMD = prime.Markdown
+	}
 	s.sendToolResult(req.ID, prime, outputMD)
 	return true
 }

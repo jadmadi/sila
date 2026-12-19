@@ -27,6 +27,7 @@ type GoalSnapshot struct {
 	mu      sync.Mutex
 	scanner GoalScanner
 	entries map[string]goalSnapshotEntry
+	aliases map[string]string
 }
 
 // NewGoalSnapshot creates a request-local GoalSnapshot backed by goals.ScanGoalsReadOnly.
@@ -34,6 +35,7 @@ func NewGoalSnapshot() *GoalSnapshot {
 	return &GoalSnapshot{
 		scanner: goals.ScanGoalsReadOnly,
 		entries: make(map[string]goalSnapshotEntry),
+		aliases: make(map[string]string),
 	}
 }
 
@@ -46,7 +48,23 @@ func NewGoalSnapshotWithScanner(scanner GoalScanner) *GoalSnapshot {
 	return &GoalSnapshot{
 		scanner: scanner,
 		entries: make(map[string]goalSnapshotEntry),
+		aliases: make(map[string]string),
 	}
+}
+
+func canonicalSnapshotKey(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = filepath.Clean(dir)
+	}
+	if eval, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = eval
+	}
+	return filepath.Clean(abs)
 }
 
 // NormalizeGoalRoot resolves dir to its canonical goals root path so calls from
@@ -61,14 +79,7 @@ func NormalizeGoalRoot(dir string, allowEnv bool) string {
 	if root == "" {
 		return ""
 	}
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		abs = filepath.Clean(root)
-	}
-	if eval, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = eval
-	}
-	return filepath.Clean(abs)
+	return canonicalSnapshotKey(root)
 }
 
 // Load returns the cached read-only goal audit for dir's normalized goals root,
@@ -86,21 +97,40 @@ func (s *GoalSnapshot) LoadContext(ctx context.Context, dir string, allowEnv boo
 			return "", nil, err
 		}
 	}
-	root := NormalizeGoalRoot(dir, allowEnv)
-	if root == "" {
-		return "", nil, nil
-	}
 	if s == nil {
+		root := NormalizeGoalRoot(dir, allowEnv)
+		if root == "" {
+			return "", nil, nil
+		}
 		audit, err := goals.ScanGoalsReadOnly(root)
 		return root, audit, err
 	}
+
+	dirKey := canonicalSnapshotKey(dir)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.entries == nil {
 		s.entries = make(map[string]goalSnapshotEntry)
 	}
+	if s.aliases == nil {
+		s.aliases = make(map[string]string)
+	}
+	if dirKey != "" {
+		if aliasedRoot, ok := s.aliases[dirKey]; ok {
+			if entry, found := s.entries[aliasedRoot]; found {
+				return entry.root, entry.audit, entry.err
+			}
+		}
+	}
+	root := NormalizeGoalRoot(dir, allowEnv)
+	if root == "" {
+		return "", nil, nil
+	}
 	if entry, ok := s.entries[root]; ok {
+		if dirKey != "" {
+			s.aliases[dirKey] = root
+		}
 		return entry.root, entry.audit, entry.err
 	}
 	if ctx != nil {
@@ -117,6 +147,9 @@ func (s *GoalSnapshot) LoadContext(ctx context.Context, dir string, allowEnv boo
 		root:  root,
 		audit: audit,
 		err:   err,
+	}
+	if dirKey != "" {
+		s.aliases[dirKey] = root
 	}
 	return root, audit, err
 }

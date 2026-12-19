@@ -191,7 +191,7 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 	}
 
 	var stateBlock string
-	if summary.Error == "" {
+	if summary.Error == "" && (!toonOut || jsonOut) {
 		stateDir := summary.ProjectDir
 		if stateDir == "" {
 			stateDir = cwd
