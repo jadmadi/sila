@@ -1,0 +1,146 @@
+{
+  "schema": "sila/resume-receipt-cost/v1",
+  "candidate_sha": "f063414c56a33a7b59816970d52644c66dd7ee52",
+  "go_version": "go1.27.5",
+  "decision_rule": "recommend shadow replay only when verdict_discrepancies == 0 and command_reduction_pct >= 30.0",
+  "build_cache_condition": "warmed via one untimed go test invocation per scenario before timing both arms",
+  "baseline": {
+    "command": "sila goals --no-sync --json",
+    "total": 5,
+    "implemented": 5,
+    "verified": 5,
+    "unverified": 0
+  },
+  "goal_count": 5,
+  "scenario_count": 7,
+  "uncached_total_commands": 21,
+  "shadow_total_commands": 5,
+  "command_reduction_pct": 76.19047619047619,
+  "uncached_total_wall_ms": 8403.898000000003,
+  "shadow_total_wall_ms": 2531.2219999999998,
+  "verdict_discrepancies": 0,
+  "recommendation": "proceed_to_shadow_replay",
+  "historical_labor_status": "unknown (not inferred from commit counts)",
+  "scenarios": [
+    {
+      "name": "docs_only",
+      "preflight_status": "FAIL",
+      "impacted_goals": 3,
+      "subject_files": 1,
+      "eligible_dry_run_rebinds": 3,
+      "reason_counts": {
+        "docs": 3
+      },
+      "uncached_commands": 3,
+      "shadow_commands": 1,
+      "shadow_cache_hits": 2,
+      "shadow_cache_misses": 1,
+      "verdict_discrepancies": 0,
+      "uncached_wall_ms": 1230.645,
+      "shadow_wall_ms": 470.56
+    },
+    {
+      "name": "mixed",
+      "preflight_status": "FAIL",
+      "impacted_goals": 5,
+      "subject_files": 2,
+      "eligible_dry_run_rebinds": 0,
+      "reason_counts": {
+        "source": 5
+      },
+      "uncached_commands": 5,
+      "shadow_commands": 1,
+      "shadow_cache_hits": 4,
+      "shadow_cache_misses": 1,
+      "verdict_discrepancies": 0,
+      "uncached_wall_ms": 1907.19,
+      "shadow_wall_ms": 457.819
+    },
+    {
+      "name": "code_only",
+      "preflight_status": "FAIL",
+      "impacted_goals": 5,
+      "subject_files": 1,
+      "eligible_dry_run_rebinds": 0,
+      "reason_counts": {
+        "source": 5
+      },
+      "uncached_commands": 5,
+      "shadow_commands": 1,
+      "shadow_cache_hits": 4,
+      "shadow_cache_misses": 1,
+      "verdict_discrepancies": 0,
+      "uncached_wall_ms": 1975.443,
+      "shadow_wall_ms": 471.708
+    },
+    {
+      "name": "policy",
+      "preflight_status": "FAIL",
+      "impacted_goals": 3,
+      "subject_files": 1,
+      "eligible_dry_run_rebinds": 0,
+      "reason_counts": {
+        "agent_rules": 3
+      },
+      "uncached_commands": 3,
+      "shadow_commands": 1,
+      "shadow_cache_hits": 2,
+      "shadow_cache_misses": 1,
+      "verdict_discrepancies": 0,
+      "uncached_wall_ms": 1199.005,
+      "shadow_wall_ms": 468.234
+    },
+    {
+      "name": "lockfile",
+      "preflight_status": "FAIL",
+      "impacted_goals": 5,
+      "subject_files": 1,
+      "eligible_dry_run_rebinds": 5,
+      "reason_counts": {
+        "dependency": 5
+      },
+      "uncached_commands": 5,
+      "shadow_commands": 1,
+      "shadow_cache_hits": 4,
+      "shadow_cache_misses": 1,
+      "verdict_discrepancies": 0,
+      "uncached_wall_ms": 1913.205,
+      "shadow_wall_ms": 488.121
+    },
+    {
+      "name": "missing_evidence",
+      "preflight_status": "FAIL",
+      "impacted_goals": 2,
+      "subject_files": 0,
+      "eligible_dry_run_rebinds": 0,
+      "reason_counts": {
+        "unbound": 2
+      },
+      "uncached_commands": 0,
+      "shadow_commands": 0,
+      "shadow_cache_hits": 0,
+      "shadow_cache_misses": 0,
+      "verdict_discrepancies": 0,
+      "uncached_wall_ms": 70.602,
+      "shadow_wall_ms": 69.765
+    },
+    {
+      "name": "tampered_evidence",
+      "preflight_status": "FAIL",
+      "impacted_goals": 2,
+      "subject_files": 0,
+      "eligible_dry_run_rebinds": 0,
+      "reason_counts": {
+        "tampered_digest": 1,
+        "unbound": 1
+      },
+      "uncached_commands": 0,
+      "shadow_commands": 0,
+      "shadow_cache_hits": 0,
+      "shadow_cache_misses": 0,
+      "verdict_discrepancies": 0,
+      "uncached_wall_ms": 107.808,
+      "shadow_wall_ms": 105.015
+    }
+  ]
+}
