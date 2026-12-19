@@ -341,8 +341,23 @@ func maxRunesForBytes(s string, maxBytes int) int {
 // LoadStateBlock assembles and renders the state block for a project. Any store
 // read failure degrades to an empty block; prime never fails because of it.
 func LoadStateBlock(ctx context.Context, st *store.Store, projectID, projectDir string, now time.Time, welcomeWindow time.Duration, budget int) string {
+	return LoadStateBlockWithSnapshot(ctx, st, projectID, projectDir, now, welcomeWindow, budget, nil)
+}
+
+// LoadStateBlockWithSnapshot assembles and renders the state block for a project,
+// reusing snapshot when non-nil so goal scanning runs at most once per request.
+// Unavailable goal audits (scan errors) omit goal totals while preserving
+// unrelated continuity state.
+func LoadStateBlockWithSnapshot(ctx context.Context, st *store.Store, projectID, projectDir string, now time.Time, welcomeWindow time.Duration, budget int, snapshot *GoalSnapshot) string {
 	if st == nil || projectID == "" {
 		return ""
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return ""
+		}
+	} else {
+		ctx = context.Background()
 	}
 	cards, err := st.LatestSessionCards(ctx, projectID, 3)
 	if err != nil {
@@ -351,6 +366,9 @@ func LoadStateBlock(ctx context.Context, st *store.Store, projectID, projectDir 
 	// A continuity block needs a last session to anchor it. Goals and facts
 	// alone must not change prime output on a fresh project.
 	if len(cards) == 0 {
+		return ""
+	}
+	if ctx.Err() != nil {
 		return ""
 	}
 	memos, _ := st.ListFactsByKind("memo", projectID, time.Time{}, 20)
@@ -371,7 +389,16 @@ func LoadStateBlock(ctx context.Context, st *store.Store, projectID, projectDir 
 	var goalList []goals.Goal
 	ready := 0
 	if projectDir != "" {
-		if audit, err := goals.ScanGoalsReadOnly(projectDir); err == nil && audit != nil {
+		var (
+			audit *goals.AuditResult
+			gerr  error
+		)
+		if snapshot != nil {
+			_, audit, gerr = snapshot.LoadContext(ctx, projectDir, false)
+		} else {
+			audit, gerr = goals.ScanGoalsReadOnly(projectDir)
+		}
+		if gerr == nil && audit != nil {
 			goalList = audit.Goals
 			ready = audit.ReadyCount
 		}

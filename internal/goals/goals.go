@@ -1010,6 +1010,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 	}
 
 	gitCommits, skippedCommits, nearMissCommits, carriedForwardCommits, _, resolvedReopens := scanGitCommitsWithOpts(rootDir, goalSlugs, readOnly)
+	sharedClaimsDir := ClaimsDir(rootDir)
 
 	var rawList []Goal
 	statusMap := make(map[string]string)
@@ -1057,12 +1058,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 			}
 		}
 
-		var claim *GoalClaim
-		if readOnly {
-			claim, _ = LoadEffectiveClaimReadOnly(rootDir, slug)
-		} else {
-			claim, _ = LoadEffectiveClaim(rootDir, slug)
-		}
+		claim, _ := loadEffectiveClaimWithClaimsDir(rootDir, slug, sharedClaimsDir, readOnly)
 		if claim != nil {
 			if len(claim.FilesToTouch) > 0 {
 				filesToTouch = claim.FilesToTouch
@@ -1071,7 +1067,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 			}
 		}
 
-		reopenRec, _ := GetActiveReopen(rootDir, slug)
+		reopenRec, _ := getActiveReopenInDir(dir)
 		reopenEpoch := 0
 		if reopenRec != nil {
 			reopenEpoch = reopenRec.ReopenEpoch
@@ -1085,10 +1081,10 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 			reopenReason = reopenRec.Reason
 		}
 
-		certRec, _ := GetActiveCertification(rootDir, slug)
-		auditReceipt, _ := GetActiveAuditReceipt(rootDir, slug)
-		supersedeRec, _ := GetActiveSupersede(rootDir, slug)
-		retroRec, _ := GetActiveRetrospective(rootDir, slug)
+		certRec, _ := getActiveCertificationInDir(dir)
+		auditReceipt, _ := getActiveAuditReceiptInDir(dir)
+		supersedeRec, _ := getActiveSupersedeInDir(dir)
+		retroRec, _ := getActiveRetrospectiveInDir(dir, slug)
 
 		tasksMet := 0
 		tasksTotal := 0
@@ -1284,7 +1280,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 		verificationLevel := ""
 		var contentChanged []string
 		if status == "implemented" {
-			if vrec, verr := LoadVerification(rootDir, slug); verr == nil && vrec != nil {
+			if vrec, verr := loadVerificationInDir(dir); verr == nil && vrec != nil {
 				verificationLevel = vrec.Level
 				if st, changed, serr := ComputeVerificationState(rootDir, slug, vrec); serr == nil {
 					contentState = st

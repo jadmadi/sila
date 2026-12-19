@@ -776,6 +776,12 @@ func writeStateBlockMirror(ui render.UI, dbPath, project, cwd string, jsonOut bo
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	block := dream.LoadStateBlock(ctx, st, project, cwd, time.Now().UTC(), stateBlockWindow(), 1200)
+	if ctx.Err() != nil {
+		if !jsonOut {
+			fmt.Fprintf(os.Stderr, "sila agents sync: state block: %v\n", ctx.Err())
+		}
+		return
+	}
 	path := filepath.Join(cwd, "AGENTS.md")
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {

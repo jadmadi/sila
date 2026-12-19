@@ -78,18 +78,30 @@ func LoadEffectiveClaimReadOnly(rootDir, slug string) (*GoalClaim, error) {
 }
 
 func loadEffectiveClaim(rootDir, slug string, readOnly bool) (*GoalClaim, error) {
+	return loadEffectiveClaimWithClaimsDir(rootDir, slug, "", readOnly)
+}
+
+func loadEffectiveClaimWithClaimsDir(rootDir, slug, claimsDir string, readOnly bool) (*GoalClaim, error) {
 	cleanSlug := filepath.Clean(strings.TrimSpace(slug))
 	if cleanSlug == "" || cleanSlug == "." {
 		return nil, nil
 	}
-	cleanRoot := resolveGoalsRootDir(rootDir)
+	cleanRoot := rootDir
+	if claimsDir == "" {
+		cleanRoot = resolveGoalsRootDir(rootDir)
+	}
 
 	localPath := filepath.Join(cleanRoot, "goals", cleanSlug, "claim.json")
 	if fileExists(localPath) {
 		return readClaim(localPath)
 	}
 
-	sharedPath := SharedClaimPath(cleanRoot, cleanSlug)
+	var sharedPath string
+	if claimsDir != "" {
+		sharedPath = filepath.Join(claimsDir, cleanSlug+".json")
+	} else {
+		sharedPath = SharedClaimPath(cleanRoot, cleanSlug)
+	}
 	if fileExists(sharedPath) {
 		claim, err := readClaim(sharedPath)
 		if err != nil {

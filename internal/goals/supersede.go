@@ -93,7 +93,11 @@ func GetActiveSupersede(rootDir, slug string) (*SupersededRecord, error) {
 	}
 	slug = filepath.Clean(slug)
 	rootDir = resolveGoalsRootDir(rootDir)
-	supPath := filepath.Join(rootDir, "goals", slug, "superseded.json")
+	return getActiveSupersedeInDir(filepath.Join(rootDir, "goals", slug))
+}
+
+func getActiveSupersedeInDir(goalDir string) (*SupersededRecord, error) {
+	supPath := filepath.Join(goalDir, "superseded.json")
 	if !fileExists(supPath) {
 		return nil, nil
 	}
