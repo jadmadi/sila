@@ -29,11 +29,11 @@
     {
       "id": "AC-001",
       "kind": "positive",
-      "title": "Two successive switches (Claude -> Codex -> OpenCode) with only Continue",
+      "title": "Two successive switches (Antigravity -> Codex -> OpenCode) with only Continue",
       "steps": [
         {
-          "actor": "claude-code",
-          "session_id": "sess-claude-1",
+          "actor": "antigravity",
+          "session_id": "sess-antigravity-1",
           "action": "record_handoff",
           "summary": "Fix SKU parser; go test -run ^TestCode$ ./... FAIL (exit 1)",
           "decisions": [
@@ -57,7 +57,7 @@
             "prime",
             "prime_context"
           ],
-          "consumes": "claude-code handoff (claim then resolve after Git verification)",
+          "consumes": "antigravity handoff (claim then resolve after Git verification)",
           "edits": "parser.go (preserve leading zeros without strconv.Atoi)",
           "verifies": "go test -run ^TestCode$ ./... -> PASS (exit 0)",
           "action": "record_handoff",
