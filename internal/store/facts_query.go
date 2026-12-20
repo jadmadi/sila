@@ -132,9 +132,7 @@ func (s *Store) SetDistillWatermark(projectID string, messageID int64) error {
 	return err
 }
 
-// FormatFTS5Query turns arbitrary user input into a safe, effective FTS5 query.
-// It handles punctuation, special operators, and applies prefix wildcard matching.
-func FormatFTS5Query(raw string) string {
+func fts5Tokens(raw string) []string {
 	raw = strings.ReplaceAll(raw, `"`, ` `)
 	raw = strings.ReplaceAll(raw, `'`, ` `)
 	raw = strings.ReplaceAll(raw, `*`, ` `)
@@ -147,7 +145,7 @@ func FormatFTS5Query(raw string) string {
 
 	tokens := strings.Fields(raw)
 	if len(tokens) == 0 {
-		return ""
+		return nil
 	}
 
 	var formatted []string
@@ -158,16 +156,34 @@ func FormatFTS5Query(raw string) string {
 		}
 		formatted = append(formatted, fmt.Sprintf(`"%s"*`, tok))
 	}
+	return formatted
+}
 
+// FormatFTS5Query turns arbitrary user input into a safe, effective FTS5 query.
+// It handles punctuation, special operators, and applies prefix wildcard matching.
+func FormatFTS5Query(raw string) string {
+	formatted := fts5Tokens(raw)
 	if len(formatted) == 0 {
 		return ""
 	}
 	return strings.Join(formatted, " ")
 }
 
+// FormatFTS5OrQuery formats multi-word input as a safe BM25-ranked FTS5 OR
+// query so natural multi-word queries match facts containing a subset of terms.
+func FormatFTS5OrQuery(raw string) string {
+	formatted := fts5Tokens(raw)
+	if len(formatted) == 0 {
+		return ""
+	}
+	return strings.Join(formatted, " OR ")
+}
+
 // SearchFactsFTS performs full-text search against facts_fts.
 // When projectSel is non-empty, only facts matching the project selector are returned.
 // When refsExistOnly is true, only facts with file_refs_exist=1 are returned.
+// When a multi-word strict AND query matches zero rows, SearchFactsFTS falls back
+// to a BM25-ranked OR query over the same sanitized tokens.
 func (s *Store) SearchFactsFTS(query string, projectSel string, refsExistOnly bool, limit int) ([]Fact, error) {
 	target, cleanQuery := ParseTemporalAnchor(query, time.Now().UTC())
 	effectiveQuery := query
@@ -221,6 +237,15 @@ func (s *Store) SearchFactsFTS(query string, projectSel string, refsExistOnly bo
 	facts, err := s.factsFTS(sqlQ, args...)
 	if err != nil {
 		return nil, err
+	}
+	if len(facts) == 0 {
+		if orQ := FormatFTS5OrQuery(effectiveQuery); orQ != "" && orQ != ftsQ {
+			args[0] = orQ
+			facts, err = s.factsFTS(sqlQ, args...)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if target != nil && len(facts) > 1 {

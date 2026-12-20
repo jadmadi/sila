@@ -261,6 +261,7 @@ type PrimeSummary struct {
 	ActiveHandoff       *store.Handoff              `json:"active_handoff,omitempty"`
 	StaleHandoff        *store.Handoff              `json:"stale_handoff,omitempty"`
 	StaleHandoffIgnored bool                        `json:"stale_handoff_ignored,omitempty"`
+	LastGate            *GateSignal                 `json:"last_gate,omitempty"`
 	ActiveGoal          *goals.Goal                 `json:"active_goal,omitempty"`
 	ActiveContract      *goals.VerificationContract `json:"active_contract,omitempty"`
 	CompletedGoals      []goals.Goal                `json:"completed_goals,omitempty"`
