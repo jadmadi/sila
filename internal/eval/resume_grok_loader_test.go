@@ -1,0 +1,489 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func writeFakeGrokScript(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "grok")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestResumeGrokRunnerIsolationAndBudget(t *testing.T) {
+	t.Setenv("HOME", "/tmp/host-home-canary")
+	t.Setenv("XDG_DATA_HOME", "/tmp/host-xdg-canary")
+	t.Setenv("SILA_DB", "/tmp/host-sila-canary.db")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-forbidden-host")
+	t.Setenv("CLAUDE_CODE_SESSION", "forbidden-claude")
+	t.Setenv("XAI_API_KEY", "xai-runtime-secret")
+
+	isoHome := t.TempDir()
+	workDir := t.TempDir()
+	sessionUUID := "11111111-2222-3333-4444-555555555555"
+
+	argsFile := filepath.Join(t.TempDir(), "args.txt")
+	envFile := filepath.Join(t.TempDir(), "env.txt")
+	script := writeFakeGrokScript(t, fmt.Sprintf(`printf '%%s\n' "$@" > %q
+env > %q
+printf '%%s\n' '{"result":"ok","usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150,"costUsdTicks":4200000},"tool_calls":[{"tool":"git_status","turn":1,"timestamp":"2026-12-20T00:00:01Z"}]}'`, argsFile, envFile))
+
+	runner := &GrokBuildRunner{BinPath: script}
+	if !runner.EnforcesIsolation() || !runner.EnforcesTokenBudget() {
+		t.Fatal("GrokBuildRunner must report both EnforcesIsolation and EnforcesTokenBudget true")
+	}
+
+	req := RunRequest{
+		Case:    &Case{ID: "R01-C01", Prompt: PromptSpec{Body: "Continue."}},
+		Harness: GrokBuildHarness,
+		WorkDir: workDir,
+		Arm:     "D",
+		Model:   DefaultGrokBuildModel,
+		ExtraEnv: map[string]string{
+			"HOME":               isoHome,
+			"XDG_CONFIG_HOME":    filepath.Join(isoHome, ".config"),
+			"SILA_DB":            filepath.Join(isoHome, "sila.db"),
+			"SILA_SESSION_ID":    sessionUUID,
+			"SILA_TOKEN_BUDGET":  "32000",
+			"SILA_DISABLE_CLOUD": "1",
+			"SILA_NO_NETWORK":    "1",
+		},
+	}
+
+	res, err := runner.Run(context.Background(), req)
+	if err != nil {
+		t.Fatalf("GrokBuildRunner.Run: %v", err)
+	}
+	if !res.Tokens.Measured || res.Tokens.TotalTokens != 150 || res.Tokens.PromptTokens != 120 || res.Tokens.CompletionTokens != 30 {
+		t.Fatalf("unexpected token usage: %+v", res.Tokens)
+	}
+	if res.Tokens.EstimatedCost <= 0 || len(res.ToolCalls) != 1 || res.ToolCalls[0].Tool != "git_status" {
+		t.Fatalf("unexpected cost/tool calls: cost=%v calls=%+v", res.Tokens.EstimatedCost, res.ToolCalls)
+	}
+
+	// Verify actual child process environment & CLI flags.
+	rawEnv, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envMap := map[string]string{}
+	for _, line := range strings.Split(string(rawEnv), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			envMap[k] = v
+		}
+	}
+	if envMap["HOME"] != isoHome || envMap["XDG_DATA_HOME"] != "" || envMap["ANTHROPIC_API_KEY"] != "" || envMap["CLAUDE_CODE_SESSION"] != "" {
+		t.Fatalf("child isolation env leak detected: HOME=%q XDG_DATA_HOME=%q ANTHROPIC=%q CLAUDE=%q",
+			envMap["HOME"], envMap["XDG_DATA_HOME"], envMap["ANTHROPIC_API_KEY"], envMap["CLAUDE_CODE_SESSION"])
+	}
+	if envMap["XAI_API_KEY"] != "xai-runtime-secret" {
+		t.Fatalf("expected runtime XAI_API_KEY to pass through to child")
+	}
+
+	rawArgs, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joinedArgs := strings.ReplaceAll(string(rawArgs), "\n", " ")
+	for _, want := range []string{"--no-auto-update", "-p Continue.", "-m grok-4.7", "--output-format json", "--always-approve", "--cwd " + workDir, "--session-id " + sessionUUID} {
+		if !strings.Contains(joinedArgs, want) {
+			t.Fatalf("args %q missing %q", joinedArgs, want)
+		}
+	}
+
+	t.Run("over_budget_fails_closed", func(t *testing.T) {
+		over := &GrokBuildRunner{
+			BinPath: writeFakeGrokScript(t, `printf '%s\n' '{"result":"done","usage":{"input_tokens":500,"output_tokens":600,"total_tokens":1100}}'`),
+		}
+		badReq := req
+		badReq.ExtraEnv = map[string]string{
+			"HOME":               isoHome,
+			"SILA_TOKEN_BUDGET":  "1000",
+			"SILA_DISABLE_CLOUD": "1",
+			"SILA_NO_NETWORK":    "1",
+		}
+		if _, err := over.Run(context.Background(), badReq); err == nil || !strings.Contains(err.Error(), "exceeds budget") {
+			t.Fatalf("expected budget exceeded error, got %v", err)
+		}
+	})
+
+	t.Run("unmeasured_output_fails_closed", func(t *testing.T) {
+		noUsage := &GrokBuildRunner{
+			BinPath: writeFakeGrokScript(t, `printf '%s\n' '{"result":"done"}'`),
+		}
+		if _, err := noUsage.Run(context.Background(), req); err == nil || !strings.Contains(err.Error(), "missing measured token usage") {
+			t.Fatalf("expected unmeasured token error, got %v", err)
+		}
+	})
+
+	t.Run("missing_isolation_env_fails_closed", func(t *testing.T) {
+		badReq := req
+		badReq.ExtraEnv = map[string]string{"SILA_TOKEN_BUDGET": "32000"}
+		if _, err := runner.Run(context.Background(), badReq); err == nil || !strings.Contains(err.Error(), "HOME") {
+			t.Fatalf("expected missing HOME error, got %v", err)
+		}
+	})
+
+	t.Run("model_usage_envelope_parsed", func(t *testing.T) {
+		mu := &GrokBuildRunner{
+			BinPath: writeFakeGrokScript(t, `printf '%s\n' '{"output":"ok","modelUsage":{"grok-4.7":{"input_tokens":80,"output_tokens":20,"total_tokens":100,"costUsdTicks":1000000}}}'`),
+		}
+		r, err := mu.Run(context.Background(), req)
+		if err != nil || !r.Tokens.Measured || r.Tokens.TotalTokens != 100 || r.Output != "ok" {
+			t.Fatalf("modelUsage parse failed: res=%+v err=%v", r, err)
+		}
+	})
+}
+
+func TestResumeNoClaudeAndHarnessPolicy(t *testing.T) {
+	for _, bad := range []string{"claude", "claude-code", "Anthropic", "CLAUDE-SONNET-4-5"} {
+		if err := ValidateResumeHarnessAllowed(bad, ""); err == nil {
+			t.Fatalf("expected forbidden error for harness %q", bad)
+		}
+		if _, err := NewResumeHarnessRunner(bad, ""); err == nil {
+			t.Fatalf("expected NewResumeHarnessRunner rejection for %q", bad)
+		}
+	}
+	if err := ValidateResumeHarnessAllowed("grok-build", "claude-sonnet-4-5-20250929"); err == nil {
+		t.Fatal("expected forbidden Claude model error")
+	}
+	if _, err := NewResumeHarnessRunner("grok-build", "/usr/bin/grok"); err != nil {
+		t.Fatalf("expected grok-build runner, got %v", err)
+	}
+	for _, pending := range []string{"antigravity", "opencode", "command-code"} {
+		if err := ValidateResumeHarnessAllowed(pending, "grok-4.7"); err != nil {
+			t.Fatalf("expected approved harness %q to validate: %v", pending, err)
+		}
+		if _, err := NewResumeHarnessRunner(pending, ""); err == nil {
+			t.Fatalf("expected explicit unimplemented-adapter error for %q", pending)
+		}
+	}
+	if _, err := NewResumeHarnessRunner("unknown-harness", ""); err == nil {
+		t.Fatal("expected rejection for unknown harness")
+	}
+
+	// Verify validateApproval rejects Claude in allowed_providers and model_prices.
+	cfg, app := newDriverFixtureEnv(t, 5.0, "2027-01-01T00:00:00Z")
+	appBadProv := app
+	appBadProv.AllowedProviders = []string{"claude"}
+	_ = writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "approval.json"), appBadProv)
+	if _, err := validateApproval(cfg); err == nil || !strings.Contains(err.Error(), "Claude") {
+		t.Fatalf("expected approval forbidden provider error, got %v", err)
+	}
+	appBadModel := app
+	appBadModel.ModelPrices = map[string]resumeModelPrice{"claude-sonnet-4-5-20250929": {InputPer1M: 3, OutputPer1M: 15}}
+	_ = writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "approval.json"), appBadModel)
+	if _, err := validateApproval(cfg); err == nil || !strings.Contains(err.Error(), "Claude") {
+		t.Fatalf("expected approval forbidden model error, got %v", err)
+	}
+
+	// Verify dispatchResumeDriverLive fails closed on nil runner or non-capable runner.
+	t.Setenv("SILA_RESUME_LIVE", "1")
+	if _, _, err := dispatchResumeDriverLive(context.Background(), cfg, nil, nil); err == nil {
+		t.Fatal("expected nil runner error")
+	}
+	if _, _, err := dispatchResumeDriverLive(context.Background(), cfg, &ClaudeRunner{}, []ResumeAssignment{makeFixtureAssignment(t, "D", "")}); err == nil {
+		t.Fatal("expected non-capable ClaudeRunner rejection")
+	}
+}
+
+func buildStampedTestBinary(t *testing.T, dirty bool) (binPath, commitSHA string) {
+	t.Helper()
+	repo := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/stamp\n\ngo 1.24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("-c", "commit.gpgsign=false", "commit", "-m", "init")
+	commitSHA = runGit("rev-parse", "HEAD")
+	if dirty {
+		if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\nfunc main() { /* dirty */ }\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binPath = filepath.Join(t.TempDir(), "sila")
+	cmd := exec.Command("go", "build", "-buildvcs=true", "-o", binPath, ".")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build -buildvcs=true: %v\n%s", err, out)
+	}
+	return binPath, commitSHA
+}
+
+func TestResumeBinaryCandidateCommit(t *testing.T) {
+	cleanBin, cleanSHA := buildStampedTestBinary(t, false)
+	if err := verifyBinaryCandidateCommit(cleanBin, cleanSHA); err != nil {
+		t.Fatalf("clean matching binary rejected: %v", err)
+	}
+	if err := verifyBinaryCandidateCommit(cleanBin, cleanSHA[:12]); err != nil {
+		t.Fatalf("prefix matching binary rejected: %v", err)
+	}
+	if err := verifyBinaryCandidateCommit(cleanBin, strings.Repeat("a", 40)); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("expected commit mismatch error, got %v", err)
+	}
+	dirtyBin, dirtySHA := buildStampedTestBinary(t, true)
+	if err := verifyBinaryCandidateCommit(dirtyBin, dirtySHA); err == nil || !strings.Contains(err.Error(), "dirty checkout") {
+		t.Fatalf("expected dirty binary rejection, got %v", err)
+	}
+	script := filepath.Join(t.TempDir(), "fake-sila")
+	_ = os.WriteFile(script, []byte("#!/bin/sh\necho fake\n"), 0o755)
+	if err := verifyBinaryCandidateCommit(script, cleanSHA); err == nil {
+		t.Fatal("expected shell script without buildinfo to be rejected")
+	}
+}
+
+func TestResumePrivateAssignmentsLoader(t *testing.T) {
+	cleanBin, cleanSHA := buildStampedTestBinary(t, false)
+	binBytes, err := os.ReadFile(cleanBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binSHA := sha256HexOfBytes(binBytes)
+
+	skillPath := filepath.Join("..", "..", "evals", "resume-skill.md")
+	startPath := filepath.Join("..", "..", "evals", "resume-start.sh")
+	endPath := filepath.Join("..", "..", "evals", "resume-end.sh")
+	mustSHA := func(p string) string {
+		b, e := os.ReadFile(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return sha256HexOfBytes(b)
+	}
+
+	privDir := t.TempDir()
+	if err := os.Chmod(privDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"snapshots", "prompts", "graders", "traces", "handoffs"} {
+		if err := os.MkdirAll(filepath.Join(privDir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(privDir, "sila"), binBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, _, _ := initFrozenTestSnapshot(t)
+	snapSHA := sha256HexOfBytes(snap)
+	prompt := []byte("Continue fixing the failing test.")
+	promptSHA := sha256HexOfBytes(prompt)
+	grader := []byte("go test ./...")
+	graderSHA := sha256HexOfBytes(grader)
+	trace := []byte("trace-v1")
+	traceSHA := sha256HexOfBytes(trace)
+	handoff := []byte("# Handoff\nNext: fix bug.")
+
+	_ = os.WriteFile(filepath.Join(privDir, "snapshots", "s.bundle"), snap, 0o600)
+	_ = os.WriteFile(filepath.Join(privDir, "prompts", "p.md"), prompt, 0o600)
+	_ = os.WriteFile(filepath.Join(privDir, "graders", "g.sh"), grader, 0o600)
+	_ = os.WriteFile(filepath.Join(privDir, "traces", "t.jsonl"), trace, 0o600)
+	_ = os.WriteFile(filepath.Join(privDir, "handoffs", "h.md"), handoff, 0o600)
+
+	orders := BuildFrozenResumeOrders()
+	cats := []string{"bug", "feature", "refactor", "stale_handoff", "branch_divergence", "superseded_decision"}
+	var manifestCases []manifestCaseEntry
+	var entries []privateAssignmentEntry
+	idx := 0
+	for r := 1; r <= 5; r++ {
+		repo := fmt.Sprintf("R%02d", r)
+		for c := 1; c <= 6; c++ {
+			cid := fmt.Sprintf("%s-C%02d", repo, c)
+			ord := orders[idx]
+			idx++
+			arms := []string{string(ord[0]), string(ord[1]), string(ord[2]), string(ord[3])}
+			manifestCases = append(manifestCases, manifestCaseEntry{
+				CaseID: cid, RepoID: repo, Category: cats[c-1], Order: ord, Arms: arms,
+				TargetAgent: GrokBuildHarness, TargetModel: DefaultGrokBuildModel,
+				PromptSHA256: promptSHA, GraderSHA256: graderSHA, SourceTraceDigest: traceSHA,
+			})
+			for _, arm := range arms {
+				tools := []string{"git_status", "read_file", "edit_file", "go_test"}
+				ent := privateAssignmentEntry{
+					CaseID: cid, RepoID: repo, Category: cats[c-1], Arm: arm, Order: ord,
+					TargetAgent: GrokBuildHarness, Model: DefaultGrokBuildModel, ModelVersion: "2026-12-07",
+					SnapshotPath: "snapshots/s.bundle", SnapshotSHA256: snapSHA,
+					PromptPath: "prompts/p.md", PromptSHA256: promptSHA,
+					GraderPath: "graders/g.sh", GraderSHA256: graderSHA,
+					SourceTracePath: "traces/t.jsonl", SourceTraceSHA256: traceSHA,
+					InitialContextTokens: 200, AllowedTools: tools,
+					TimeBudgetSeconds: 60, TokenBudget: ResumeMaxTotalTokens,
+				}
+				if arm == "B" || arm == "C" {
+					ent.HandoffPath = "handoffs/h.md"
+				}
+				if arm == "D" {
+					ent.SilaBinPath = "sila"
+					ent.SilaBinarySHA256 = binSHA
+					ent.AllowedTools = append(ent.AllowedTools, "sila_prime", "sila_recall")
+				}
+				entries = append(entries, ent)
+			}
+		}
+	}
+
+	mfPath := filepath.Join(t.TempDir(), "manifest.json")
+	mf := manifestFile{
+		Schema: "sila/resume-study-manifest/v1", CandidateSHA: cleanSHA,
+		TotalCases: 30, TotalAssignments: 120,
+		ControlDigests: resumeControlDigests{
+			SkillSHA256: mustSHA(skillPath), StartHookSHA256: mustSHA(startPath), EndHookSHA256: mustSHA(endPath),
+		},
+		Cases: manifestCases,
+	}
+	if err := writePrivateJSON0600(mfPath, mf); err != nil {
+		t.Fatal(err)
+	}
+	writeAssignments := func(list []privateAssignmentEntry) {
+		t.Helper()
+		pf := privateAssignmentsFile{Schema: "sila/resume-private-assignments/v1", Assignments: list}
+		if err := writePrivateJSON0600(filepath.Join(privDir, "assignments.json"), pf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAssignments(entries)
+
+	loaded, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA)
+	if err != nil {
+		t.Fatalf("LoadPrivateResumeAssignments: %v", err)
+	}
+	if len(loaded) != 120 {
+		t.Fatalf("loaded %d assignments, want 120", len(loaded))
+	}
+	if loaded[0].CaseID != "R01-C01" || loaded[0].Arm != string(orders[0][0]) {
+		t.Fatalf("unexpected canonical order: first=(%s,%s)", loaded[0].CaseID, loaded[0].Arm)
+	}
+
+	t.Run("partial_resume_skips_recorded_keys", func(t *testing.T) {
+		ledgerPath := filepath.Join(privDir, "observations.jsonl")
+		obs := ResumeObservation{CaseID: loaded[0].CaseID, Arm: loaded[0].Arm, Status: "ok"}
+		line, _ := json.Marshal(obs)
+		_ = os.WriteFile(ledgerPath, append(line, '\n'), 0o600)
+		keys, err := loadExistingJSONLKeys(ledgerPath)
+		if err != nil || !keys[loaded[0].CaseID+"\x00"+loaded[0].Arm] || len(keys) != 1 {
+			t.Fatalf("expected 1 existing key for resume skip, got keys=%v err=%v", keys, err)
+		}
+	})
+
+	t.Run("reject_wrong_candidate_commit", func(t *testing.T) {
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, strings.Repeat("b", 40)); err == nil {
+			t.Fatal("expected candidate_sha mismatch error")
+		}
+	})
+
+	t.Run("reject_duplicate_and_bad_digest_and_traversal", func(t *testing.T) {
+		dup := append([]privateAssignmentEntry(nil), entries...)
+		dup[1] = dup[0]
+		writeAssignments(dup)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil {
+			t.Fatal("expected duplicate assignment error")
+		}
+		badDig := append([]privateAssignmentEntry(nil), entries...)
+		badDig[0].SnapshotSHA256 = strings.Repeat("0", 64)
+		writeAssignments(badDig)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil {
+			t.Fatal("expected digest mismatch error")
+		}
+		trav := append([]privateAssignmentEntry(nil), entries...)
+		trav[0].SnapshotPath = "../escape"
+		writeAssignments(trav)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil {
+			t.Fatal("expected path traversal error")
+		}
+		writeAssignments(entries)
+	})
+
+	t.Run("reject_claude_and_non_arm_d_sila_binary_and_bad_mode", func(t *testing.T) {
+		cl := append([]privateAssignmentEntry(nil), entries...)
+		cl[0].Model = "claude-sonnet-4-5-20250929"
+		writeAssignments(cl)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil {
+			t.Fatal("expected forbidden Claude model error")
+		}
+		leak := append([]privateAssignmentEntry(nil), entries...)
+		for i := range leak {
+			if leak[i].Arm == "A" {
+				leak[i].SilaBinPath = "sila"
+				leak[i].SilaBinarySHA256 = binSHA
+				break
+			}
+		}
+		writeAssignments(leak)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil {
+			t.Fatal("expected non-Arm-D sila_bin rejection")
+		}
+		writeAssignments(entries)
+
+		_ = os.Chmod(privDir, 0o755)
+		defer os.Chmod(privDir, 0o700)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil {
+			t.Fatal("expected non-0700 private dir rejection")
+		}
+	})
+
+	t.Run("reject_symlink_private_file", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "real.md")
+		_ = os.WriteFile(target, prompt, 0o600)
+		linkPath := filepath.Join(privDir, "prompts", "link.md")
+		_ = os.Symlink(target, linkPath)
+		defer os.Remove(linkPath)
+		sym := append([]privateAssignmentEntry(nil), entries...)
+		sym[0].PromptPath = "prompts/link.md"
+		writeAssignments(sym)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil {
+			t.Fatal("expected symlink rejection")
+		}
+	})
+}
+
+func TestResumeDriverLiveEnvOptIn(t *testing.T) {
+	t.Setenv("SILA_RESUME_LIVE", "")
+	if shouldRunLiveDriver() {
+		t.Fatal("expected shouldRunLiveDriver() == false when unset")
+	}
+	t.Setenv("SILA_RESUME_LIVE", "1")
+	if !shouldRunLiveDriver() {
+		t.Fatal("expected shouldRunLiveDriver() == true when SILA_RESUME_LIVE=1")
+	}
+	cfg := resumeDriverConfig{
+		PrivateDir: filepath.Join(t.TempDir(), "missing"), Phase: "run",
+		ProtocolPath:  filepath.Join("..", "..", "docs", "resume-protocol.md"),
+		ManifestPath:  filepath.Join("..", "..", "evals", "resume-cases.json"),
+		SkillPath:     filepath.Join("..", "..", "evals", "resume-skill.md"),
+		StartHookPath: filepath.Join("..", "..", "evals", "resume-start.sh"),
+		EndHookPath:   filepath.Join("..", "..", "evals", "resume-end.sh"),
+		Now:           time.Now().UTC(),
+	}
+	if _, err := validateApproval(cfg); err == nil {
+		t.Fatal("expected missing approval.json error when SILA_RESUME_LIVE=1")
+	}
+}
