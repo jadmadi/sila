@@ -68,6 +68,7 @@ type ResumeAssignment struct {
 	StartHookSHA256      string        `json:"start_hook_sha256,omitempty"`
 	EndHookSHA256        string        `json:"end_hook_sha256,omitempty"`
 	SilaBinarySHA256     string        `json:"sila_binary_sha256,omitempty"`
+	ExpectedCandidateSHA string        `json:"expected_candidate_sha,omitempty"`
 	InitialContextTokens int           `json:"initial_context_tokens,omitempty"`
 	AllowedTools         []string      `json:"allowed_tools,omitempty"`
 	PromptBody           string        `json:"-"`
@@ -321,6 +322,11 @@ func validateResumeAssignment(a ResumeAssignment) (validatedAssignmentPayloads, 
 	if a.Arm == "D" {
 		if err = verifyDigestOrPath("sila_binary", a.SilaBinarySHA256, nil, a.SilaBinPath); err != nil {
 			return p, err
+		}
+		if strings.TrimSpace(a.ExpectedCandidateSHA) != "" {
+			if err = verifyBinaryCandidateCommit(a.SilaBinPath, a.ExpectedCandidateSHA); err != nil {
+				return p, err
+			}
 		}
 	} else {
 		if strings.TrimSpace(a.SilaBinPath) != "" || strings.TrimSpace(a.SilaBinarySHA256) != "" {
