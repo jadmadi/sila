@@ -914,7 +914,7 @@
     ]
   },
   "run_time_cap_seconds": 1200,
-  "run_total_token_cap": 32000,
+  "run_total_token_cap": 1000000,
   "schema": "sila/resume-study-manifest/v1",
   "seed": 20261217,
   "total_assignments": 120,

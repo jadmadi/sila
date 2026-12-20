@@ -383,6 +383,15 @@ func firstNonEmptyString(vals ...string) string {
 	return ""
 }
 
+func firstNonEmptyText(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func extractGrokUsage(u grokUsagePayload) (TokenUsage, bool) {
 	inTok, haveIn := firstNonNilInt(u.PromptTokens, u.InputTokens, u.InputTokensCamel)
 	outTok, haveOut := firstNonNilInt(u.CompletionTokens, u.OutputTokens, u.OutputTokensCamel)
@@ -416,11 +425,13 @@ func extractGrokUsage(u grokUsagePayload) (TokenUsage, bool) {
 		cost = float64(*u.CostUSDTicks) / 1e10
 	}
 	return TokenUsage{
-		PromptTokens:     promptWithCache,
-		CompletionTokens: outTok,
-		TotalTokens:      total,
-		EstimatedCost:    cost,
-		Measured:         true,
+		PromptTokens:        promptWithCache,
+		CompletionTokens:    outTok,
+		CacheReadTokens:     cacheRead,
+		CacheCreationTokens: cacheCreate,
+		TotalTokens:         total,
+		EstimatedCost:       cost,
+		Measured:            true,
 	}, true
 }
 
@@ -445,11 +456,15 @@ func resolveGrokUsage(usage *grokUsagePayload, modelUsage map[string]grokUsagePa
 			inSum, ok1 := addNonNegIntChecked(agg.PromptTokens, part.PromptTokens)
 			outSum, ok2 := addNonNegIntChecked(agg.CompletionTokens, part.CompletionTokens)
 			totSum, ok3 := addNonNegIntChecked(agg.TotalTokens, part.TotalTokens)
-			if !ok1 || !ok2 || !ok3 {
+			crSum, ok4 := addNonNegIntChecked(agg.CacheReadTokens, part.CacheReadTokens)
+			ccSum, ok5 := addNonNegIntChecked(agg.CacheCreationTokens, part.CacheCreationTokens)
+			if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
 				return TokenUsage{}, errors.New("overflow aggregating modelUsage token counters in grok-build output")
 			}
 			agg.PromptTokens = inSum
 			agg.CompletionTokens = outSum
+			agg.CacheReadTokens = crSum
+			agg.CacheCreationTokens = ccSum
 			agg.TotalTokens = totSum
 			agg.EstimatedCost += part.EstimatedCost
 			agg.Measured = true
@@ -529,7 +544,7 @@ func parseGrokStreamingOutput(raw []byte) (string, TokenUsage, []ToolCallRecord,
 			if ev.CostUSDTicks != nil {
 				endCostTicks = ev.CostUSDTicks
 			}
-			endText = firstNonEmptyString(ev.Result, ev.Output, ev.Text)
+			endText = firstNonEmptyText(ev.Result, ev.Output, ev.Text)
 		}
 	}
 	text := textBuf.String()
@@ -560,7 +575,7 @@ func parseGrokJSONOutput(raw []byte) (string, TokenUsage, []ToolCallRecord, erro
 		if isGrokStreamEventType(env.Type) {
 			return parseGrokStreamingOutput(trimmed)
 		}
-		text := firstNonEmptyString(env.Result, env.Output, env.Text)
+		text := firstNonEmptyText(env.Result, env.Output, env.Text)
 		calls := make([]ToolCallRecord, 0, len(env.ToolCalls))
 		for _, tc := range env.ToolCalls {
 			name := firstNonEmptyString(tc.ToolName, tc.Tool, tc.Name)
