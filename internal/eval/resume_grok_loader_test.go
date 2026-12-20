@@ -253,14 +253,29 @@ wait`),
 		if err != nil {
 			t.Fatalf("parseGrokJSONOutput(jsonCap): %v", err)
 		}
-		if txt != "done" || !tok.Measured || tok.PromptTokens != 267089 || tok.CompletionTokens != 838 || tok.TotalTokens != 267927 || len(calls) != 0 {
+		if txt != "done" || !tok.Measured || tok.PromptTokens != 267089 || tok.CompletionTokens != 838 || tok.CacheReadTokens != 179712 || tok.TotalTokens != 267927 || len(calls) != 0 {
 			t.Fatalf("unexpected live JSON parse result: txt=%q tok=%+v calls=%+v", txt, tok, calls)
+		}
+
+		// Single-envelope response text must stay untrimmed and skip whitespace-only fallbacks.
+		untrimmed := `{"result":"  padded output\n","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}`
+		utxt, _, _, err := parseGrokJSONOutput([]byte(untrimmed))
+		if err != nil || utxt != "  padded output\n" {
+			t.Fatalf("expected untrimmed envelope text, got %q err=%v", utxt, err)
+		}
+		fbOut := `{"result":"  \t\n ","output":"  from-output\n","text":"from-text","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+		if got, _, _, err := parseGrokJSONOutput([]byte(fbOut)); err != nil || got != "  from-output\n" {
+			t.Fatalf("expected whitespace result to fall back to untrimmed output, got %q err=%v", got, err)
+		}
+		fbText := `{"result":"   ","output":"\n\t","text":"  from-text ","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+		if got, _, _, err := parseGrokJSONOutput([]byte(fbText)); err != nil || got != "  from-text " {
+			t.Fatalf("expected whitespace result/output to fall back to untrimmed text, got %q err=%v", got, err)
 		}
 
 		// CamelCase modelUsage without top-level usage or total_tokens.
 		muOnly := `{"result":"ok","modelUsage":{"grok-4.7":{"inputTokens":87377,"outputTokens":838,"cacheReadInputTokens":179712,"cacheCreationInputTokens":0,"modelCalls":3}}}`
 		_, tokMU, _, err := parseGrokJSONOutput([]byte(muOnly))
-		if err != nil || tokMU.TotalTokens != 267927 || tokMU.PromptTokens != 267089 || tokMU.CompletionTokens != 838 {
+		if err != nil || tokMU.TotalTokens != 267927 || tokMU.PromptTokens != 267089 || tokMU.CacheReadTokens != 179712 || tokMU.CompletionTokens != 838 {
 			t.Fatalf("camelCase modelUsage parse failed: tok=%+v err=%v", tokMU, err)
 		}
 
@@ -281,7 +296,7 @@ wait`),
 		if err != nil {
 			t.Fatalf("parseGrokJSONOutput(stream): %v", err)
 		}
-		if stxt != "hello world" || !stok.Measured || stok.TotalTokens != 271745 || stok.PromptTokens != 270797 || stok.CompletionTokens != 948 {
+		if stxt != "hello world" || !stok.Measured || stok.TotalTokens != 271745 || stok.PromptTokens != 270797 || stok.CacheReadTokens != 180224 || stok.CompletionTokens != 948 {
 			t.Fatalf("unexpected streaming parse result: txt=%q tok=%+v", stxt, stok)
 		}
 		if len(scalls) != 3 || scalls[0].Tool != "read_file" || scalls[1].Tool != "search_tool" || scalls[2].Tool != "use_tool" {
@@ -305,6 +320,195 @@ wait`),
 			t.Fatalf("expected error with retained tool call, got calls=%+v err=%v", rcalls, err)
 		}
 	})
+}
+
+func TestResumeCacheAwareCostAndReconciliation(t *testing.T) {
+	if ResumeMaxTotalTokens != 1_000_000 {
+		t.Fatalf("expected ResumeMaxTotalTokens=1000000, got %d", ResumeMaxTotalTokens)
+	}
+	price := resumeModelPrice{
+		InputPer1M:     2.0,
+		OutputPer1M:    6.0,
+		CacheReadPer1M: float64Ptr(0.2),
+		MaxCallCostUSD: 0.80,
+	}
+	if err := validateResumeModelPrice("grok-4.7", price); err != nil {
+		t.Fatalf("valid price rejected: %v", err)
+	}
+	for _, bad := range []resumeModelPrice{
+		{InputPer1M: -1, OutputPer1M: 6},
+		{InputPer1M: 2, OutputPer1M: 6, CacheReadPer1M: float64Ptr(-0.1)},
+		{InputPer1M: 2, OutputPer1M: 6, MaxCallCostUSD: -1},
+		{InputPer1M: 0, OutputPer1M: 0},
+	} {
+		if err := validateResumeModelPrice("grok-4.7", bad); err == nil {
+			t.Fatalf("expected invalid price %+v to be rejected", bad)
+		}
+	}
+	if got := worstCaseCallCostUSD(price, ResumeMaxTotalTokens); got != 0.80 {
+		t.Fatalf("expected MaxCallCostUSD cap 0.80, got %.4f", got)
+	}
+	noCap := resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0}
+	if got := worstCaseCallCostUSD(noCap, ResumeMaxTotalTokens); got != 6.0 {
+		t.Fatalf("expected uncapped 1M rate cap 6.0, got %.4f", got)
+	}
+
+	// Verify exact live probe #73 cost with cache_read_per_1m_usd=0.2, explicit 0.0, and omitted nil.
+	inTok, outTok, cacheRead := 267089, 838, 179712
+	obs := ResumeObservation{TokensIn: &inTok, TokensOut: &outTok, CacheReadTokens: &cacheRead}
+	actual, ok := actualCallCostUSD(price, obs)
+	if !ok || actual < 0.215 || actual > 0.216 {
+		t.Fatalf("unexpected cache-aware actual cost: ok=%v actual=%.6f", ok, actual)
+	}
+	zeroCachePrice := resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.0)}
+	if zeroCost, ok := actualCallCostUSD(zeroCachePrice, obs); !ok || zeroCost < 0.179 || zeroCost > 0.180 {
+		t.Fatalf("expected explicit 0.0 cache rate (~$0.179782), got ok=%v cost=%.6f", ok, zeroCost)
+	}
+	if omitCost, ok := actualCallCostUSD(noCap, obs); !ok || omitCost < 0.539 || omitCost > 0.540 {
+		t.Fatalf("expected omitted cache rate fallback to InputPer1M (~$0.539206), got ok=%v cost=%.6f", ok, omitCost)
+	}
+
+	// Post-run overspend reconciliation must persist actual spend, halt batch, and block zero-delta reuse.
+	cfg, app := newDriverFixtureEnv(t, 1.00, "2027-01-01T00:00:00Z")
+	app.ModelPrices["grok-4.7"] = resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.2), MaxCallCostUSD: 0.40}
+	if err := writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "approval.json"), app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reserveSpendAtomically(cfg.PrivateDir, app.CandidateSHA, "R01-C02", "B", 0.40, app.MaxCostUSD); err != nil {
+		t.Fatalf("pre-reserve R01-C02/B: %v", err)
+	}
+	heavyRunner := &fakeResumeRunner{
+		fn: func(_ context.Context, req RunRequest) (*RunResult, error) {
+			return &RunResult{
+				CaseID: req.Case.ID, Harness: "fake-resume", Arm: req.Arm, Output: "done",
+				Tokens: TokenUsage{PromptTokens: 400000, CacheReadTokens: 0, CompletionTokens: 100000, TotalTokens: 500000, Measured: true},
+			}, nil
+		},
+	}
+	_, reserved, err := runResumeDriverRunPhase(context.Background(), cfg, heavyRunner, []ResumeAssignment{
+		makeFixtureAssignment(t, "D", ""),
+		makeFixtureAssignment(t, "A", ""),
+	})
+	if err == nil || !strings.Contains(err.Error(), "spend cap exceeded after actual spend reconciliation") {
+		t.Fatalf("expected post-run overspend error, got err=%v reserved=%.4f", err, reserved)
+	}
+	if len(heavyRunner.requests) != 1 || reserved < 1.79 || reserved > 1.81 {
+		t.Fatalf("expected 1 dispatched run and persisted $1.80 spend, got calls=%d reserved=%.4f", len(heavyRunner.requests), reserved)
+	}
+	// Existing zero-delta reservation (R01-C02/B at $0.40) must now be rejected while cumulative spend > maxCostUSD.
+	if _, err := reserveSpendAtomically(cfg.PrivateDir, app.CandidateSHA, "R01-C02", "B", 0.40, app.MaxCostUSD); err == nil || !strings.Contains(err.Error(), "spend cap") {
+		t.Fatalf("expected zero-delta reuse to fail while over cap, got %v", err)
+	}
+
+	// Failed/over-budget call with measured tokens preserves usage and reconciles; unmeasured timeout settles at rate ceiling.
+	cfgFail, appFail := newDriverFixtureEnv(t, 1.00, "2027-01-01T00:00:00Z")
+	appFail.ModelPrices["grok-4.7"] = resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.2), MaxCallCostUSD: 0.40}
+	if err := writePrivateJSON0600(filepath.Join(cfgFail.PrivateDir, "approval.json"), appFail); err != nil {
+		t.Fatal(err)
+	}
+	timeoutRunner := &fakeResumeRunner{
+		fn: func(_ context.Context, _ RunRequest) (*RunResult, error) {
+			return nil, context.DeadlineExceeded
+		},
+	}
+	aTimeout := makeFixtureAssignment(t, "D", "")
+	aTimeout.TokenBudget = 200_000 // rate ceiling = $1.20 > $1.00 cap
+	_, reservedFail, errFail := runResumeDriverRunPhase(context.Background(), cfgFail, timeoutRunner, []ResumeAssignment{aTimeout})
+	if errFail == nil || !errors.Is(errFail, context.DeadlineExceeded) || !strings.Contains(errFail.Error(), "spend cap exceeded") || reservedFail < 1.19 {
+		t.Fatalf("expected unmeasured timeout to settle at rate ceiling $1.20 and report both errors, got err=%v reserved=%.4f", errFail, reservedFail)
+	}
+
+	// Restart recovery must reconcile an unreconciled persisted observation before skipping recorded calls.
+	cfgRec, appRec := newDriverFixtureEnv(t, 1.00, "2027-01-01T00:00:00Z")
+	appRec.ModelPrices["grok-4.7"] = resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.2), MaxCallCostUSD: 0.40}
+	if err := writePrivateJSON0600(filepath.Join(cfgRec.PrivateDir, "approval.json"), appRec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reserveSpendAtomically(cfgRec.PrivateDir, appRec.CandidateSHA, "R01-C01", "D", 0.40, appRec.MaxCostUSD); err != nil {
+		t.Fatal(err)
+	}
+	boolPtr := func(v bool) *bool { return &v }
+	bigIn, bigOut := 500_000, 100_000 // $1.60 > $1.00 cap
+	persisted := ResumeObservation{CaseID: "R01-C01", Arm: "D", Model: "grok-4.7", ProcessStatus: "completed", Status: "ok", ProviderDispatched: boolPtr(true), TokenBudget: 200_000, TokensIn: &bigIn, TokensOut: &bigOut}
+	line, _ := json.Marshal(persisted)
+	if err := os.WriteFile(filepath.Join(cfgRec.PrivateDir, "observations.jsonl"), append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recRunner := &fakeResumeRunner{}
+	_, recTotal, recErr := runResumeDriverRunPhase(context.Background(), cfgRec, recRunner, []ResumeAssignment{
+		makeFixtureAssignment(t, "D", ""),
+		makeFixtureAssignment(t, "A", ""),
+	})
+	if recErr == nil || !strings.Contains(recErr.Error(), "spend cap exceeded") || len(recRunner.requests) != 0 || recTotal < 1.59 {
+		t.Fatalf("expected restart recovery to reconcile $1.60 and halt before Arm A, got err=%v calls=%d total=%.4f", recErr, len(recRunner.requests), recTotal)
+	}
+
+	// Missing model price on a recorded observation must fail closed on restart.
+	missingModelObs := ResumeObservation{CaseID: "R01-C01", Arm: "D", Model: "unpriced-model", ProcessStatus: "completed", Status: "ok", ProviderDispatched: boolPtr(true), TokensIn: &bigIn, TokensOut: &bigOut}
+	ml, _ := json.Marshal(missingModelObs)
+	if err := os.WriteFile(filepath.Join(cfgRec.PrivateDir, "observations.jsonl"), append(ml, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, merr := runResumeDriverRunPhase(context.Background(), cfgRec, recRunner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")}); merr == nil || !strings.Contains(merr.Error(), "missing from approval model_prices") {
+		t.Fatalf("expected missing model price error on restart recovery, got %v", merr)
+	}
+
+	// Confirmed setup-only timeout (ProviderDispatched=false, TokensIn=nil) must NOT settle at $6 rate ceiling.
+	cfgSub, appSub := newDriverFixtureEnv(t, 2.00, "2027-01-01T00:00:00Z")
+	appSub.ModelPrices["grok-4.7"] = resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.2), MaxCallCostUSD: 0.40}
+	if err := writePrivateJSON0600(filepath.Join(cfgSub.PrivateDir, "approval.json"), appSub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reserveSpendAtomically(cfgSub.PrivateDir, appSub.CandidateSHA, "R01-C01", "D", 0.40, appSub.MaxCostUSD); err != nil {
+		t.Fatal(err)
+	}
+	setupTimeoutObs := ResumeObservation{CaseID: "R01-C01", Arm: "D", Model: "grok-4.7", ProcessStatus: "timeout", Status: "rejected", ProviderDispatched: boolPtr(false), TokenBudget: 1_000_000}
+	stl, _ := json.Marshal(setupTimeoutObs)
+	if err := os.WriteFile(filepath.Join(cfgSub.PrivateDir, "observations.jsonl"), append(stl, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subRunner := &fakeResumeRunner{}
+	_, subTotal, subErr := runResumeDriverRunPhase(context.Background(), cfgSub, subRunner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")})
+	if subErr != nil || len(subRunner.requests) != 1 || subTotal > 0.81 {
+		t.Fatalf("expected pre-dispatch setup timeout to stay at $0.40 and Arm A to run ($0.80 total), got err=%v calls=%d total=%.4f", subErr, len(subRunner.requests), subTotal)
+	}
+	// Persisted small TokenBudget (100k => $0.60 rate ceiling) on a dispatched unmeasured timeout absent from the batch.
+	cfgBud, appBud := newDriverFixtureEnv(t, 2.00, "2027-01-01T00:00:00Z")
+	appBud.ModelPrices["grok-4.7"] = resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.2), MaxCallCostUSD: 0.40}
+	if err := writePrivateJSON0600(filepath.Join(cfgBud.PrivateDir, "approval.json"), appBud); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reserveSpendAtomically(cfgBud.PrivateDir, appBud.CandidateSHA, "R01-C01", "D", 0.40, appBud.MaxCostUSD); err != nil {
+		t.Fatal(err)
+	}
+	dispatchedTimeout := ResumeObservation{CaseID: "R01-C01", Arm: "D", Model: "grok-4.7", ProcessStatus: "timeout", Status: "rejected", ProviderDispatched: boolPtr(true), TokenBudget: 100_000}
+	dtl, _ := json.Marshal(dispatchedTimeout)
+	if err := os.WriteFile(filepath.Join(cfgBud.PrivateDir, "observations.jsonl"), append(dtl, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	budRunner := &fakeResumeRunner{}
+	_, subTotal2, subErr2 := runResumeDriverRunPhase(context.Background(), cfgBud, budRunner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")})
+	if subErr2 != nil || len(budRunner.requests) != 1 || subTotal2 < 0.99 || subTotal2 > 1.01 {
+		t.Fatalf("expected persisted 100k budget to settle D at $0.60 (+$0.40 A = $1.00 <= $2.00), got err=%v calls=%d total=%.4f", subErr2, len(budRunner.requests), subTotal2)
+	}
+	// Legacy observation missing provider_dispatched (nil) must be reconciled conservatively, not skipped.
+	cfgLeg, appLeg := newDriverFixtureEnv(t, 1.00, "2027-01-01T00:00:00Z")
+	appLeg.ModelPrices["grok-4.7"] = resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.2), MaxCallCostUSD: 0.40}
+	if err := writePrivateJSON0600(filepath.Join(cfgLeg.PrivateDir, "approval.json"), appLeg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reserveSpendAtomically(cfgLeg.PrivateDir, appLeg.CandidateSHA, "R01-C01", "D", 0.40, appLeg.MaxCostUSD); err != nil {
+		t.Fatal(err)
+	}
+	legacyTimeout := ResumeObservation{CaseID: "R01-C01", Arm: "D", Model: "grok-4.7", ProcessStatus: "timeout", Status: "rejected", ProviderDispatched: nil}
+	ltl, _ := json.Marshal(legacyTimeout)
+	if err := os.WriteFile(filepath.Join(cfgLeg.PrivateDir, "observations.jsonl"), append(ltl, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legRunner := &fakeResumeRunner{}
+	if _, legTotal, legErr := runResumeDriverRunPhase(context.Background(), cfgLeg, legRunner, []ResumeAssignment{makeFixtureAssignment(t, "A", "")}); legErr == nil || !strings.Contains(legErr.Error(), "spend cap exceeded") || len(legRunner.requests) != 0 || legTotal < 5.99 {
+		t.Fatalf("expected legacy nil provider_dispatched to settle conservatively at $6.00 and halt, got err=%v calls=%d total=%.4f", legErr, len(legRunner.requests), legTotal)
+	}
 }
 
 func TestResumeNoClaudeAndHarnessPolicy(t *testing.T) {

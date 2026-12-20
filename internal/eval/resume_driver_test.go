@@ -18,67 +18,6 @@ import (
 	"time"
 )
 
-type resumeModelPrice struct {
-	InputPer1M  float64 `json:"input_per_1m_usd"`
-	OutputPer1M float64 `json:"output_per_1m_usd"`
-}
-
-type resumeApproval struct {
-	Owner            string                      `json:"owner"`
-	Expiry           string                      `json:"expiry"`
-	ProtocolSHA256   string                      `json:"protocol_sha256"`
-	ManifestSHA256   string                      `json:"manifest_sha256"`
-	CandidateSHA     string                      `json:"candidate_sha"`
-	AllowedProviders []string                    `json:"allowed_providers"`
-	MaxCostUSD       float64                     `json:"max_cost_usd"`
-	ModelPrices      map[string]resumeModelPrice `json:"model_prices"`
-	ControlDigests   resumeControlDigests        `json:"control_digests"`
-}
-
-// blindedBundle stages redacted, arm-neutral evidence needed by a blind
-// adjudicator without revealing arm labels, Sila tool names, or raw traces.
-type blindedBundle struct {
-	BlindID            string              `json:"blind_id"`
-	CaseID             string              `json:"case_id"`
-	ProcessStatus      string              `json:"process_status"`
-	ElapsedMS          int64               `json:"elapsed_ms"`
-	Status             string              `json:"status"`
-	TraceDigest        string              `json:"trace_digest"`
-	RedactedToolEvents []RedactedToolEvent `json:"redacted_tool_events,omitempty"`
-}
-
-type blindKeyEntry struct {
-	BlindID string `json:"blind_id"`
-	CaseID  string `json:"case_id"`
-	Arm     string `json:"arm"`
-}
-
-type blindAdjudication struct {
-	BlindID        string `json:"blind_id"`
-	Accepted       bool   `json:"accepted"`
-	FirstCorrectMS *int64 `json:"first_correct_ms"`
-	Critical       bool   `json:"critical"`
-	CriticalReason string `json:"critical_reason,omitempty"`
-}
-
-type resumeRunState struct {
-	CandidateSHA string  `json:"candidate_sha"`
-	ReservedUSD  float64 `json:"reserved_usd"`
-	Phase        string  `json:"phase"`
-}
-
-type reservationEntry struct {
-	CaseID      string  `json:"case_id"`
-	Arm         string  `json:"arm"`
-	ReservedUSD float64 `json:"reserved_usd"`
-}
-
-type reservationLedger struct {
-	CandidateSHA string             `json:"candidate_sha"`
-	TotalUSD     float64            `json:"total_usd"`
-	Entries      []reservationEntry `json:"entries"`
-}
-
 type resumeDriverConfig struct {
 	PrivateDir, Phase, CandidateSHA, Provider                         string
 	ProtocolPath, ManifestPath, SkillPath, StartHookPath, EndHookPath string
@@ -149,22 +88,11 @@ func validateApproval(cfg resumeDriverConfig) (resumeApproval, error) {
 		if isForbiddenClaudeRef(m) {
 			return resumeApproval{}, fmt.Errorf("approval forbidden model %q: Claude/Anthropic is excluded from the 576 study", m)
 		}
-		if price.InputPer1M < 0 || price.OutputPer1M < 0 || (price.InputPer1M == 0 && price.OutputPer1M == 0) {
-			return resumeApproval{}, fmt.Errorf("invalid model price for %q", m)
+		if err := validateResumeModelPrice(m, price); err != nil {
+			return resumeApproval{}, err
 		}
 	}
 	return app, nil
-}
-
-func worstCaseCallCostUSD(price resumeModelPrice, tokenBudget int) float64 {
-	if tokenBudget <= 0 {
-		tokenBudget = ResumeMaxTotalTokens
-	}
-	maxRate := price.InputPer1M
-	if price.OutputPer1M > maxRate {
-		maxRate = price.OutputPer1M
-	}
-	return (float64(tokenBudget) / 1_000_000.0) * maxRate
 }
 
 func loadManifestCaseMap(path string) (map[string]manifestCaseEntry, error) {
@@ -259,6 +187,14 @@ func orderAndValidateContiguousBatch(assignments []ResumeAssignment, manifestMap
 // via an OS-locked, crash-released SQLite BEGIN IMMEDIATE transaction, reusing
 // sufficient existing (case_id, arm) reservations while reserving any shortfall.
 func reserveSpendAtomically(privDir, candidateSHA, caseID, arm string, callReserve, maxCostUSD float64) (float64, error) {
+	return updateSpendReservation(privDir, candidateSHA, caseID, arm, callReserve, maxCostUSD, false)
+}
+
+func reconcileActualSpend(privDir, candidateSHA, caseID, arm string, actualUSD, maxCostUSD float64) (float64, error) {
+	return updateSpendReservation(privDir, candidateSHA, caseID, arm, actualUSD, maxCostUSD, true)
+}
+
+func updateSpendReservation(privDir, candidateSHA, caseID, arm string, callReserve, maxCostUSD float64, commitOnExceed bool) (float64, error) {
 	dbPath := filepath.Join(privDir, "reservations.db")
 	if f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return 0, fmt.Errorf("create reservation db: %w", err)
@@ -340,12 +276,16 @@ func reserveSpendAtomically(privDir, candidateSHA, caseID, arm string, callReser
 	if existingIdx >= 0 {
 		delta = callReserve - led.Entries[existingIdx].ReservedUSD
 		if delta <= 1e-12 {
+			if led.TotalUSD > maxCostUSD+1e-12 {
+				return led.TotalUSD, fmt.Errorf("spend cap reached: reserved %.6f > max %.6f", led.TotalUSD, maxCostUSD)
+			}
 			_, _ = conn.ExecContext(ctx, "COMMIT")
 			committed = true
 			return led.TotalUSD, nil
 		}
 	}
-	if led.TotalUSD+delta > maxCostUSD+1e-12 {
+	exceeded := led.TotalUSD+delta > maxCostUSD+1e-12
+	if exceeded && !commitOnExceed {
 		return led.TotalUSD, fmt.Errorf("spend cap reached: reserved %.6f + next %.6f > max %.6f", led.TotalUSD, delta, maxCostUSD)
 	}
 	if existingIdx >= 0 {
@@ -367,6 +307,9 @@ func reserveSpendAtomically(privDir, candidateSHA, caseID, arm string, callReser
 		return led.TotalUSD, err
 	}
 	committed = true
+	if exceeded {
+		return led.TotalUSD, fmt.Errorf("spend cap exceeded after actual spend reconciliation: total %.6f > max %.6f", led.TotalUSD, maxCostUSD)
+	}
 	return led.TotalUSD, nil
 }
 
@@ -457,6 +400,34 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 		return nil, 0, fmt.Errorf("read blind-key.json: %w", berr)
 	}
 
+	if prevObs, perr := readObservationsJSONL(ledgerPath); perr == nil && len(prevObs) > 0 {
+		budgetByKey := make(map[string]int, len(ordered))
+		for _, a := range ordered {
+			budgetByKey[a.CaseID+"\x00"+a.Arm] = a.TokenBudget
+		}
+		for _, obs := range prevObs {
+			if obs.ProviderDispatched != nil && !*obs.ProviderDispatched && obs.TokensIn == nil {
+				continue
+			}
+			price, ok := app.ModelPrices[obs.Model]
+			if !ok {
+				return nil, totalReserved, fmt.Errorf("recorded observation (%s, %s) model %q missing from approval model_prices", obs.CaseID, obs.Arm, obs.Model)
+			}
+			budget := obs.TokenBudget
+			if budget <= 0 {
+				budget = budgetByKey[obs.CaseID+"\x00"+obs.Arm]
+			}
+			settled := settlementCostUSD(price, obs, budget)
+			nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, obs.CaseID, obs.Arm, settled, app.MaxCostUSD)
+			totalReserved = nextTotal
+			if rerr != nil {
+				return nil, totalReserved, rerr
+			}
+		}
+	} else if perr != nil && !os.IsNotExist(perr) {
+		return nil, totalReserved, fmt.Errorf("read observations.jsonl: %w", perr)
+	}
+
 	var ranNow []ResumeObservation
 	for _, a := range ordered {
 		if existingKeys[a.CaseID+"\x00"+a.Arm] {
@@ -488,9 +459,22 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 		}
 
 		a.OutputJSONLPath = ledgerPath
-		obs, err := RunResume(ctx, runner, a)
-		if err != nil {
-			return ranNow, totalReserved, err
+		obs, runErr := RunResume(ctx, runner, a)
+		if (obs.ProviderDispatched != nil && *obs.ProviderDispatched) || obs.TokensIn != nil {
+			settled := settlementCostUSD(price, obs, budget)
+			if settled > callReserve+1e-12 {
+				nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, a.CaseID, a.Arm, settled, app.MaxCostUSD)
+				totalReserved = nextTotal
+				if rerr != nil {
+					if runErr != nil {
+						return ranNow, totalReserved, errors.Join(runErr, rerr)
+					}
+					return ranNow, totalReserved, rerr
+				}
+			}
+		}
+		if runErr != nil {
+			return ranNow, totalReserved, runErr
 		}
 		ranNow = append(ranNow, obs)
 	}
@@ -676,7 +660,7 @@ func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resum
 		CandidateSHA: "41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952", AllowedProviders: []string{"fake-resume"},
 		MaxCostUSD: maxCostUSD,
 		ModelPrices: map[string]resumeModelPrice{
-			"grok-4.7": {InputPer1M: 3.0, OutputPer1M: 15.0},
+			"grok-4.7": {InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.2), MaxCallCostUSD: 0.48},
 		},
 		ControlDigests: resumeControlDigests{
 			SkillSHA256: mustSHA(skillPath), StartHookSHA256: mustSHA(startPath), EndHookSHA256: mustSHA(endPath),

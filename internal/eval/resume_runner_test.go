@@ -213,8 +213,8 @@ func TestResumeIsolation(t *testing.T) {
 			if raw, err := os.ReadFile(filepath.Join(req.WorkDir, "app.go")); err != nil || !strings.Contains(string(raw), "v2-partial") {
 				t.Errorf("arm %s missing restored partial diff in app.go: err=%v raw=%q", req.Arm, err, raw)
 			}
-			if req.ExtraEnv["SILA_TOKEN_BUDGET"] != "32000" {
-				t.Errorf("arm %s missing SILA_TOKEN_BUDGET=32000", req.Arm)
+			if req.ExtraEnv["SILA_TOKEN_BUDGET"] != "1000000" {
+				t.Errorf("arm %s missing SILA_TOKEN_BUDGET=1000000, got %q", req.Arm, req.ExtraEnv["SILA_TOKEN_BUDGET"])
 			}
 			tools := []ToolCallRecord{{Tool: "git_status", Turn: 1, Timestamp: "2026-12-19T00:00:01Z"}}
 			switch req.Arm {

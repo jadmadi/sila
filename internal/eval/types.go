@@ -88,11 +88,13 @@ type TraceStep struct {
 
 // TokenUsage captures token consumption metrics for cost and ablation ROI.
 type TokenUsage struct {
-	PromptTokens     int     `json:"prompt_tokens"`
-	CompletionTokens int     `json:"completion_tokens"`
-	TotalTokens      int     `json:"total_tokens"`
-	EstimatedCost    float64 `json:"estimated_cost"` // in USD
-	Measured         bool    `json:"measured,omitempty"`
+	PromptTokens        int     `json:"prompt_tokens"`
+	CompletionTokens    int     `json:"completion_tokens"`
+	CacheReadTokens     int     `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens int     `json:"cache_creation_tokens,omitempty"`
+	TotalTokens         int     `json:"total_tokens"`
+	EstimatedCost       float64 `json:"estimated_cost"` // in USD
+	Measured            bool    `json:"measured,omitempty"`
 }
 
 // RunResult contains the raw execution output from the harness.

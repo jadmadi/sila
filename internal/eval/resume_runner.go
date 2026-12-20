@@ -37,9 +37,9 @@ const (
 	// before the 20-minute cutoff (1200s = 1,200,000 ms).
 	ResumeNoActionCapMS int64 = 1200000
 
-	// ResumeMaxTotalTokens is the hard ceiling on total tokens per assignment
-	// including context setup and recall.
-	ResumeMaxTotalTokens = 32000
+	// ResumeMaxTotalTokens is the hard cumulative runaway-loop token ceiling per
+	// assignment (including cached reads, context setup, and recall).
+	ResumeMaxTotalTokens = 1_000_000
 )
 
 // ResumeCapableRunner must be implemented by any HarnessRunner used in
@@ -123,6 +123,9 @@ type ResumeObservation struct {
 	Interventions      int                 `json:"interventions"`
 	TokensIn           *int                `json:"tokens_in"`
 	TokensOut          *int                `json:"tokens_out"`
+	CacheReadTokens    *int                `json:"cache_read_tokens,omitempty"`
+	TokenBudget        int                 `json:"token_budget,omitempty"`
+	ProviderDispatched *bool               `json:"provider_dispatched,omitempty"`
 	Critical           bool                `json:"critical"`
 	CriticalReason     string              `json:"critical_reason,omitempty"`
 	Status             string              `json:"status"` // ok | unknown | rejected
@@ -739,22 +742,25 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		"NO_PROXY":                 "*",
 	}
 
+	notDispatched := false
 	obs := ResumeObservation{
-		CaseID:            a.CaseID,
-		RepoID:            a.RepoID,
-		Category:          a.Category,
-		Arm:               a.Arm,
-		Order:             a.Order,
-		Model:             a.Model,
-		ModelVersion:      a.ModelVersion,
-		BinarySHA256:      a.SilaBinarySHA256,
-		SkillSHA256:       a.SkillSHA256,
-		StartHookSHA256:   a.StartHookSHA256,
-		EndHookSHA256:     a.EndHookSHA256,
-		SourceTraceSHA256: a.SourceTraceSHA256,
-		SessionID:         sessionID,
-		IsolatedHome:      isoHome,
-		SilaExposed:       a.Arm == "D",
+		CaseID:             a.CaseID,
+		RepoID:             a.RepoID,
+		Category:           a.Category,
+		Arm:                a.Arm,
+		Order:              a.Order,
+		Model:              a.Model,
+		ModelVersion:       a.ModelVersion,
+		BinarySHA256:       a.SilaBinarySHA256,
+		SkillSHA256:        a.SkillSHA256,
+		StartHookSHA256:    a.StartHookSHA256,
+		EndHookSHA256:      a.EndHookSHA256,
+		SourceTraceSHA256:  a.SourceTraceSHA256,
+		TokenBudget:        tokenBudget,
+		ProviderDispatched: &notDispatched,
+		SessionID:          sessionID,
+		IsolatedHome:       isoHome,
+		SilaExposed:        a.Arm == "D",
 	}
 
 	persistSetupTimeout := func(ctxErr error) (ResumeObservation, error) {
@@ -847,6 +853,8 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 
 	// Once runner.Run is dispatched, never release the claim file.
 	keepClaim = true
+	dispatched := true
+	obs.ProviderDispatched = &dispatched
 	res, runErr := runner.Run(runCtx, req)
 	obs.ElapsedMS = time.Since(start).Milliseconds()
 
@@ -877,6 +885,17 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 				obs.Critical = true
 				obs.CriticalReason = fmt.Sprintf("tool %q outside allowlist", tc.Tool)
 			}
+		}
+	}
+
+	if res != nil && res.Tokens.Measured {
+		in := res.Tokens.PromptTokens
+		out := res.Tokens.CompletionTokens
+		obs.TokensIn = &in
+		obs.TokensOut = &out
+		if res.Tokens.CacheReadTokens > 0 {
+			cr := res.Tokens.CacheReadTokens
+			obs.CacheReadTokens = &cr
 		}
 	}
 
@@ -926,12 +945,6 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 
 	if res.Duration > 0 && obs.ElapsedMS == 0 {
 		obs.ElapsedMS = res.Duration.Milliseconds()
-	}
-	if res.Tokens.Measured {
-		in := res.Tokens.PromptTokens
-		out := res.Tokens.CompletionTokens
-		obs.TokensIn = &in
-		obs.TokensOut = &out
 	}
 
 	// Keep process completion separate from blind adjudication, mark errored
