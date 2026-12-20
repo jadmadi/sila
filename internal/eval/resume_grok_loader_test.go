@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -185,8 +186,8 @@ wait`),
 		defer cancel()
 		start := time.Now()
 		_, err := r.Run(cctx, req)
-		if err == nil {
-			t.Fatal("expected context deadline error")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context deadline error, got %v", err)
 		}
 		if elapsed := time.Since(start); elapsed > 5*time.Second {
 			t.Fatalf("expected prompt cancellation via process group, took %v", elapsed)
