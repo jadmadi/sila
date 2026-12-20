@@ -684,11 +684,15 @@ func TestResumeDriverLive(t *testing.T) {
 	if !shouldRunLiveDriver() {
 		t.Skip("SILA_RESUME_LIVE!=1; live study execution requires explicit owner opt-in")
 	}
+	provider := strings.TrimSpace(os.Getenv("SILA_RESUME_PROVIDER"))
+	if provider == "" {
+		provider = GrokBuildHarness
+	}
 	cfg := resumeDriverConfig{
 		PrivateDir:    os.Getenv("SILA_RESUME_DIR"),
 		Phase:         os.Getenv("SILA_RESUME_PHASE"),
 		CandidateSHA:  os.Getenv("SILA_RESUME_CANDIDATE_SHA"),
-		Provider:      os.Getenv("SILA_RESUME_PROVIDER"),
+		Provider:      provider,
 		ProtocolPath:  filepath.Join("..", "..", "docs", "resume-protocol.md"),
 		ManifestPath:  filepath.Join("..", "..", "evals", "resume-cases.json"),
 		SkillPath:     filepath.Join("..", "..", "evals", "resume-skill.md"),
@@ -709,6 +713,10 @@ func TestResumeDriverLive(t *testing.T) {
 		assignments, err = LoadPrivateResumeAssignments(cfg.PrivateDir, cfg.ManifestPath, cfg.SkillPath, cfg.StartHookPath, cfg.EndHookPath, app.CandidateSHA)
 		if err != nil {
 			t.Fatalf("load private assignments failed: %v", err)
+		}
+		assignments, err = sliceAssignmentsByMaxCases(assignments, os.Getenv("SILA_RESUME_MAX_CASES"))
+		if err != nil {
+			t.Fatalf("invalid SILA_RESUME_MAX_CASES: %v", err)
 		}
 	}
 	mode, rep, err := dispatchResumeDriverLive(context.Background(), cfg, runner, assignments)

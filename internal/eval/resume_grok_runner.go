@@ -216,6 +216,92 @@ func (g *GrokBuildRunner) buildArgs(req RunRequest, model string) []string {
 	return args
 }
 
+// stageGrokAuthIfNeeded copies only the parent user's ~/.grok/auth.json into
+// isoHome/.grok/auth.json (mode 0600 inside a 0700 dir) when XAI_API_KEY is
+// unset, allowing interactive `grok login` sessions to run inside an isolated
+// HOME without leaking transcripts, sessions, or Sila stores.
+func stageGrokAuthIfNeeded(isoHome string) (func(), error) {
+	noop := func() {}
+	if strings.TrimSpace(os.Getenv("XAI_API_KEY")) != "" {
+		return noop, nil
+	}
+	parentHome, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(parentHome) == "" {
+		return noop, nil
+	}
+	isoClean := filepath.Clean(strings.TrimSpace(isoHome))
+	if isoClean == "" || isoClean == "." || filepath.Clean(parentHome) == isoClean {
+		return noop, nil
+	}
+	srcDir := filepath.Join(parentHome, ".grok")
+	dirInfo, err := os.Lstat(srcDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return noop, nil
+		}
+		return noop, fmt.Errorf("stat parent .grok dir: %w", err)
+	}
+	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+		return noop, errors.New("parent .grok must be a real directory, not a symlink")
+	}
+	if err := verifyFileOwner(dirInfo, srcDir); err != nil {
+		return noop, err
+	}
+	src := filepath.Join(srcDir, "auth.json")
+	fileInfo, err := os.Lstat(src)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return noop, nil
+		}
+		return noop, fmt.Errorf("stat parent .grok/auth.json: %w", err)
+	}
+	if fileInfo.Mode()&os.ModeSymlink != 0 || !fileInfo.Mode().IsRegular() {
+		return noop, errors.New("parent .grok/auth.json must be a regular file, not a symlink")
+	}
+	if err := verifyFileOwner(fileInfo, src); err != nil {
+		return noop, err
+	}
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return noop, fmt.Errorf("read parent .grok/auth.json: %w", err)
+	}
+	dstDir := filepath.Join(isoClean, ".grok")
+	if err := os.MkdirAll(dstDir, 0o700); err != nil {
+		return noop, fmt.Errorf("create isolated .grok dir: %w", err)
+	}
+	if di, err := os.Lstat(dstDir); err != nil {
+		return noop, fmt.Errorf("stat isolated .grok dir: %w", err)
+	} else if di.Mode()&os.ModeSymlink != 0 || !di.IsDir() {
+		return noop, errors.New("isolated .grok must be a real directory, not a symlink")
+	}
+	if err := os.Chmod(dstDir, 0o700); err != nil {
+		return noop, fmt.Errorf("chmod isolated .grok dir: %w", err)
+	}
+	dst := filepath.Join(dstDir, "auth.json")
+	if fi, err := os.Lstat(dst); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return noop, errors.New("isolated .grok/auth.json must not be a symlink")
+	}
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return noop, fmt.Errorf("create isolated .grok/auth.json: %w", err)
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(dst)
+		return noop, fmt.Errorf("chmod isolated .grok/auth.json: %w", err)
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(dst)
+		return noop, fmt.Errorf("write isolated .grok/auth.json: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(dst)
+		return noop, fmt.Errorf("close isolated .grok/auth.json: %w", err)
+	}
+	return func() { _ = os.Remove(dst) }, nil
+}
+
 // Run executes a single isolated Grok Build headless prompt, enforces child
 // environment isolation and cumulative token budgets, and returns measured usage.
 func (g *GrokBuildRunner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
@@ -237,6 +323,11 @@ func (g *GrokBuildRunner) Run(ctx context.Context, req RunRequest) (*RunResult, 
 	if err != nil {
 		return nil, fmt.Errorf("grok-build runner: %w", err)
 	}
+	cleanupAuth, err := stageGrokAuthIfNeeded(req.ExtraEnv["HOME"])
+	if err != nil {
+		return nil, fmt.Errorf("grok-build runner auth staging: %w", err)
+	}
+	defer cleanupAuth()
 
 	caseID := ""
 	if req.Case != nil {
