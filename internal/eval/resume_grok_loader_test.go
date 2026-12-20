@@ -35,7 +35,8 @@ func TestResumeGrokRunnerIsolationAndBudget(t *testing.T) {
 
 	argsFile := filepath.Join(t.TempDir(), "args.txt")
 	envFile := filepath.Join(t.TempDir(), "env.txt")
-	script := writeFakeGrokScript(t, fmt.Sprintf(`printf '%%s\n' "$@" > %q
+	script := writeFakeGrokScript(t, fmt.Sprintf(`umask 077
+printf '%%s\n' "$@" > %q
 env > %q
 printf '%%s\n' '{"result":"ok","usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150,"costUsdTicks":4200000},"tool_calls":[{"tool":"git_status","turn":1,"timestamp":"2026-12-20T00:00:01Z"}]}'`, argsFile, envFile))
 
@@ -72,7 +73,14 @@ printf '%%s\n' '{"result":"ok","usage":{"prompt_tokens":120,"completion_tokens":
 		t.Fatalf("unexpected cost/tool calls: cost=%v calls=%+v", res.Tokens.EstimatedCost, res.ToolCalls)
 	}
 
-	// Verify actual child process environment & CLI flags.
+	// Verify env capture file uses mode 0600 and child process environment & CLI flags.
+	envInfo, err := os.Stat(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if envInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("expected env capture mode 0600, got %o", envInfo.Mode().Perm())
+	}
 	rawEnv, err := os.ReadFile(envFile)
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +135,46 @@ printf '%%s\n' '{"result":"ok","usage":{"prompt_tokens":120,"completion_tokens":
 		}
 	})
 
+	t.Run("missing_and_mismatched_token_counters", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			payload string
+			wantErr bool
+		}{
+			{"total_only_zero", `{"result":"done","usage":{"total_tokens":0}}`, true},
+			{"missing_output_counter", `{"result":"done","usage":{"input_tokens":10,"total_tokens":20}}`, true},
+			{"sum_mismatch", `{"result":"done","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":20}}`, true},
+			{"measured_zeroes_ok", `{"result":"done","usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0}}`, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r := &GrokBuildRunner{
+					BinPath: writeFakeGrokScript(t, fmt.Sprintf(`printf '%%s\n' '%s'`, tc.payload)),
+				}
+				res, err := r.Run(context.Background(), req)
+				if tc.wantErr && err == nil {
+					t.Fatalf("expected error for %s, got res=%+v", tc.name, res)
+				}
+				if !tc.wantErr && (err != nil || !res.Tokens.Measured || res.Tokens.TotalTokens != 0) {
+					t.Fatalf("expected measured zero ok for %s, got res=%+v err=%v", tc.name, res, err)
+				}
+			})
+		}
+	})
+
+	t.Run("xai_api_key_in_extra_env_rejected", func(t *testing.T) {
+		badReq := req
+		badReq.ExtraEnv = map[string]string{
+			"HOME":               isoHome,
+			"SILA_TOKEN_BUDGET":  "32000",
+			"SILA_DISABLE_CLOUD": "1",
+			"SILA_NO_NETWORK":    "1",
+			"XAI_API_KEY":        "injected-key",
+		}
+		if _, err := runner.Run(context.Background(), badReq); err == nil || !strings.Contains(err.Error(), "XAI_API_KEY") {
+			t.Fatalf("expected XAI_API_KEY ExtraEnv rejection, got %v", err)
+		}
+	})
+
 	t.Run("missing_isolation_env_fails_closed", func(t *testing.T) {
 		badReq := req
 		badReq.ExtraEnv = map[string]string{"SILA_TOKEN_BUDGET": "32000"}
@@ -158,8 +206,12 @@ func TestResumeNoClaudeAndHarnessPolicy(t *testing.T) {
 	if err := ValidateResumeHarnessAllowed("grok-build", "claude-sonnet-4-5-20250929"); err == nil {
 		t.Fatal("expected forbidden Claude model error")
 	}
-	if _, err := NewResumeHarnessRunner("grok-build", "/usr/bin/grok"); err != nil {
+	fakeGrok := writeFakeGrokScript(t, "")
+	if _, err := NewResumeHarnessRunner("grok-build", fakeGrok); err != nil {
 		t.Fatalf("expected grok-build runner, got %v", err)
+	}
+	if _, err := NewResumeHarnessRunner("grok-build", filepath.Join(t.TempDir(), "missing-grok")); err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Fatalf("expected unavailable executable rejection, got %v", err)
 	}
 	for _, pending := range []string{"antigravity", "opencode", "command-code"} {
 		if err := ValidateResumeHarnessAllowed(pending, "grok-4.7"); err != nil {
@@ -293,7 +345,12 @@ func TestResumePrivateAssignmentsLoader(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snap, _, _ := initFrozenTestSnapshot(t)
+	snap, snapBaseCommit, snapLaterCommit := initFrozenTestSnapshot(t)
+	var snapSpec ResumeSnapshotSpec
+	if err := json.Unmarshal(snap, &snapSpec); err != nil {
+		t.Fatal(err)
+	}
+	snapPartialDigest := sha256HexOfBytes([]byte(snapSpec.PartialDiff))
 	snapSHA := sha256HexOfBytes(snap)
 	prompt := []byte("Continue fixing the failing test.")
 	promptSHA := sha256HexOfBytes(prompt)
@@ -324,6 +381,7 @@ func TestResumePrivateAssignmentsLoader(t *testing.T) {
 			manifestCases = append(manifestCases, manifestCaseEntry{
 				CaseID: cid, RepoID: repo, Category: cats[c-1], Order: ord, Arms: arms,
 				TargetAgent: GrokBuildHarness, TargetModel: DefaultGrokBuildModel,
+				BaseSHA: snapBaseCommit, PartialTreeDigest: snapPartialDigest,
 				PromptSHA256: promptSHA, GraderSHA256: graderSHA, SourceTraceDigest: traceSHA,
 			})
 			for _, arm := range arms {
@@ -400,6 +458,91 @@ func TestResumePrivateAssignmentsLoader(t *testing.T) {
 		}
 	})
 
+	t.Run("empty_expected_candidate_still_enforces_manifest_pin", func(t *testing.T) {
+		got, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, "")
+		if err != nil {
+			t.Fatalf("expected empty candidate arg to fall back to manifest pin: %v", err)
+		}
+		for _, a := range got {
+			if a.Arm == "D" && a.ExpectedCandidateSHA != cleanSHA {
+				t.Fatalf("expected Arm D ExpectedCandidateSHA=%s, got %q", cleanSHA, a.ExpectedCandidateSHA)
+			}
+		}
+		badMF := mf
+		badMF.CandidateSHA = strings.Repeat("c", 40)
+		badMFPath := filepath.Join(t.TempDir(), "bad-manifest.json")
+		if err := writePrivateJSON0600(badMFPath, badMF); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadPrivateResumeAssignments(privDir, badMFPath, skillPath, startPath, endPath, ""); err == nil || !strings.Contains(err.Error(), "does not match approved candidate") {
+			t.Fatalf("expected binary commit mismatch against manifest pin when arg empty, got %v", err)
+		}
+	})
+
+	t.Run("reject_snapshot_manifest_mismatch", func(t *testing.T) {
+		wrongSnap, err := json.Marshal(ResumeSnapshotSpec{
+			BaseRepo:    snapSpec.BaseRepo,
+			BaseCommit:  snapLaterCommit,
+			PartialDiff: snapSpec.PartialDiff,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(privDir, "snapshots", "wrong.bundle"), wrongSnap, 0o600)
+		mod := append([]privateAssignmentEntry(nil), entries...)
+		mod[0].SnapshotPath = "snapshots/wrong.bundle"
+		mod[0].SnapshotSHA256 = sha256HexOfBytes(wrongSnap)
+		writeAssignments(mod)
+		defer writeAssignments(entries)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil || !strings.Contains(err.Error(), "base_commit") {
+			t.Fatalf("expected snapshot base_commit mismatch error, got %v", err)
+		}
+
+		wrongDiffSnap, err := json.Marshal(ResumeSnapshotSpec{
+			BaseRepo:    snapSpec.BaseRepo,
+			BaseCommit:  snapBaseCommit,
+			PartialDiff: snapSpec.PartialDiff + "\n",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(privDir, "snapshots", "wrong-diff.bundle"), wrongDiffSnap, 0o600)
+		modDiff := append([]privateAssignmentEntry(nil), entries...)
+		modDiff[0].SnapshotPath = "snapshots/wrong-diff.bundle"
+		modDiff[0].SnapshotSHA256 = sha256HexOfBytes(wrongDiffSnap)
+		writeAssignments(modDiff)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil || !strings.Contains(err.Error(), "partial_diff digest") {
+			t.Fatalf("expected snapshot partial_diff mismatch error, got %v", err)
+		}
+	})
+
+	t.Run("handoff_equality_between_arms_b_and_c", func(t *testing.T) {
+		_ = os.WriteFile(filepath.Join(privDir, "handoffs", "h-copy.md"), handoff, 0o600)
+		_ = os.WriteFile(filepath.Join(privDir, "handoffs", "h-diff.md"), []byte("# Handoff\nDifferent content."), 0o600)
+		sameContent := append([]privateAssignmentEntry(nil), entries...)
+		for i := range sameContent {
+			if sameContent[i].CaseID == "R01-C01" && sameContent[i].Arm == "C" {
+				sameContent[i].HandoffPath = "handoffs/h-copy.md"
+			}
+		}
+		writeAssignments(sameContent)
+		defer writeAssignments(entries)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err != nil {
+			t.Fatalf("expected identical handoff content at different paths to succeed: %v", err)
+		}
+
+		diffContent := append([]privateAssignmentEntry(nil), entries...)
+		for i := range diffContent {
+			if diffContent[i].CaseID == "R01-C01" && diffContent[i].Arm == "C" {
+				diffContent[i].HandoffPath = "handoffs/h-diff.md"
+			}
+		}
+		writeAssignments(diffContent)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil || !strings.Contains(err.Error(), "handoff content differs") {
+			t.Fatalf("expected differing B/C handoff rejection, got %v", err)
+		}
+	})
+
 	t.Run("reject_duplicate_and_bad_digest_and_traversal", func(t *testing.T) {
 		dup := append([]privateAssignmentEntry(nil), entries...)
 		dup[1] = dup[0]
@@ -450,8 +593,9 @@ func TestResumePrivateAssignmentsLoader(t *testing.T) {
 		}
 	})
 
-	t.Run("reject_symlink_private_file", func(t *testing.T) {
-		target := filepath.Join(t.TempDir(), "real.md")
+	t.Run("reject_symlink_private_file_and_intermediate_dir", func(t *testing.T) {
+		targetDir := t.TempDir()
+		target := filepath.Join(targetDir, "real.md")
 		_ = os.WriteFile(target, prompt, 0o600)
 		linkPath := filepath.Join(privDir, "prompts", "link.md")
 		_ = os.Symlink(target, linkPath)
@@ -459,8 +603,19 @@ func TestResumePrivateAssignmentsLoader(t *testing.T) {
 		sym := append([]privateAssignmentEntry(nil), entries...)
 		sym[0].PromptPath = "prompts/link.md"
 		writeAssignments(sym)
+		defer writeAssignments(entries)
 		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil {
 			t.Fatal("expected symlink rejection")
+		}
+
+		dirLink := filepath.Join(privDir, "prompts_link")
+		_ = os.Symlink(targetDir, dirLink)
+		defer os.Remove(dirLink)
+		inter := append([]privateAssignmentEntry(nil), entries...)
+		inter[0].PromptPath = "prompts_link/real.md"
+		writeAssignments(inter)
+		if _, err := LoadPrivateResumeAssignments(privDir, mfPath, skillPath, startPath, endPath, cleanSHA); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("expected intermediate symlink dir rejection, got %v", err)
 		}
 	})
 }

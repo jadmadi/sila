@@ -53,6 +53,8 @@ type manifestCaseEntry struct {
 	Arms              []string `json:"arms"`
 	TargetAgent       string   `json:"target_agent"`
 	TargetModel       string   `json:"target_model"`
+	BaseSHA           string   `json:"base_sha"`
+	PartialTreeDigest string   `json:"partial_tree_digest"`
 	PromptSHA256      string   `json:"prompt_sha256"`
 	GraderSHA256      string   `json:"grader_sha256"`
 	SourceTraceDigest string   `json:"source_trace_digest"`
@@ -95,18 +97,32 @@ func resolvePrivateFile(privDir, rel string) (string, error) {
 	if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || clean != rel {
 		return "", fmt.Errorf("private path %q escapes private directory", rel)
 	}
-	full := filepath.Join(privDir, filepath.FromSlash(rel))
-	info, err := os.Lstat(full)
-	if err != nil {
-		return "", fmt.Errorf("stat private file %s: %w", rel, err)
+	parts := strings.Split(clean, "/")
+	cur := privDir
+	for i, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", fmt.Errorf("private path %q contains invalid component %q", rel, part)
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return "", fmt.Errorf("stat private path %s: %w", rel, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("private path %s must not traverse symlink %q", rel, part)
+		}
+		if err := verifyFileOwner(info, fmt.Sprintf("private path %s (%s)", rel, part)); err != nil {
+			return "", err
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return "", fmt.Errorf("private path %s intermediate component %q must be a directory", rel, part)
+			}
+		} else if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("private file %s must be a regular file", rel)
+		}
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("private file %s must not be a symlink", rel)
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("private file %s must be a regular file", rel)
-	}
-	return full, nil
+	return cur, nil
 }
 
 // verifyBinaryCandidateCommit reads embedded Go VCS build metadata directly
@@ -145,6 +161,40 @@ func verifyBinaryCandidateCommit(binPath, expectedCommit string) error {
 	return fmt.Errorf("arm D binary build commit %s does not match approved candidate %s", rev, want)
 }
 
+func verifySnapshotAgainstManifest(snapPath, wantSHA, wantBaseSHA, wantPartialDigest string) error {
+	if !isGitCommitSHA(wantBaseSHA) {
+		return fmt.Errorf("manifest base_sha %q is invalid", wantBaseSHA)
+	}
+	if len(strings.TrimSpace(wantPartialDigest)) != 64 {
+		return fmt.Errorf("manifest partial_tree_digest %q must be a 64-char SHA-256 hex string", wantPartialDigest)
+	}
+	raw, err := os.ReadFile(snapPath)
+	if err != nil {
+		return fmt.Errorf("read snapshot %s: %w", snapPath, err)
+	}
+	if got := sha256HexOfBytes(raw); !strings.EqualFold(got, strings.TrimSpace(wantSHA)) {
+		return fmt.Errorf("snapshot digest %s != assignment snapshot_sha256 %s", got, wantSHA)
+	}
+	var spec ResumeSnapshotSpec
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&spec); err != nil {
+		return fmt.Errorf("decode snapshot spec %s: %w", snapPath, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("unexpected trailing JSON token in snapshot spec %s", snapPath)
+	}
+	if !strings.EqualFold(strings.TrimSpace(spec.BaseCommit), strings.TrimSpace(wantBaseSHA)) {
+		return fmt.Errorf("snapshot base_commit %s != frozen manifest base_sha %s", spec.BaseCommit, wantBaseSHA)
+	}
+	partialDigest := sha256HexOfBytes([]byte(spec.PartialDiff))
+	if !strings.EqualFold(partialDigest, strings.TrimSpace(wantPartialDigest)) {
+		return fmt.Errorf("snapshot partial_diff digest %s != frozen manifest partial_tree_digest %s", partialDigest, wantPartialDigest)
+	}
+	return nil
+}
+
 type resumeControlDigests struct {
 	SkillSHA256     string `json:"skill_sha256"`
 	StartHookSHA256 string `json:"start_hook_sha256"`
@@ -164,6 +214,9 @@ func verifyPrivateDir0700(dir string) error {
 	}
 	if fi.Mode().Perm() != 0o700 {
 		return fmt.Errorf("private dir %s mode is %o, require strict 0700", dir, fi.Mode().Perm())
+	}
+	if err := verifyFileOwner(fi, fmt.Sprintf("private dir %s", dir)); err != nil {
+		return err
 	}
 	return nil
 }
@@ -208,8 +261,15 @@ func LoadPrivateResumeAssignments(privDir, manifestPath, skillPath, startHookPat
 	if mf.Schema != "sila/resume-study-manifest/v1" || mf.TotalCases != 30 || mf.TotalAssignments != 120 || len(mf.Cases) != 30 {
 		return nil, fmt.Errorf("invalid frozen manifest %s (schema=%s cases=%d/%d assignments=%d)", manifestPath, mf.Schema, len(mf.Cases), mf.TotalCases, mf.TotalAssignments)
 	}
-	if expectedCandidateSHA != "" && mf.CandidateSHA != expectedCandidateSHA {
-		return nil, fmt.Errorf("manifest candidate_sha %s != approved candidate %s", mf.CandidateSHA, expectedCandidateSHA)
+	effectiveCandidateSHA := strings.TrimSpace(expectedCandidateSHA)
+	if effectiveCandidateSHA == "" {
+		effectiveCandidateSHA = strings.TrimSpace(mf.CandidateSHA)
+	}
+	if effectiveCandidateSHA == "" {
+		return nil, errors.New("manifest candidate_sha is required")
+	}
+	if strings.TrimSpace(mf.CandidateSHA) != effectiveCandidateSHA {
+		return nil, fmt.Errorf("manifest candidate_sha %s != approved candidate %s", mf.CandidateSHA, effectiveCandidateSHA)
 	}
 	if err := verifyFrozenControlDigests(mf.ControlDigests, skillPath, startHookPath, endHookPath); err != nil {
 		return nil, fmt.Errorf("manifest control digest mismatch: %w", err)
@@ -219,6 +279,12 @@ func LoadPrivateResumeAssignments(privDir, manifestPath, skillPath, startHookPat
 	for _, c := range mf.Cases {
 		if err := ValidateResumeHarnessAllowed(c.TargetAgent, c.TargetModel); err != nil {
 			return nil, fmt.Errorf("manifest case %s: %w", c.CaseID, err)
+		}
+		if !isGitCommitSHA(c.BaseSHA) {
+			return nil, fmt.Errorf("manifest case %s: invalid base_sha %q", c.CaseID, c.BaseSHA)
+		}
+		if len(strings.TrimSpace(c.PartialTreeDigest)) != 64 {
+			return nil, fmt.Errorf("manifest case %s: invalid partial_tree_digest %q", c.CaseID, c.PartialTreeDigest)
 		}
 		caseByID[c.CaseID] = c
 	}
@@ -247,6 +313,7 @@ func LoadPrivateResumeAssignments(privDir, manifestPath, skillPath, startHookPat
 	}
 
 	byKey := make(map[string]ResumeAssignment, len(pf.Assignments))
+	handoffByCase := make(map[string]string, len(mf.Cases))
 	for _, e := range pf.Assignments {
 		mc, ok := caseByID[e.CaseID]
 		if !ok {
@@ -275,6 +342,9 @@ func LoadPrivateResumeAssignments(privDir, manifestPath, skillPath, startHookPat
 
 		snapPath, err := resolvePrivateFile(privDir, e.SnapshotPath)
 		if err != nil {
+			return nil, fmt.Errorf("assignment (%s,%s) snapshot: %w", e.CaseID, e.Arm, err)
+		}
+		if err := verifySnapshotAgainstManifest(snapPath, e.SnapshotSHA256, mc.BaseSHA, mc.PartialTreeDigest); err != nil {
 			return nil, fmt.Errorf("assignment (%s,%s) snapshot: %w", e.CaseID, e.Arm, err)
 		}
 		promptPath, err := resolvePrivateFile(privDir, e.PromptPath)
@@ -332,6 +402,11 @@ func LoadPrivateResumeAssignments(privDir, manifestPath, skillPath, startHookPat
 				return nil, fmt.Errorf("assignment (%s,%s) read handoff: %w", e.CaseID, e.Arm, err)
 			}
 			a.HandoffText = string(hb)
+			if prev, seen := handoffByCase[e.CaseID]; seen && prev != a.HandoffText {
+				return nil, fmt.Errorf("assignment (%s,%s) handoff content differs from paired B/C arm", e.CaseID, e.Arm)
+			} else if !seen {
+				handoffByCase[e.CaseID] = a.HandoffText
+			}
 		}
 		if e.Arm == "C" || e.Arm == "D" {
 			a.SkillText = string(skillBytes)
@@ -348,11 +423,9 @@ func LoadPrivateResumeAssignments(privDir, manifestPath, skillPath, startHookPat
 			}
 			a.SilaBinPath = bp
 			a.SilaBinarySHA256 = e.SilaBinarySHA256
-			a.ExpectedCandidateSHA = expectedCandidateSHA
-			if expectedCandidateSHA != "" {
-				if err := verifyBinaryCandidateCommit(bp, expectedCandidateSHA); err != nil {
-					return nil, fmt.Errorf("assignment (%s,%s): %w", e.CaseID, e.Arm, err)
-				}
+			a.ExpectedCandidateSHA = effectiveCandidateSHA
+			if err := verifyBinaryCandidateCommit(bp, effectiveCandidateSHA); err != nil {
+				return nil, fmt.Errorf("assignment (%s,%s): %w", e.CaseID, e.Arm, err)
 			}
 		} else if strings.TrimSpace(e.SilaBinPath) != "" || strings.TrimSpace(e.SilaBinarySHA256) != "" {
 			return nil, fmt.Errorf("assignment (%s,%s) must not expose sila binary", e.CaseID, e.Arm)

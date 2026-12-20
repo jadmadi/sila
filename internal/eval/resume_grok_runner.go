@@ -112,11 +112,15 @@ func NewResumeHarnessRunner(provider, binPath string) (ResumeCapableRunner, erro
 	}
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case GrokBuildHarness:
-		return &GrokBuildRunner{
+		r := &GrokBuildRunner{
 			BinPath:      strings.TrimSpace(binPath),
 			Harness:      GrokBuildHarness,
 			DefaultModel: DefaultGrokBuildModel,
-		}, nil
+		}
+		if !r.IsAvailable() {
+			return nil, fmt.Errorf("grok-build executable %q is not available", r.getBin())
+		}
+		return r, nil
 	case "antigravity", "opencode", "command-code":
 		return nil, fmt.Errorf("owner-approved harness %q does not yet have a verified headless JSON token-usage adapter; use %q for 576 live runs", provider, GrokBuildHarness)
 	default:
@@ -129,6 +133,9 @@ func buildIsolatedResumeEnv(base []string, extra map[string]string) ([]string, e
 		if strings.TrimSpace(extra[key]) == "" {
 			return nil, fmt.Errorf("isolation env missing required key %q", key)
 		}
+	}
+	if _, injected := extra["XAI_API_KEY"]; injected {
+		return nil, errors.New("XAI_API_KEY must not be supplied via ExtraEnv; inherit from process environment only")
 	}
 	env := make([]string, 0, len(base)+len(extra))
 	for _, kv := range base {
@@ -315,7 +322,7 @@ type grokJSONEnvelope struct {
 
 func extractGrokUsage(u grokUsagePayload) (TokenUsage, bool) {
 	var inTok, outTok int
-	var haveIn, haveOut, haveTotal bool
+	var haveIn, haveOut bool
 	if u.PromptTokens != nil {
 		inTok, haveIn = *u.PromptTokens, true
 	} else if u.InputTokens != nil {
@@ -326,17 +333,15 @@ func extractGrokUsage(u grokUsagePayload) (TokenUsage, bool) {
 	} else if u.OutputTokens != nil {
 		outTok, haveOut = *u.OutputTokens, true
 	}
-	total := 0
+	if !haveIn || !haveOut || inTok < 0 || outTok < 0 {
+		return TokenUsage{}, false
+	}
+	total := inTok + outTok
 	if u.TotalTokens != nil {
-		total, haveTotal = *u.TotalTokens, true
-	} else if haveIn && haveOut {
-		total, haveTotal = inTok+outTok, true
-	}
-	if !haveTotal || total < 0 || inTok < 0 || outTok < 0 {
-		return TokenUsage{}, false
-	}
-	if !haveIn && !haveOut && total > 0 {
-		return TokenUsage{}, false
+		if *u.TotalTokens < 0 || *u.TotalTokens != total {
+			return TokenUsage{}, false
+		}
+		total = *u.TotalTokens
 	}
 	cost := 0.0
 	if u.CostUSD != nil && *u.CostUSD >= 0 {
