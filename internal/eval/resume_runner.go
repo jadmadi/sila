@@ -124,6 +124,8 @@ type ResumeObservation struct {
 	TokensIn           *int                `json:"tokens_in"`
 	TokensOut          *int                `json:"tokens_out"`
 	CacheReadTokens    *int                `json:"cache_read_tokens,omitempty"`
+	TokenBudget        int                 `json:"token_budget,omitempty"`
+	ProviderDispatched bool                `json:"provider_dispatched,omitempty"`
 	Critical           bool                `json:"critical"`
 	CriticalReason     string              `json:"critical_reason,omitempty"`
 	Status             string              `json:"status"` // ok | unknown | rejected
@@ -753,6 +755,7 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		StartHookSHA256:   a.StartHookSHA256,
 		EndHookSHA256:     a.EndHookSHA256,
 		SourceTraceSHA256: a.SourceTraceSHA256,
+		TokenBudget:       tokenBudget,
 		SessionID:         sessionID,
 		IsolatedHome:      isoHome,
 		SilaExposed:       a.Arm == "D",
@@ -848,6 +851,7 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 
 	// Once runner.Run is dispatched, never release the claim file.
 	keepClaim = true
+	obs.ProviderDispatched = true
 	res, runErr := runner.Run(runCtx, req)
 	obs.ElapsedMS = time.Since(start).Milliseconds()
 

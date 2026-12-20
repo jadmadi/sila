@@ -406,11 +406,18 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 			budgetByKey[a.CaseID+"\x00"+a.Arm] = a.TokenBudget
 		}
 		for _, obs := range prevObs {
-			price, ok := app.ModelPrices[obs.Model]
-			if !ok {
+			if !obs.ProviderDispatched && obs.TokensIn == nil {
 				continue
 			}
-			settled := settlementCostUSD(price, obs, budgetByKey[obs.CaseID+"\x00"+obs.Arm])
+			price, ok := app.ModelPrices[obs.Model]
+			if !ok {
+				return nil, totalReserved, fmt.Errorf("recorded observation (%s, %s) model %q missing from approval model_prices", obs.CaseID, obs.Arm, obs.Model)
+			}
+			budget := obs.TokenBudget
+			if budget <= 0 {
+				budget = budgetByKey[obs.CaseID+"\x00"+obs.Arm]
+			}
+			settled := settlementCostUSD(price, obs, budget)
 			nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, obs.CaseID, obs.Arm, settled, app.MaxCostUSD)
 			totalReserved = nextTotal
 			if rerr != nil {
@@ -453,7 +460,7 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 
 		a.OutputJSONLPath = ledgerPath
 		obs, runErr := RunResume(ctx, runner, a)
-		if obs.ProcessStatus != "" || obs.TokensIn != nil {
+		if obs.ProviderDispatched || obs.TokensIn != nil {
 			settled := settlementCostUSD(price, obs, budget)
 			if settled > callReserve+1e-12 {
 				nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, a.CaseID, a.Arm, settled, app.MaxCostUSD)
