@@ -9,7 +9,7 @@
   "verdict": "inconclusive",
   "decision_rule": "Never promote synthetic checks, offline replays, or forecasts into a product verdict. Verdict remains inconclusive until live evidence from 583 (5 journeys), 577 (external developer pilot), and 576 (paired four-arm trial) is recorded and verified against frozen gates; 583 is now recorded as pass, while 577 and 576 remain incomplete.",
   "input_digests": {
-    "docs/resume-sprint.md": "02b54a7548c14945540e3acf978ed78fa4f76fd68ddad701b97e886f37fec099",
+    "docs/resume-sprint.md": "1775afae7f4def2f01d7bcd2fec7dcc4c60c7bf1381acb4917d3eb48e11b00bb",
     "docs/resume-window.md": "2ecc5b5c63734a1b3193fae5e92e709a5f1a9e8a4e42540c8eda7fd26f39d07e",
     "docs/resume-switch.md": "007d695b87aea1814c7500831bbef81b2d3f97365e53b916248bb45478a024ff",
     "evals/resume-switch.json": "76dd8c7834d3a1832f96abb346a3c90a6efb97b7d785b2b69080ed0237c04b62",
@@ -28,8 +28,8 @@
     "evals/resume-end.sh": "78128d69daad65b2ccf8f55d43ac23a92b0e1730cb9807e9d92be9bcf003fc03",
     "docs/resume-trial.json": "9fda27cb22a11128bbee190d40f5c3100bb260d1c8aa8804c40880b22a13132f",
     "docs/resume-trial.md": "9bc06f14e7080774d9b676e67d0991597941dccce24e7e9f91fb3c93df893915",
-    "docs/resume-pilot-guide.md": "6b49ac90aea6d861931563e64306a0b7d23faab7c9deded0eac1e7bff564c43e",
-    "docs/resume-pilot-results.md": "5f3463b93b2aa50de37cfd651041a3e88be6632f07b6926544be2913e4827a0c",
+    "docs/resume-pilot-guide.md": "3b7d483242f21002b54c76a1ad0a9edba7091507fc1deba726a66a9c860fa4c9",
+    "docs/resume-pilot-results.md": "d69fe779afd0138b54bcedd494768306a65c8d120f0996737dd2e73196b46517",
     "docs/resume-components.md": "635d2e6af24a111887587c9beb595f8a11cbfbd216dbaf9d794dfb666ad1dc19",
     "evals/resume-components.json": "01cf3231f8969fe50de28e0865fd03eed68fe925489fa4b2b2308b1b68e81386",
     "docs/resume-component-results.md": "eae86e7c7cf20a00fc2e4fa28fbea4b33044f0a64a8362f0a8d48ea038228b5e"
@@ -55,7 +55,7 @@
       "blocking": true,
       "completed": 0,
       "required": 10,
-      "note": "T-001 guide frozen; T-002 has 0/10 external developer starts and 0 Day-7 follow-ups."
+      "note": "T-001 guide signed off by @jadmadi on 2026-12-20 (outreach authorized); T-002 has 0/10 external developer starts and 0 Day-7 follow-ups."
     },
     "576_paired_trial": {
       "status": "inconclusive",

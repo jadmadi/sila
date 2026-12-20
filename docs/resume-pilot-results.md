@@ -1,6 +1,6 @@
 # Developer Pilot Results (`577` T-002)
 
-- **Status:** `incomplete` (`0/10` eligible starts — awaiting maintainer outreach approval and Day-7 follow-ups)
+- **Status:** `incomplete` (`0/10` eligible starts — T-001 signed off `2026-12-20` by `@jadmadi`; outreach authorized, awaiting sessions and Day-7 follow-ups)
 - **Candidate build:** `v1.2.6` (`41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952`, `go1.27.5`)
 - **Frozen protocol:** `docs/resume-pilot-guide.md` (`577` T-001)
 - **Evaluated:** `2026-12-19`
