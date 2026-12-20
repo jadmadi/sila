@@ -105,7 +105,7 @@ printf '%%s\n' '{"result":"ok","usage":{"prompt_tokens":120,"completion_tokens":
 		t.Fatal(err)
 	}
 	joinedArgs := strings.ReplaceAll(string(rawArgs), "\n", " ")
-	for _, want := range []string{"--no-auto-update", "-p Continue.", "-m grok-4.7", "--output-format json", "--always-approve", "--cwd " + workDir, "--session-id " + sessionUUID} {
+	for _, want := range []string{"--no-auto-update", "-p Continue.", "-m grok-4.7", "--output-format streaming-json", "--always-approve", "--cwd " + workDir, "--session-id " + sessionUUID} {
 		if !strings.Contains(joinedArgs, want) {
 			t.Fatalf("args %q missing %q", joinedArgs, want)
 		}
@@ -223,6 +223,86 @@ wait`),
 		r, err := mu.Run(context.Background(), req)
 		if err != nil || !r.Tokens.Measured || r.Tokens.TotalTokens != 100 || r.Output != "ok" {
 			t.Fatalf("modelUsage parse failed: res=%+v err=%v", r, err)
+		}
+	})
+
+	t.Run("grok_2_0_25_live_shapes", func(t *testing.T) {
+		// Exact token arithmetic captured from live grok 2.0.25 --output-format json (#73).
+		jsonCap := `{
+  "type": "result",
+  "subtype": "success",
+  "result": "done",
+  "usage": {
+    "input_tokens": 87377,
+    "output_tokens": 838,
+    "cache_read_input_tokens": 179712,
+    "cache_creation_input_tokens": 0,
+    "total_tokens": 267927
+  },
+  "modelUsage": {
+    "grok-4.7": {
+      "inputTokens": 87377,
+      "outputTokens": 838,
+      "cacheReadInputTokens": 179712,
+      "cacheCreationInputTokens": 0,
+      "modelCalls": 3
+    }
+  }
+}`
+		txt, tok, calls, err := parseGrokJSONOutput([]byte(jsonCap))
+		if err != nil {
+			t.Fatalf("parseGrokJSONOutput(jsonCap): %v", err)
+		}
+		if txt != "done" || !tok.Measured || tok.PromptTokens != 267089 || tok.CompletionTokens != 838 || tok.TotalTokens != 267927 || len(calls) != 0 {
+			t.Fatalf("unexpected live JSON parse result: txt=%q tok=%+v calls=%+v", txt, tok, calls)
+		}
+
+		// CamelCase modelUsage without top-level usage or total_tokens.
+		muOnly := `{"result":"ok","modelUsage":{"grok-4.7":{"inputTokens":87377,"outputTokens":838,"cacheReadInputTokens":179712,"cacheCreationInputTokens":0,"modelCalls":3}}}`
+		_, tokMU, _, err := parseGrokJSONOutput([]byte(muOnly))
+		if err != nil || tokMU.TotalTokens != 267927 || tokMU.PromptTokens != 267089 || tokMU.CompletionTokens != 838 {
+			t.Fatalf("camelCase modelUsage parse failed: tok=%+v err=%v", tokMU, err)
+		}
+
+		// Exact streaming-json event shape captured from live grok 2.0.25 (#73).
+		stream := strings.Join([]string{
+			`{"type":"available_commands"}`,
+			`{"type":"thought","data":"thinking..."}`,
+			`{"type":"usage","stopReason":null,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"total_tokens":null}}`,
+			`{"type":"tool_call","toolName":"read_file","status":"pending","kind":"read"}`,
+			`{"type":"tool_call","toolName":"search_tool","status":"pending","kind":"search_tool"}`,
+			`{"type":"tool_call","toolName":"use_tool","status":"pending","kind":"use_tool"}`,
+			`{"type":"text","data":"hello "}`,
+			`{"type":"text","data":"world"}`,
+			`{"type":"usage","stopReason":null,"usage":{"input_tokens":90573,"output_tokens":948,"cache_read_input_tokens":180224,"total_tokens":null}}`,
+			`{"type":"end","stopReason":"end_turn","num_turns":3}`,
+		}, "\n")
+		stxt, stok, scalls, err := parseGrokJSONOutput([]byte(stream))
+		if err != nil {
+			t.Fatalf("parseGrokJSONOutput(stream): %v", err)
+		}
+		if stxt != "hello world" || !stok.Measured || stok.TotalTokens != 271745 || stok.PromptTokens != 270797 || stok.CompletionTokens != 948 {
+			t.Fatalf("unexpected streaming parse result: txt=%q tok=%+v", stxt, stok)
+		}
+		if len(scalls) != 3 || scalls[0].Tool != "read_file" || scalls[1].Tool != "search_tool" || scalls[2].Tool != "use_tool" {
+			t.Fatalf("unexpected streaming tool calls: %+v", scalls)
+		}
+
+		// Cache-inclusive mismatch must still fail closed.
+		badTotal := `{"result":"done","usage":{"input_tokens":87377,"output_tokens":838,"cache_read_input_tokens":179712,"total_tokens":88215}}`
+		if _, _, _, err := parseGrokJSONOutput([]byte(badTotal)); err == nil {
+			t.Fatal("expected mismatch error when total_tokens excludes non-zero cache tokens")
+		}
+		// Negative cache counter must fail closed.
+		negCache := `{"result":"done","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":-1}}`
+		if _, _, _, err := parseGrokJSONOutput([]byte(negCache)); err == nil {
+			t.Fatal("expected rejection of negative cache_read_input_tokens")
+		}
+		// Corrupt streaming line must fail closed while retaining earlier tool_call events.
+		corrupt := "{\"type\":\"tool_call\",\"toolName\":\"forbidden_sila_prime\"}\n{not-json"
+		_, _, rcalls, err := parseGrokJSONOutput([]byte(corrupt))
+		if err == nil || len(rcalls) != 1 || rcalls[0].Tool != "forbidden_sila_prime" {
+			t.Fatalf("expected error with retained tool call, got calls=%+v err=%v", rcalls, err)
 		}
 	})
 }
