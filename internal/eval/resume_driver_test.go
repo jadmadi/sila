@@ -23,12 +23,6 @@ type resumeModelPrice struct {
 	OutputPer1M float64 `json:"output_per_1m_usd"`
 }
 
-type resumeControlDigests struct {
-	SkillSHA256     string `json:"skill_sha256"`
-	StartHookSHA256 string `json:"start_hook_sha256"`
-	EndHookSHA256   string `json:"end_hook_sha256"`
-}
-
 type resumeApproval struct {
 	Owner            string                      `json:"owner"`
 	Expiry           string                      `json:"expiry"`
@@ -39,20 +33,6 @@ type resumeApproval struct {
 	MaxCostUSD       float64                     `json:"max_cost_usd"`
 	ModelPrices      map[string]resumeModelPrice `json:"model_prices"`
 	ControlDigests   resumeControlDigests        `json:"control_digests"`
-}
-
-type manifestCaseEntry struct {
-	CaseID      string   `json:"case_id"`
-	RepoID      string   `json:"repo_id"`
-	Category    string   `json:"category"`
-	Order       string   `json:"order"`
-	Arms        []string `json:"arms"`
-	TargetModel string   `json:"target_model"`
-}
-
-type resumeManifestFile struct {
-	Schema string              `json:"schema"`
-	Cases  []manifestCaseEntry `json:"cases"`
 }
 
 // blindedBundle stages redacted, arm-neutral evidence needed by a blind
@@ -105,36 +85,6 @@ type resumeDriverConfig struct {
 	Now                                                               time.Time
 }
 
-func verifyPrivateDir0700(dir string) error {
-	if strings.TrimSpace(dir) == "" {
-		return errors.New("SILA_RESUME_DIR is required")
-	}
-	fi, err := os.Lstat(dir)
-	if err != nil {
-		return fmt.Errorf("stat private dir: %w", err)
-	}
-	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return fmt.Errorf("private dir %s must be a real directory, not a symlink", dir)
-	}
-	if fi.Mode().Perm() != 0o700 {
-		return fmt.Errorf("private dir %s mode is %o, require strict 0700", dir, fi.Mode().Perm())
-	}
-	return nil
-}
-
-func verifyFrozenControlDigests(d resumeControlDigests, skillPath, startPath, endPath string) error {
-	if err := verifyDigestOrPath("control_skill", d.SkillSHA256, nil, skillPath); err != nil {
-		return err
-	}
-	if err := verifyDigestOrPath("control_start_hook", d.StartHookSHA256, nil, startPath); err != nil {
-		return err
-	}
-	if err := verifyDigestOrPath("control_end_hook", d.EndHookSHA256, nil, endPath); err != nil {
-		return err
-	}
-	return nil
-}
-
 func validateApproval(cfg resumeDriverConfig) (resumeApproval, error) {
 	if err := verifyPrivateDir0700(cfg.PrivateDir); err != nil {
 		return resumeApproval{}, err
@@ -172,7 +122,15 @@ func validateApproval(cfg resumeDriverConfig) (resumeApproval, error) {
 	if err := verifyFrozenControlDigests(app.ControlDigests, cfg.SkillPath, cfg.StartHookPath, cfg.EndHookPath); err != nil {
 		return resumeApproval{}, err
 	}
+	for _, p := range app.AllowedProviders {
+		if isForbiddenClaudeRef(p) {
+			return resumeApproval{}, fmt.Errorf("approval forbidden provider %q: Claude/Anthropic is excluded from the 576 study", p)
+		}
+	}
 	if cfg.Provider != "" {
+		if isForbiddenClaudeRef(cfg.Provider) {
+			return resumeApproval{}, fmt.Errorf("forbidden provider %q: Claude/Anthropic is excluded from the 576 study", cfg.Provider)
+		}
 		allowed := false
 		for _, p := range app.AllowedProviders {
 			if p == cfg.Provider {
@@ -188,6 +146,9 @@ func validateApproval(cfg resumeDriverConfig) (resumeApproval, error) {
 		return resumeApproval{}, errors.New("approval missing model_prices")
 	}
 	for m, price := range app.ModelPrices {
+		if isForbiddenClaudeRef(m) {
+			return resumeApproval{}, fmt.Errorf("approval forbidden model %q: Claude/Anthropic is excluded from the 576 study", m)
+		}
 		if price.InputPer1M < 0 || price.OutputPer1M < 0 || (price.InputPer1M == 0 && price.OutputPer1M == 0) {
 			return resumeApproval{}, fmt.Errorf("invalid model price for %q", m)
 		}
@@ -211,7 +172,7 @@ func loadManifestCaseMap(path string) (map[string]manifestCaseEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var m resumeManifestFile
+	var m manifestFile
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, err
 	}
@@ -750,7 +711,23 @@ func TestResumeDriverLive(t *testing.T) {
 		StartHookPath: filepath.Join("..", "..", "evals", "resume-start.sh"),
 		EndHookPath:   filepath.Join("..", "..", "evals", "resume-end.sh"),
 	}
-	mode, rep, err := dispatchResumeDriverLive(context.Background(), cfg, nil, nil)
+	var runner HarnessRunner
+	var assignments []ResumeAssignment
+	if cfg.Phase == "run" {
+		app, err := validateApproval(cfg)
+		if err != nil {
+			t.Fatalf("approval validation failed: %v", err)
+		}
+		runner, err = NewResumeHarnessRunner(cfg.Provider, os.Getenv("SILA_RESUME_RUNNER_BIN"))
+		if err != nil {
+			t.Fatalf("live runner init failed: %v", err)
+		}
+		assignments, err = LoadPrivateResumeAssignments(cfg.PrivateDir, cfg.ManifestPath, cfg.SkillPath, cfg.StartHookPath, cfg.EndHookPath, app.CandidateSHA)
+		if err != nil {
+			t.Fatalf("load private assignments failed: %v", err)
+		}
+	}
+	mode, rep, err := dispatchResumeDriverLive(context.Background(), cfg, runner, assignments)
 	if err != nil {
 		t.Fatalf("live driver phase %q failed: %v", cfg.Phase, err)
 	}
