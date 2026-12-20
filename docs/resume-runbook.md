@@ -68,7 +68,7 @@ Outputs written inside `SILA_RESUME_DIR` (all mode `0600`, never committed to Gi
 SILA_RESUME_LIVE=1 \
 SILA_RESUME_DIR="$HOME/.local/state/sila-resume-study" \
 SILA_RESUME_PHASE=score \
-SILA_RESUME_CANDIDATE_SHA="$(git rev-parse HEAD)" \
+SILA_RESUME_CANDIDATE_SHA="41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952" \
 GOTOOLCHAIN=auto go test -count=1 -v -run '^TestResumeDriverLive$' ./internal/eval
 ```
 
