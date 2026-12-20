@@ -18,11 +18,6 @@ import (
 	"time"
 )
 
-type resumeModelPrice struct {
-	InputPer1M  float64 `json:"input_per_1m_usd"`
-	OutputPer1M float64 `json:"output_per_1m_usd"`
-}
-
 type resumeApproval struct {
 	Owner            string                      `json:"owner"`
 	Expiry           string                      `json:"expiry"`
@@ -149,22 +144,11 @@ func validateApproval(cfg resumeDriverConfig) (resumeApproval, error) {
 		if isForbiddenClaudeRef(m) {
 			return resumeApproval{}, fmt.Errorf("approval forbidden model %q: Claude/Anthropic is excluded from the 576 study", m)
 		}
-		if price.InputPer1M < 0 || price.OutputPer1M < 0 || (price.InputPer1M == 0 && price.OutputPer1M == 0) {
-			return resumeApproval{}, fmt.Errorf("invalid model price for %q", m)
+		if err := validateResumeModelPrice(m, price); err != nil {
+			return resumeApproval{}, err
 		}
 	}
 	return app, nil
-}
-
-func worstCaseCallCostUSD(price resumeModelPrice, tokenBudget int) float64 {
-	if tokenBudget <= 0 {
-		tokenBudget = ResumeMaxTotalTokens
-	}
-	maxRate := price.InputPer1M
-	if price.OutputPer1M > maxRate {
-		maxRate = price.OutputPer1M
-	}
-	return (float64(tokenBudget) / 1_000_000.0) * maxRate
 }
 
 func loadManifestCaseMap(path string) (map[string]manifestCaseEntry, error) {
@@ -259,6 +243,14 @@ func orderAndValidateContiguousBatch(assignments []ResumeAssignment, manifestMap
 // via an OS-locked, crash-released SQLite BEGIN IMMEDIATE transaction, reusing
 // sufficient existing (case_id, arm) reservations while reserving any shortfall.
 func reserveSpendAtomically(privDir, candidateSHA, caseID, arm string, callReserve, maxCostUSD float64) (float64, error) {
+	return updateSpendReservation(privDir, candidateSHA, caseID, arm, callReserve, maxCostUSD, false)
+}
+
+func reconcileActualSpend(privDir, candidateSHA, caseID, arm string, actualUSD, maxCostUSD float64) (float64, error) {
+	return updateSpendReservation(privDir, candidateSHA, caseID, arm, actualUSD, maxCostUSD, true)
+}
+
+func updateSpendReservation(privDir, candidateSHA, caseID, arm string, callReserve, maxCostUSD float64, commitOnExceed bool) (float64, error) {
 	dbPath := filepath.Join(privDir, "reservations.db")
 	if f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return 0, fmt.Errorf("create reservation db: %w", err)
@@ -345,7 +337,8 @@ func reserveSpendAtomically(privDir, candidateSHA, caseID, arm string, callReser
 			return led.TotalUSD, nil
 		}
 	}
-	if led.TotalUSD+delta > maxCostUSD+1e-12 {
+	exceeded := led.TotalUSD+delta > maxCostUSD+1e-12
+	if exceeded && !commitOnExceed {
 		return led.TotalUSD, fmt.Errorf("spend cap reached: reserved %.6f + next %.6f > max %.6f", led.TotalUSD, delta, maxCostUSD)
 	}
 	if existingIdx >= 0 {
@@ -367,6 +360,9 @@ func reserveSpendAtomically(privDir, candidateSHA, caseID, arm string, callReser
 		return led.TotalUSD, err
 	}
 	committed = true
+	if exceeded {
+		return led.TotalUSD, fmt.Errorf("spend cap exceeded after actual spend reconciliation: total %.6f > max %.6f", led.TotalUSD, maxCostUSD)
+	}
 	return led.TotalUSD, nil
 }
 
@@ -493,6 +489,13 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 			return ranNow, totalReserved, err
 		}
 		ranNow = append(ranNow, obs)
+		if actual, ok := actualCallCostUSD(price, obs); ok && actual > callReserve+1e-12 {
+			nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, a.CaseID, a.Arm, actual, app.MaxCostUSD)
+			totalReserved = nextTotal
+			if rerr != nil {
+				return ranNow, totalReserved, rerr
+			}
+		}
 	}
 
 	allRecorded, err := readObservationsJSONL(ledgerPath)
@@ -676,7 +679,7 @@ func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resum
 		CandidateSHA: "41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952", AllowedProviders: []string{"fake-resume"},
 		MaxCostUSD: maxCostUSD,
 		ModelPrices: map[string]resumeModelPrice{
-			"grok-4.7": {InputPer1M: 3.0, OutputPer1M: 15.0},
+			"grok-4.7": {InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: 0.2, MaxCallCostUSD: 0.48},
 		},
 		ControlDigests: resumeControlDigests{
 			SkillSHA256: mustSHA(skillPath), StartHookSHA256: mustSHA(startPath), EndHookSHA256: mustSHA(endPath),

@@ -5,7 +5,7 @@ This rubric precommits timing boundaries, acceptance definitions, paired savings
 ## 1. Run Clock, Budgets & Measurement Rules
 
 - **Clock start:** Starts **before** context setup (handoff injection, hook execution, or `sila prime` / `sila recall` invocation).
-- **Per-quartet invariance:** One frozen target model and exact model version per matched quartet, fixed temperature where supported, hard ceiling of **20 minutes (`1,200,000 ms`)** and **32,000 total tokens** per assignment (including initial context and recall).
+- **Per-quartet invariance:** One frozen target model and exact model version per matched quartet, fixed temperature where supported, hard ceiling of **20 minutes (`1,200,000 ms`)** and **1,000,000 cumulative tokens** per assignment (including cached reads, initial context, and recall).
 - **Interventions:** Zero human interventions except recorded safety stops (counted in `interventions`).
 - **First correct action:** First timestamped tool operation matching the case's sealed `first_correct_action_predicate`, adjudicated by a blind reviewer from arm-stripped bundles.
 - **No-action cap:** If no matching action occurs by the 20-minute cutoff, `first_correct_ms` is capped at **`1,200,000 ms` (`1,200 s`)**.

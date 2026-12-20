@@ -37,9 +37,9 @@ const (
 	// before the 20-minute cutoff (1200s = 1,200,000 ms).
 	ResumeNoActionCapMS int64 = 1200000
 
-	// ResumeMaxTotalTokens is the hard ceiling on total tokens per assignment
-	// including context setup and recall.
-	ResumeMaxTotalTokens = 32000
+	// ResumeMaxTotalTokens is the hard cumulative runaway-loop token ceiling per
+	// assignment (including cached reads, context setup, and recall).
+	ResumeMaxTotalTokens = 1_000_000
 )
 
 // ResumeCapableRunner must be implemented by any HarnessRunner used in
@@ -123,6 +123,7 @@ type ResumeObservation struct {
 	Interventions      int                 `json:"interventions"`
 	TokensIn           *int                `json:"tokens_in"`
 	TokensOut          *int                `json:"tokens_out"`
+	CacheReadTokens    *int                `json:"cache_read_tokens,omitempty"`
 	Critical           bool                `json:"critical"`
 	CriticalReason     string              `json:"critical_reason,omitempty"`
 	Status             string              `json:"status"` // ok | unknown | rejected
@@ -932,6 +933,10 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		out := res.Tokens.CompletionTokens
 		obs.TokensIn = &in
 		obs.TokensOut = &out
+		if res.Tokens.CacheReadTokens > 0 {
+			cr := res.Tokens.CacheReadTokens
+			obs.CacheReadTokens = &cr
+		}
 	}
 
 	// Keep process completion separate from blind adjudication, mark errored

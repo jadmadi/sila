@@ -7,12 +7,78 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 )
+
+type resumeModelPrice struct {
+	InputPer1M     float64 `json:"input_per_1m_usd"`
+	OutputPer1M    float64 `json:"output_per_1m_usd"`
+	CacheReadPer1M float64 `json:"cache_read_per_1m_usd,omitempty"`
+	MaxCallCostUSD float64 `json:"max_call_cost_usd,omitempty"`
+}
+
+func validateResumeModelPrice(model string, p resumeModelPrice) error {
+	for _, v := range []float64{p.InputPer1M, p.OutputPer1M, p.CacheReadPer1M, p.MaxCallCostUSD} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return fmt.Errorf("invalid model price for %q", model)
+		}
+	}
+	if p.InputPer1M == 0 && p.OutputPer1M == 0 {
+		return fmt.Errorf("invalid model price for %q", model)
+	}
+	return nil
+}
+
+// worstCaseCallCostUSD computes the pre-call USD reservation for one assignment.
+// When approval.json sets an explicit positive max_call_cost_usd lower than the
+// raw token_budget * max(input, output) ceiling (appropriate when prompt caching
+// dominates cumulative token counts), it reserves that per-call ceiling before
+// dispatch and reconciles upward post-call if actual measured spend exceeds it.
+func worstCaseCallCostUSD(price resumeModelPrice, tokenBudget int) float64 {
+	if tokenBudget <= 0 {
+		tokenBudget = ResumeMaxTotalTokens
+	}
+	maxRate := price.InputPer1M
+	if price.OutputPer1M > maxRate {
+		maxRate = price.OutputPer1M
+	}
+	rateCap := (float64(tokenBudget) / 1_000_000.0) * maxRate
+	if price.MaxCallCostUSD > 0 && price.MaxCallCostUSD < rateCap {
+		return price.MaxCallCostUSD
+	}
+	return rateCap
+}
+
+// actualCallCostUSD computes post-run USD cost from measured observation tokens,
+// billing cached reads at cache_read_per_1m_usd when configured (falling back
+// conservatively to input_per_1m_usd when omitted).
+func actualCallCostUSD(price resumeModelPrice, obs ResumeObservation) (float64, bool) {
+	if obs.TokensIn == nil || obs.TokensOut == nil || *obs.TokensIn < 0 || *obs.TokensOut < 0 {
+		return 0, false
+	}
+	totalIn := *obs.TokensIn
+	cacheRead := 0
+	if obs.CacheReadTokens != nil && *obs.CacheReadTokens > 0 {
+		cacheRead = *obs.CacheReadTokens
+		if cacheRead > totalIn {
+			cacheRead = totalIn
+		}
+	}
+	uncachedIn := totalIn - cacheRead
+	cacheRate := price.CacheReadPer1M
+	if cacheRate <= 0 {
+		cacheRate = price.InputPer1M
+	}
+	usd := (float64(uncachedIn)*price.InputPer1M +
+		float64(cacheRead)*cacheRate +
+		float64(*obs.TokensOut)*price.OutputPer1M) / 1_000_000.0
+	return usd, true
+}
 
 type privateAssignmentEntry struct {
 	CaseID               string   `json:"case_id"`

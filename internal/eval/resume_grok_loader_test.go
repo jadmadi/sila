@@ -253,14 +253,21 @@ wait`),
 		if err != nil {
 			t.Fatalf("parseGrokJSONOutput(jsonCap): %v", err)
 		}
-		if txt != "done" || !tok.Measured || tok.PromptTokens != 267089 || tok.CompletionTokens != 838 || tok.TotalTokens != 267927 || len(calls) != 0 {
+		if txt != "done" || !tok.Measured || tok.PromptTokens != 267089 || tok.CompletionTokens != 838 || tok.CacheReadTokens != 179712 || tok.TotalTokens != 267927 || len(calls) != 0 {
 			t.Fatalf("unexpected live JSON parse result: txt=%q tok=%+v calls=%+v", txt, tok, calls)
+		}
+
+		// Single-envelope response text must stay untrimmed.
+		untrimmed := `{"result":"  padded output\n","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}`
+		utxt, _, _, err := parseGrokJSONOutput([]byte(untrimmed))
+		if err != nil || utxt != "  padded output\n" {
+			t.Fatalf("expected untrimmed envelope text, got %q err=%v", utxt, err)
 		}
 
 		// CamelCase modelUsage without top-level usage or total_tokens.
 		muOnly := `{"result":"ok","modelUsage":{"grok-4.7":{"inputTokens":87377,"outputTokens":838,"cacheReadInputTokens":179712,"cacheCreationInputTokens":0,"modelCalls":3}}}`
 		_, tokMU, _, err := parseGrokJSONOutput([]byte(muOnly))
-		if err != nil || tokMU.TotalTokens != 267927 || tokMU.PromptTokens != 267089 || tokMU.CompletionTokens != 838 {
+		if err != nil || tokMU.TotalTokens != 267927 || tokMU.PromptTokens != 267089 || tokMU.CacheReadTokens != 179712 || tokMU.CompletionTokens != 838 {
 			t.Fatalf("camelCase modelUsage parse failed: tok=%+v err=%v", tokMU, err)
 		}
 
@@ -281,7 +288,7 @@ wait`),
 		if err != nil {
 			t.Fatalf("parseGrokJSONOutput(stream): %v", err)
 		}
-		if stxt != "hello world" || !stok.Measured || stok.TotalTokens != 271745 || stok.PromptTokens != 270797 || stok.CompletionTokens != 948 {
+		if stxt != "hello world" || !stok.Measured || stok.TotalTokens != 271745 || stok.PromptTokens != 270797 || stok.CacheReadTokens != 180224 || stok.CompletionTokens != 948 {
 			t.Fatalf("unexpected streaming parse result: txt=%q tok=%+v", stxt, stok)
 		}
 		if len(scalls) != 3 || scalls[0].Tool != "read_file" || scalls[1].Tool != "search_tool" || scalls[2].Tool != "use_tool" {
@@ -305,6 +312,71 @@ wait`),
 			t.Fatalf("expected error with retained tool call, got calls=%+v err=%v", rcalls, err)
 		}
 	})
+}
+
+func TestResumeCacheAwareCostAndReconciliation(t *testing.T) {
+	if ResumeMaxTotalTokens != 1_000_000 {
+		t.Fatalf("expected ResumeMaxTotalTokens=1000000, got %d", ResumeMaxTotalTokens)
+	}
+	price := resumeModelPrice{
+		InputPer1M:     2.0,
+		OutputPer1M:    6.0,
+		CacheReadPer1M: 0.2,
+		MaxCallCostUSD: 0.80,
+	}
+	if err := validateResumeModelPrice("grok-4.7", price); err != nil {
+		t.Fatalf("valid price rejected: %v", err)
+	}
+	for _, bad := range []resumeModelPrice{
+		{InputPer1M: -1, OutputPer1M: 6},
+		{InputPer1M: 2, OutputPer1M: 6, CacheReadPer1M: -0.1},
+		{InputPer1M: 2, OutputPer1M: 6, MaxCallCostUSD: -1},
+		{InputPer1M: 0, OutputPer1M: 0},
+	} {
+		if err := validateResumeModelPrice("grok-4.7", bad); err == nil {
+			t.Fatalf("expected invalid price %+v to be rejected", bad)
+		}
+	}
+	if got := worstCaseCallCostUSD(price, ResumeMaxTotalTokens); got != 0.80 {
+		t.Fatalf("expected MaxCallCostUSD cap 0.80, got %.4f", got)
+	}
+	noCap := resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0}
+	if got := worstCaseCallCostUSD(noCap, ResumeMaxTotalTokens); got != 6.0 {
+		t.Fatalf("expected uncapped 1M rate cap 6.0, got %.4f", got)
+	}
+
+	// Verify exact live probe #73 cost with cache_read_per_1m_usd:
+	// uncached_in=87377 * $2/1M + cache_read=179712 * $0.2/1M + out=838 * $6/1M = $0.2157244.
+	inTok, outTok, cacheRead := 267089, 838, 179712
+	obs := ResumeObservation{TokensIn: &inTok, TokensOut: &outTok, CacheReadTokens: &cacheRead}
+	actual, ok := actualCallCostUSD(price, obs)
+	if !ok || actual < 0.215 || actual > 0.216 {
+		t.Fatalf("unexpected cache-aware actual cost: ok=%v actual=%.6f", ok, actual)
+	}
+	// Post-run overspend reconciliation must persist actual spend and halt batch on cap exceedance.
+	cfg, app := newDriverFixtureEnv(t, 1.00, "2027-01-01T00:00:00Z")
+	app.ModelPrices["grok-4.7"] = resumeModelPrice{InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: 0.2, MaxCallCostUSD: 0.40}
+	if err := writePrivateJSON0600(filepath.Join(cfg.PrivateDir, "approval.json"), app); err != nil {
+		t.Fatal(err)
+	}
+	heavyRunner := &fakeResumeRunner{
+		fn: func(_ context.Context, req RunRequest) (*RunResult, error) {
+			return &RunResult{
+				CaseID: req.Case.ID, Harness: "fake-resume", Arm: req.Arm, Output: "done",
+				Tokens: TokenUsage{PromptTokens: 400000, CacheReadTokens: 0, CompletionTokens: 100000, TotalTokens: 500000, Measured: true}, // $0.80 + $0.60 = $1.40 > $1.00 cap
+			}, nil
+		},
+	}
+	_, reserved, err := runResumeDriverRunPhase(context.Background(), cfg, heavyRunner, []ResumeAssignment{
+		makeFixtureAssignment(t, "D", ""),
+		makeFixtureAssignment(t, "A", ""),
+	})
+	if err == nil || !strings.Contains(err.Error(), "spend cap exceeded after actual spend reconciliation") {
+		t.Fatalf("expected post-run overspend error, got err=%v reserved=%.4f", err, reserved)
+	}
+	if len(heavyRunner.requests) != 1 || reserved < 1.39 || reserved > 1.41 {
+		t.Fatalf("expected 1 dispatched run and persisted $1.40 spend, got calls=%d reserved=%.4f", len(heavyRunner.requests), reserved)
+	}
 }
 
 func TestResumeNoClaudeAndHarnessPolicy(t *testing.T) {
