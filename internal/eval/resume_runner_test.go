@@ -138,7 +138,7 @@ func makeFixtureAssignment(t *testing.T, arm, ledgerPath string) ResumeAssignmen
 		Order:                "DABC",
 		SnapshotSHA256:       sha256HexOfBytes(snap),
 		SnapshotContent:      snap,
-		Model:                "claude-sonnet-4-5-20250929",
+		Model:                "grok-4.7",
 		ModelVersion:         "2026-12-01",
 		PromptSHA256:         sha256HexOfBytes([]byte(prompt)),
 		PromptBody:           prompt,
@@ -278,7 +278,7 @@ func TestResumeIsolation(t *testing.T) {
 		if obs.Status != "ok" || obs.ProcessStatus != "completed" || obs.Adjudicated || obs.Accepted || obs.FirstCorrectMS != nil {
 			t.Fatalf("arm %s must keep process completion separate from blind adjudication: %+v", arm, obs)
 		}
-		if obs.Model != "claude-sonnet-4-5-20250929" || obs.ModelVersion != "2026-12-01" {
+		if obs.Model != "grok-4.7" || obs.ModelVersion != "2026-12-01" {
 			t.Fatalf("arm %s missing model/version: %+v", arm, obs)
 		}
 		if seenHomes[obs.IsolatedHome] || seenSessions[obs.SessionID] {

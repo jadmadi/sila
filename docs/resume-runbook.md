@@ -18,13 +18,13 @@ Place `approval.json` (mode `0600`) inside `SILA_RESUME_DIR`. Unknown fields and
   "expiry": "2027-01-15T00:00:00Z",
   "protocol_sha256": "<sha256 of docs/resume-protocol.md>",
   "manifest_sha256": "<sha256 of evals/resume-cases.json>",
-  "candidate_sha": "<git rev-parse HEAD>",
-  "allowed_providers": ["claude", "codex"],
+  "candidate_sha": "41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952",
+  "allowed_providers": ["grok-build", "antigravity", "opencode", "command-code"],
   "max_cost_usd": 25.0,
   "model_prices": {
-    "claude-sonnet-4-5-20250929": {
-      "input_per_1m_usd": 3.0,
-      "output_per_1m_usd": 15.0
+    "grok-4.7": {
+      "input_per_1m_usd": 2.0,
+      "output_per_1m_usd": 6.0
     }
   },
   "control_digests": {
@@ -34,6 +34,8 @@ Place `approval.json` (mode `0600`) inside `SILA_RESUME_DIR`. Unknown fields and
   }
 }
 ```
+
+Grok Build pricing above reflects official `docs.grok.com/developers/models` standard rates (`<= 200k` prompt tokens; well above the `32,000`-token per-run study cap). Headless invocation per `docs.grok.com/build/cli/headless-scripting` uses `grok --no-auto-update -p <PROMPT> -m grok-4.7 --output-format json --cwd <PATH> --always-approve --session-id <ID>` (confirm local `grok --version` before Phase 1). No fallback provider outside `allowed_providers` is permitted.
 
 ## 2. Isolated Credentials, Adapter Capability & Spend Boundary
 
@@ -66,7 +68,7 @@ Outputs written inside `SILA_RESUME_DIR` (all mode `0600`, never committed to Gi
 SILA_RESUME_LIVE=1 \
 SILA_RESUME_DIR="$HOME/.local/state/sila-resume-study" \
 SILA_RESUME_PHASE=score \
-SILA_RESUME_CANDIDATE_SHA="$(git rev-parse HEAD)" \
+SILA_RESUME_CANDIDATE_SHA="41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952" \
 GOTOOLCHAIN=auto go test -count=1 -v -run '^TestResumeDriverLive$' ./internal/eval
 ```
 

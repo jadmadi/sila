@@ -712,10 +712,10 @@ func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resum
 	app := resumeApproval{
 		Owner: "jadmadi", Expiry: expiry,
 		ProtocolSHA256: mustSHA(protocolPath), ManifestSHA256: mustSHA(manifestPath),
-		CandidateSHA: "30a7a0e19c2e64189a4ce0eb218c0aafe2b39a0c", AllowedProviders: []string{"fake-resume"},
+		CandidateSHA: "41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952", AllowedProviders: []string{"fake-resume"},
 		MaxCostUSD: maxCostUSD,
 		ModelPrices: map[string]resumeModelPrice{
-			"claude-sonnet-4-5-20250929": {InputPer1M: 3.0, OutputPer1M: 15.0},
+			"grok-4.7": {InputPer1M: 3.0, OutputPer1M: 15.0},
 		},
 		ControlDigests: resumeControlDigests{
 			SkillSHA256: mustSHA(skillPath), StartHookSHA256: mustSHA(startPath), EndHookSHA256: mustSHA(endPath),
