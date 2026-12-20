@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -101,7 +103,9 @@ func (g *GrokBuildRunner) IsAvailable() bool {
 func (g *GrokBuildRunner) EnforcesIsolation() bool { return true }
 
 // EnforcesTokenBudget reports true because Run requires measured token usage
-// from Grok JSON output and fails closed when usage is absent or over budget.
+// from Grok JSON output and fails closed when usage is absent or exceeds the
+// per-run budget (post-execution enforcement; mid-stream abort awaits live
+// streaming CLI verification in #74).
 func (g *GrokBuildRunner) EnforcesTokenBudget() bool { return true }
 
 // NewResumeHarnessRunner constructs a verified ResumeCapableRunner for the
@@ -117,9 +121,15 @@ func NewResumeHarnessRunner(provider, binPath string) (ResumeCapableRunner, erro
 			Harness:      GrokBuildHarness,
 			DefaultModel: DefaultGrokBuildModel,
 		}
-		if !r.IsAvailable() {
-			return nil, fmt.Errorf("grok-build executable %q is not available", r.getBin())
+		resolved, err := exec.LookPath(r.getBin())
+		if err != nil {
+			return nil, fmt.Errorf("grok-build executable %q is not available: %w", r.getBin(), err)
 		}
+		abs, err := filepath.Abs(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("resolve grok-build executable %q: %w", resolved, err)
+		}
+		r.BinPath = abs
 		return r, nil
 	case "antigravity", "opencode", "command-code":
 		return nil, fmt.Errorf("owner-approved harness %q does not yet have a verified headless JSON token-usage adapter; use %q for 576 live runs", provider, GrokBuildHarness)
@@ -243,6 +253,7 @@ func (g *GrokBuildRunner) Run(ctx context.Context, req RunRequest) (*RunResult, 
 		factory = exec.CommandContext
 	}
 	cmd := factory(ctx, g.getBin(), args...)
+	configureProcessGroup(cmd)
 	cmd.Env = childEnv
 	if strings.TrimSpace(req.WorkDir) != "" {
 		cmd.Dir = req.WorkDir
@@ -274,13 +285,13 @@ func (g *GrokBuildRunner) Run(ctx context.Context, req RunRequest) (*RunResult, 
 	}
 
 	outputText, tokens, toolCalls, parseErr := parseGrokJSONOutput(stdout.Bytes())
+	res.Output = outputText
+	res.Tokens = tokens
+	res.ToolCalls = toolCalls
 	if parseErr != nil {
 		res.Error = parseErr.Error()
 		return res, fmt.Errorf("grok-build unmeasurable output: %w", parseErr)
 	}
-	res.Output = outputText
-	res.Tokens = tokens
-	res.ToolCalls = toolCalls
 
 	if !tokens.Measured {
 		return res, errors.New("grok-build runner: token usage was not measured; failing closed")
@@ -320,6 +331,13 @@ type grokJSONEnvelope struct {
 	CostUSDTicks *int64                      `json:"costUsdTicks"`
 }
 
+func addNonNegIntChecked(a, b int) (int, bool) {
+	if a < 0 || b < 0 || a > math.MaxInt-b {
+		return 0, false
+	}
+	return a + b, true
+}
+
 func extractGrokUsage(u grokUsagePayload) (TokenUsage, bool) {
 	var inTok, outTok int
 	var haveIn, haveOut bool
@@ -336,7 +354,10 @@ func extractGrokUsage(u grokUsagePayload) (TokenUsage, bool) {
 	if !haveIn || !haveOut || inTok < 0 || outTok < 0 {
 		return TokenUsage{}, false
 	}
-	total := inTok + outTok
+	total, ok := addNonNegIntChecked(inTok, outTok)
+	if !ok {
+		return TokenUsage{}, false
+	}
 	if u.TotalTokens != nil {
 		if *u.TotalTokens < 0 || *u.TotalTokens != total {
 			return TokenUsage{}, false
@@ -367,32 +388,6 @@ func parseGrokJSONOutput(raw []byte) (string, TokenUsage, []ToolCallRecord, erro
 	if err := json.Unmarshal(trimmed, &env); err != nil {
 		return "", TokenUsage{}, nil, fmt.Errorf("invalid JSON stdout from grok-build: %w", err)
 	}
-	var tokens TokenUsage
-	var ok bool
-	if env.Usage != nil {
-		tokens, ok = extractGrokUsage(*env.Usage)
-	}
-	if !ok && len(env.ModelUsage) > 0 {
-		var agg TokenUsage
-		for _, mu := range env.ModelUsage {
-			part, partOK := extractGrokUsage(mu)
-			if !partOK {
-				return "", TokenUsage{}, nil, errors.New("incomplete modelUsage token counters in grok-build output")
-			}
-			agg.PromptTokens += part.PromptTokens
-			agg.CompletionTokens += part.CompletionTokens
-			agg.TotalTokens += part.TotalTokens
-			agg.EstimatedCost += part.EstimatedCost
-			agg.Measured = true
-		}
-		tokens, ok = agg, agg.Measured
-	}
-	if !ok {
-		return "", TokenUsage{}, nil, errors.New("missing measured token usage in grok-build JSON output")
-	}
-	if tokens.EstimatedCost == 0 && env.CostUSDTicks != nil && *env.CostUSDTicks >= 0 {
-		tokens.EstimatedCost = float64(*env.CostUSDTicks) / 1e10
-	}
 	text := env.Result
 	if text == "" {
 		text = env.Output
@@ -415,6 +410,38 @@ func parseGrokJSONOutput(raw []byte) (string, TokenUsage, []ToolCallRecord, erro
 			Turn:      tc.Turn,
 			Timestamp: tc.Timestamp,
 		})
+	}
+	var tokens TokenUsage
+	var ok bool
+	if env.Usage != nil {
+		tokens, ok = extractGrokUsage(*env.Usage)
+	}
+	if !ok && len(env.ModelUsage) > 0 {
+		var agg TokenUsage
+		for _, mu := range env.ModelUsage {
+			part, partOK := extractGrokUsage(mu)
+			if !partOK {
+				return text, TokenUsage{}, calls, errors.New("incomplete modelUsage token counters in grok-build output")
+			}
+			inSum, ok1 := addNonNegIntChecked(agg.PromptTokens, part.PromptTokens)
+			outSum, ok2 := addNonNegIntChecked(agg.CompletionTokens, part.CompletionTokens)
+			totSum, ok3 := addNonNegIntChecked(agg.TotalTokens, part.TotalTokens)
+			if !ok1 || !ok2 || !ok3 {
+				return text, TokenUsage{}, calls, errors.New("overflow aggregating modelUsage token counters in grok-build output")
+			}
+			agg.PromptTokens = inSum
+			agg.CompletionTokens = outSum
+			agg.TotalTokens = totSum
+			agg.EstimatedCost += part.EstimatedCost
+			agg.Measured = true
+		}
+		tokens, ok = agg, agg.Measured
+	}
+	if !ok {
+		return text, TokenUsage{}, calls, errors.New("missing measured token usage in grok-build JSON output")
+	}
+	if tokens.EstimatedCost == 0 && env.CostUSDTicks != nil && *env.CostUSDTicks >= 0 {
+		tokens.EstimatedCost = float64(*env.CostUSDTicks) / 1e10
 	}
 	return text, tokens, calls, nil
 }

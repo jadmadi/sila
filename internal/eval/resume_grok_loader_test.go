@@ -144,6 +144,8 @@ printf '%%s\n' '{"result":"ok","usage":{"prompt_tokens":120,"completion_tokens":
 			{"total_only_zero", `{"result":"done","usage":{"total_tokens":0}}`, true},
 			{"missing_output_counter", `{"result":"done","usage":{"input_tokens":10,"total_tokens":20}}`, true},
 			{"sum_mismatch", `{"result":"done","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":20}}`, true},
+			{"usage_overflow", `{"result":"done","usage":{"input_tokens":9223372036854775807,"output_tokens":1}}`, true},
+			{"model_usage_overflow", `{"result":"done","modelUsage":{"m1":{"input_tokens":9223372036854775807,"output_tokens":0},"m2":{"input_tokens":1,"output_tokens":0}}}`, true},
 			{"measured_zeroes_ok", `{"result":"done","usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0}}`, false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -158,6 +160,36 @@ printf '%%s\n' '{"result":"ok","usage":{"prompt_tokens":120,"completion_tokens":
 					t.Fatalf("expected measured zero ok for %s, got res=%+v err=%v", tc.name, res, err)
 				}
 			})
+		}
+	})
+
+	t.Run("retains_tool_calls_on_usage_validation_error", func(t *testing.T) {
+		r := &GrokBuildRunner{
+			BinPath: writeFakeGrokScript(t, `printf '%s\n' '{"result":"done","usage":{"input_tokens":10,"total_tokens":20},"tool_calls":[{"tool":"forbidden_sila_prime","turn":1}]}'`),
+		}
+		res, err := r.Run(context.Background(), req)
+		if err == nil {
+			t.Fatal("expected usage validation error")
+		}
+		if len(res.ToolCalls) != 1 || res.ToolCalls[0].Tool != "forbidden_sila_prime" {
+			t.Fatalf("expected tool calls retained on usage error, got %+v", res.ToolCalls)
+		}
+	})
+
+	t.Run("cancel_kills_same_group_descendant", func(t *testing.T) {
+		r := &GrokBuildRunner{
+			BinPath: writeFakeGrokScript(t, `sleep 10 &
+wait`),
+		}
+		cctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := r.Run(cctx, req)
+		if err == nil {
+			t.Fatal("expected context deadline error")
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("expected prompt cancellation via process group, took %v", elapsed)
 		}
 	})
 
@@ -206,10 +238,44 @@ func TestResumeNoClaudeAndHarnessPolicy(t *testing.T) {
 	if err := ValidateResumeHarnessAllowed("grok-build", "claude-sonnet-4-5-20250929"); err == nil {
 		t.Fatal("expected forbidden Claude model error")
 	}
-	fakeGrok := writeFakeGrokScript(t, "")
+	fakeGrok := writeFakeGrokScript(t, `printf '%s\n' '{"result":"ok","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}'`)
 	if _, err := NewResumeHarnessRunner("grok-build", fakeGrok); err != nil {
 		t.Fatalf("expected grok-build runner, got %v", err)
 	}
+	t.Run("relative_executable_resolves_abs", func(t *testing.T) {
+		origWD, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		binDir := filepath.Dir(fakeGrok)
+		if err := os.Chdir(binDir); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chdir(origWD) }()
+		relRunner, err := NewResumeHarnessRunner("grok-build", "./"+filepath.Base(fakeGrok))
+		if err != nil {
+			t.Fatalf("expected relative executable resolution to succeed, got %v", err)
+		}
+		gRel := relRunner.(*GrokBuildRunner)
+		if !filepath.IsAbs(gRel.BinPath) {
+			t.Fatalf("expected absolute BinPath, got %q", gRel.BinPath)
+		}
+		isoHome := t.TempDir()
+		if _, err := gRel.Run(context.Background(), RunRequest{
+			Case:    &Case{ID: "R01-C01", Prompt: PromptSpec{Body: "Hi"}},
+			WorkDir: t.TempDir(),
+			Arm:     "A",
+			Model:   DefaultGrokBuildModel,
+			ExtraEnv: map[string]string{
+				"HOME":               isoHome,
+				"SILA_TOKEN_BUDGET":  "100",
+				"SILA_DISABLE_CLOUD": "1",
+				"SILA_NO_NETWORK":    "1",
+			},
+		}); err != nil {
+			t.Fatalf("relative executable runner failed from separate WorkDir: %v", err)
+		}
+	})
 	if _, err := NewResumeHarnessRunner("grok-build", filepath.Join(t.TempDir(), "missing-grok")); err == nil || !strings.Contains(err.Error(), "not available") {
 		t.Fatalf("expected unavailable executable rejection, got %v", err)
 	}
