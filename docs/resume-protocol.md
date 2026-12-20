@@ -13,7 +13,8 @@ This protocol freezes eligibility, matched four-arm contrasts, interruption snap
   5. `C05`: `branch_divergence`
   6. `C06`: `superseded_decision`
 - **Frozen fields per case:** Base commit SHA, partial working-tree digest, interruption point (`first_reproduced_failing_test_before_fix`), approved source trace digest, target agent and frozen model version, prompt SHA-256, hidden offline grader SHA-256 (private from agents), first-correct-action predicate, forbidden repeated actions, and descriptive strata (`project_age_days`, `prior_sessions`, `superseded_decisions`).
-- **Frozen manifest:** [`evals/resume-cases.json`](../evals/resume-cases.json) (`sila/resume-study-manifest/v1`, candidate `30a7a0e19c2e64189a4ce0eb218c0aafe2b39a0c`).
+- **Target harness & model (refrozen `2026-12-20`):** All 30 matched cases target **Grok Build** (`target_agent: "grok-build"`, CLI binary `grok`, `target_model: "grok-4.7"`, verified from official `docs.grok.com/developers/models` and `docs.grok.com/build/cli/headless-scripting`; confirm local `grok --version` before Phase 1). Owner-approved harness keys: `grok-build`, `antigravity`, `opencode`, `command-code`. Other providers are excluded from this study path (no fallback target).
+- **Frozen manifest:** [`evals/resume-cases.json`](../evals/resume-cases.json) (`sila/resume-study-manifest/v1`, candidate `v1.2.6` at `41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952`).
 
 ## 2. Four Matched Arms (120 Assignments)
 
