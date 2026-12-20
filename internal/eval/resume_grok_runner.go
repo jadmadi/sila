@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -67,8 +68,8 @@ func ValidateResumeHarnessAllowed(harness, model string) error {
 }
 
 // GrokBuildRunner executes isolated, token-capped non-interactive prompts via
-// the Grok Build CLI (`grok --no-auto-update -p ... --output-format json`).
-// Flag names match docs.grok.com/build/cli/headless-scripting.
+// the Grok Build CLI (`grok --no-auto-update -p ... --output-format streaming-json`).
+// Flag names and event shapes match live grok 2.0.25 probes recorded on #73.
 type GrokBuildRunner struct {
 	BinPath      string
 	Harness      string
@@ -203,7 +204,7 @@ func (g *GrokBuildRunner) buildArgs(req RunRequest, model string) []string {
 		"--no-auto-update",
 		"-p", prompt,
 		"-m", model,
-		"--output-format", "json",
+		"--output-format", "streaming-json",
 		"--always-approve",
 	}
 	if strings.TrimSpace(req.WorkDir) != "" {
@@ -304,17 +305,24 @@ func (g *GrokBuildRunner) Run(ctx context.Context, req RunRequest) (*RunResult, 
 }
 
 type grokUsagePayload struct {
-	PromptTokens     *int     `json:"prompt_tokens"`
-	CompletionTokens *int     `json:"completion_tokens"`
-	InputTokens      *int     `json:"input_tokens"`
-	OutputTokens     *int     `json:"output_tokens"`
-	TotalTokens      *int     `json:"total_tokens"`
-	CostUSD          *float64 `json:"cost_usd"`
-	CostUSDTicks     *int64   `json:"costUsdTicks"`
+	PromptTokens                  *int     `json:"prompt_tokens"`
+	CompletionTokens              *int     `json:"completion_tokens"`
+	InputTokens                   *int     `json:"input_tokens"`
+	InputTokensCamel              *int     `json:"inputTokens"`
+	OutputTokens                  *int     `json:"output_tokens"`
+	OutputTokensCamel             *int     `json:"outputTokens"`
+	CacheReadInputTokens          *int     `json:"cache_read_input_tokens"`
+	CacheReadInputTokensCamel     *int     `json:"cacheReadInputTokens"`
+	CacheCreationInputTokens      *int     `json:"cache_creation_input_tokens"`
+	CacheCreationInputTokensCamel *int     `json:"cacheCreationInputTokens"`
+	TotalTokens                   *int     `json:"total_tokens"`
+	CostUSD                       *float64 `json:"cost_usd"`
+	CostUSDTicks                  *int64   `json:"costUsdTicks"`
 }
 
 type grokToolCallPayload struct {
 	Tool      string `json:"tool"`
+	ToolName  string `json:"toolName"`
 	Name      string `json:"name"`
 	Input     string `json:"input"`
 	Turn      int    `json:"turn"`
@@ -322,12 +330,31 @@ type grokToolCallPayload struct {
 }
 
 type grokJSONEnvelope struct {
+	Type         string                      `json:"type"`
 	Result       string                      `json:"result"`
 	Output       string                      `json:"output"`
 	Text         string                      `json:"text"`
 	Usage        *grokUsagePayload           `json:"usage"`
 	ModelUsage   map[string]grokUsagePayload `json:"modelUsage"`
 	ToolCalls    []grokToolCallPayload       `json:"tool_calls"`
+	CostUSDTicks *int64                      `json:"costUsdTicks"`
+}
+
+type grokStreamEvent struct {
+	Type         string                      `json:"type"`
+	Data         string                      `json:"data"`
+	Text         string                      `json:"text"`
+	Delta        string                      `json:"delta"`
+	Result       string                      `json:"result"`
+	Output       string                      `json:"output"`
+	ToolName     string                      `json:"toolName"`
+	Tool         string                      `json:"tool"`
+	Name         string                      `json:"name"`
+	Input        string                      `json:"input"`
+	Turn         int                         `json:"turn"`
+	Timestamp    string                      `json:"timestamp"`
+	Usage        *grokUsagePayload           `json:"usage"`
+	ModelUsage   map[string]grokUsagePayload `json:"modelUsage"`
 	CostUSDTicks *int64                      `json:"costUsdTicks"`
 }
 
@@ -338,23 +365,41 @@ func addNonNegIntChecked(a, b int) (int, bool) {
 	return a + b, true
 }
 
+func firstNonNilInt(vals ...*int) (int, bool) {
+	for _, v := range vals {
+		if v != nil {
+			return *v, true
+		}
+	}
+	return 0, false
+}
+
+func firstNonEmptyString(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 func extractGrokUsage(u grokUsagePayload) (TokenUsage, bool) {
-	var inTok, outTok int
-	var haveIn, haveOut bool
-	if u.PromptTokens != nil {
-		inTok, haveIn = *u.PromptTokens, true
-	} else if u.InputTokens != nil {
-		inTok, haveIn = *u.InputTokens, true
-	}
-	if u.CompletionTokens != nil {
-		outTok, haveOut = *u.CompletionTokens, true
-	} else if u.OutputTokens != nil {
-		outTok, haveOut = *u.OutputTokens, true
-	}
-	if !haveIn || !haveOut || inTok < 0 || outTok < 0 {
+	inTok, haveIn := firstNonNilInt(u.PromptTokens, u.InputTokens, u.InputTokensCamel)
+	outTok, haveOut := firstNonNilInt(u.CompletionTokens, u.OutputTokens, u.OutputTokensCamel)
+	cacheRead, _ := firstNonNilInt(u.CacheReadInputTokens, u.CacheReadInputTokensCamel)
+	cacheCreate, _ := firstNonNilInt(u.CacheCreationInputTokens, u.CacheCreationInputTokensCamel)
+	if !haveIn || !haveOut || inTok < 0 || outTok < 0 || cacheRead < 0 || cacheCreate < 0 {
 		return TokenUsage{}, false
 	}
-	total, ok := addNonNegIntChecked(inTok, outTok)
+	promptWithCache, ok := addNonNegIntChecked(inTok, cacheRead)
+	if !ok {
+		return TokenUsage{}, false
+	}
+	promptWithCache, ok = addNonNegIntChecked(promptWithCache, cacheCreate)
+	if !ok {
+		return TokenUsage{}, false
+	}
+	total, ok := addNonNegIntChecked(promptWithCache, outTok)
 	if !ok {
 		return TokenUsage{}, false
 	}
@@ -371,12 +416,138 @@ func extractGrokUsage(u grokUsagePayload) (TokenUsage, bool) {
 		cost = float64(*u.CostUSDTicks) / 1e10
 	}
 	return TokenUsage{
-		PromptTokens:     inTok,
+		PromptTokens:     promptWithCache,
 		CompletionTokens: outTok,
 		TotalTokens:      total,
 		EstimatedCost:    cost,
 		Measured:         true,
 	}, true
+}
+
+func resolveGrokUsage(usage *grokUsagePayload, modelUsage map[string]grokUsagePayload, costTicks *int64) (TokenUsage, error) {
+	if usage != nil {
+		tokens, ok := extractGrokUsage(*usage)
+		if !ok {
+			return TokenUsage{}, errors.New("invalid or incomplete usage token counters in grok-build output")
+		}
+		if tokens.EstimatedCost == 0 && costTicks != nil && *costTicks >= 0 {
+			tokens.EstimatedCost = float64(*costTicks) / 1e10
+		}
+		return tokens, nil
+	}
+	if len(modelUsage) > 0 {
+		var agg TokenUsage
+		for _, mu := range modelUsage {
+			part, partOK := extractGrokUsage(mu)
+			if !partOK {
+				return TokenUsage{}, errors.New("incomplete modelUsage token counters in grok-build output")
+			}
+			inSum, ok1 := addNonNegIntChecked(agg.PromptTokens, part.PromptTokens)
+			outSum, ok2 := addNonNegIntChecked(agg.CompletionTokens, part.CompletionTokens)
+			totSum, ok3 := addNonNegIntChecked(agg.TotalTokens, part.TotalTokens)
+			if !ok1 || !ok2 || !ok3 {
+				return TokenUsage{}, errors.New("overflow aggregating modelUsage token counters in grok-build output")
+			}
+			agg.PromptTokens = inSum
+			agg.CompletionTokens = outSum
+			agg.TotalTokens = totSum
+			agg.EstimatedCost += part.EstimatedCost
+			agg.Measured = true
+		}
+		if agg.Measured {
+			if agg.EstimatedCost == 0 && costTicks != nil && *costTicks >= 0 {
+				agg.EstimatedCost = float64(*costTicks) / 1e10
+			}
+			return agg, nil
+		}
+	}
+	return TokenUsage{}, errors.New("missing measured token usage in grok-build JSON output")
+}
+
+func isGrokStreamEventType(t string) bool {
+	switch t {
+	case "available_commands", "thought", "text", "tool_call", "tool_call_update", "usage", "end":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseGrokStreamingOutput(raw []byte) (string, TokenUsage, []ToolCallRecord, error) {
+	var textBuf strings.Builder
+	var calls []ToolCallRecord
+	var endText string
+	var endUsage, lastUsage *grokUsagePayload
+	var endModelUsage map[string]grokUsagePayload
+	var endCostTicks *int64
+
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	lineNo := 0
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		lineNo++
+		var ev grokStreamEvent
+		if err := json.Unmarshal(line, &ev); err != nil {
+			return textBuf.String(), TokenUsage{}, calls, fmt.Errorf("invalid streaming JSON line %d from grok-build: %w", lineNo, err)
+		}
+		switch ev.Type {
+		case "text":
+			chunk := ev.Data
+			if chunk == "" {
+				chunk = ev.Text
+			}
+			if chunk == "" {
+				chunk = ev.Delta
+			}
+			textBuf.WriteString(chunk)
+		case "tool_call":
+			if name := firstNonEmptyString(ev.ToolName, ev.Tool, ev.Name); name != "" {
+				calls = append(calls, ToolCallRecord{
+					Tool:      name,
+					Input:     ev.Input,
+					Turn:      ev.Turn,
+					Timestamp: ev.Timestamp,
+				})
+			}
+		case "usage":
+			if ev.Usage != nil {
+				u := *ev.Usage
+				lastUsage = &u
+			}
+		case "end":
+			if ev.Usage != nil {
+				u := *ev.Usage
+				endUsage = &u
+			}
+			if len(ev.ModelUsage) > 0 {
+				endModelUsage = ev.ModelUsage
+			}
+			if ev.CostUSDTicks != nil {
+				endCostTicks = ev.CostUSDTicks
+			}
+			endText = firstNonEmptyString(ev.Result, ev.Output, ev.Text)
+		}
+	}
+	text := textBuf.String()
+	if text == "" {
+		text = endText
+	}
+	if err := scanner.Err(); err != nil {
+		return text, TokenUsage{}, calls, fmt.Errorf("scan streaming JSON from grok-build: %w", err)
+	}
+	usage := endUsage
+	if usage == nil && len(endModelUsage) == 0 {
+		usage = lastUsage
+	}
+	tokens, err := resolveGrokUsage(usage, endModelUsage, endCostTicks)
+	if err != nil {
+		return text, TokenUsage{}, calls, err
+	}
+	return text, tokens, calls, nil
 }
 
 func parseGrokJSONOutput(raw []byte) (string, TokenUsage, []ToolCallRecord, error) {
@@ -385,63 +556,32 @@ func parseGrokJSONOutput(raw []byte) (string, TokenUsage, []ToolCallRecord, erro
 		return "", TokenUsage{}, nil, errors.New("empty stdout from grok-build")
 	}
 	var env grokJSONEnvelope
-	if err := json.Unmarshal(trimmed, &env); err != nil {
-		return "", TokenUsage{}, nil, fmt.Errorf("invalid JSON stdout from grok-build: %w", err)
-	}
-	text := env.Result
-	if text == "" {
-		text = env.Output
-	}
-	if text == "" {
-		text = env.Text
-	}
-	calls := make([]ToolCallRecord, 0, len(env.ToolCalls))
-	for _, tc := range env.ToolCalls {
-		name := strings.TrimSpace(tc.Tool)
-		if name == "" {
-			name = strings.TrimSpace(tc.Name)
+	if err := json.Unmarshal(trimmed, &env); err == nil {
+		if isGrokStreamEventType(env.Type) {
+			return parseGrokStreamingOutput(trimmed)
 		}
-		if name == "" {
-			continue
-		}
-		calls = append(calls, ToolCallRecord{
-			Tool:      name,
-			Input:     tc.Input,
-			Turn:      tc.Turn,
-			Timestamp: tc.Timestamp,
-		})
-	}
-	var tokens TokenUsage
-	var ok bool
-	if env.Usage != nil {
-		tokens, ok = extractGrokUsage(*env.Usage)
-	}
-	if !ok && len(env.ModelUsage) > 0 {
-		var agg TokenUsage
-		for _, mu := range env.ModelUsage {
-			part, partOK := extractGrokUsage(mu)
-			if !partOK {
-				return text, TokenUsage{}, calls, errors.New("incomplete modelUsage token counters in grok-build output")
+		text := firstNonEmptyString(env.Result, env.Output, env.Text)
+		calls := make([]ToolCallRecord, 0, len(env.ToolCalls))
+		for _, tc := range env.ToolCalls {
+			name := firstNonEmptyString(tc.ToolName, tc.Tool, tc.Name)
+			if name == "" {
+				continue
 			}
-			inSum, ok1 := addNonNegIntChecked(agg.PromptTokens, part.PromptTokens)
-			outSum, ok2 := addNonNegIntChecked(agg.CompletionTokens, part.CompletionTokens)
-			totSum, ok3 := addNonNegIntChecked(agg.TotalTokens, part.TotalTokens)
-			if !ok1 || !ok2 || !ok3 {
-				return text, TokenUsage{}, calls, errors.New("overflow aggregating modelUsage token counters in grok-build output")
-			}
-			agg.PromptTokens = inSum
-			agg.CompletionTokens = outSum
-			agg.TotalTokens = totSum
-			agg.EstimatedCost += part.EstimatedCost
-			agg.Measured = true
+			calls = append(calls, ToolCallRecord{
+				Tool:      name,
+				Input:     tc.Input,
+				Turn:      tc.Turn,
+				Timestamp: tc.Timestamp,
+			})
 		}
-		tokens, ok = agg, agg.Measured
+		tokens, err := resolveGrokUsage(env.Usage, env.ModelUsage, env.CostUSDTicks)
+		if err != nil {
+			return text, TokenUsage{}, calls, err
+		}
+		return text, tokens, calls, nil
 	}
-	if !ok {
-		return text, TokenUsage{}, calls, errors.New("missing measured token usage in grok-build JSON output")
+	if bytes.ContainsRune(trimmed, '\n') {
+		return parseGrokStreamingOutput(trimmed)
 	}
-	if tokens.EstimatedCost == 0 && env.CostUSDTicks != nil && *env.CostUSDTicks >= 0 {
-		tokens.EstimatedCost = float64(*env.CostUSDTicks) / 1e10
-	}
-	return text, tokens, calls, nil
+	return "", TokenUsage{}, nil, fmt.Errorf("invalid JSON stdout from grok-build")
 }
