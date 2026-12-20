@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -154,6 +155,26 @@ func settlementCostUSD(price resumeModelPrice, obs ResumeObservation, tokenBudge
 		return actual
 	}
 	return rateCeilingCallCostUSD(price, tokenBudget)
+}
+
+func sliceAssignmentsByMaxCases(assignments []ResumeAssignment, rawMax string) ([]ResumeAssignment, error) {
+	s := strings.TrimSpace(rawMax)
+	if s == "" {
+		return assignments, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return nil, fmt.Errorf("SILA_RESUME_MAX_CASES must be a positive integer, got %q", rawMax)
+	}
+	const armsPerCase = 4
+	if n > math.MaxInt/armsPerCase {
+		return nil, fmt.Errorf("SILA_RESUME_MAX_CASES=%d overflows assignment count", n)
+	}
+	want := n * armsPerCase
+	if want > len(assignments) {
+		return nil, fmt.Errorf("SILA_RESUME_MAX_CASES=%d (%d assignments) exceeds loaded %d assignments", n, want, len(assignments))
+	}
+	return assignments[:want], nil
 }
 
 type privateAssignmentEntry struct {
