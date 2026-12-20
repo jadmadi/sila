@@ -10,10 +10,10 @@
 
 | Artifact | SHA-256 |
 | :--- | :--- |
-| [`docs/resume-protocol.md`](resume-protocol.md) | `6cbcf5714be5ca2e80cac10110037ef2526193a290d3180f5eadafe4a580e98b` |
+| [`docs/resume-protocol.md`](resume-protocol.md) | `7f2140c699984d0da7769bfb1ee75d5abe328917d1e8db2b1ea3e5b0f6309ac9` |
 | [`docs/resume-rubric.md`](resume-rubric.md) | `ec224ba240e8cf67a6c6bf119df1de03a9e27eb1fb200231fa9d5205fab0126f` |
-| [`docs/resume-runbook.md`](resume-runbook.md) | `e4553b4ff04b972ef7e6c92f22260303d507efde7fd0a7f1cc093a1950733dfe` |
-| [`evals/resume-cases.json`](../evals/resume-cases.json) | `16ba9a590a8f36b2605989f43fcc28649a1f4df30c07752c17c1df2a7d3f21e6` |
+| [`docs/resume-runbook.md`](resume-runbook.md) | `741e955469c27e7f8957397b9d995d133b9bc8d95d1f1c42a6641d4af96100cc` |
+| [`evals/resume-cases.json`](../evals/resume-cases.json) | `51eb36b143a33934f7814820cdbf6257fe25ceb8ef2aec977cee0396d3419bd3` |
 | [`evals/resume-skill.md`](../evals/resume-skill.md) | `cbd31d02a6c985695f036581f57b94d4871dcb867619eb43b649bc9b66327430` |
 | [`evals/resume-start.sh`](../evals/resume-start.sh) | `f0ee93f35f495b9749681daeaf46885db2fb94153b12eae33341b212e12b6d7e` |
 | [`evals/resume-end.sh`](../evals/resume-end.sh) | `78128d69daad65b2ccf8f55d43ac23a92b0e1730cb9807e9d92be9bcf003fc03` |
