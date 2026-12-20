@@ -8,11 +8,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
+- `gates -> prime` cross-session feedback & real-binary head-to-head resume benchmark: surface failing `.sila/gate/last-run.log` receipts directly in `sila prime` (`last_gate` JSON field + markdown summary, zero noise when clean, symlink-safe) and add a 5-scenario real-binary benchmark comparing `sila` vs static `HANDOFF.md` (`internal/dream/gate_signal.go`, `internal/dream/prime.go`, `internal/eval/resume_head2head_test.go`).
 - 14-day outcome-gated resume sprint & evidence dossiers (`resume-focus-window`, `resume-switch-proof`, `resume-developer-pilot`, `resume-paired-trial`, `resume-investment-decision`): sprint tracker, scope charter, live 3-agent switch scorecard, frozen developer pilot consent/results guides, four-arm trial ledger, 15-component investment decision dossier (fail-closed `inconclusive` pending live gates), and SHA-256 integrity tests (`docs/resume-{sprint,window,switch-results,pilot-guide,pilot-results,trial,decision}.*`, `internal/eval/resume_evidence_docs_test.go`).
 
 ### Changed
 - Resume study manifest refreeze (`resume-paired-trial`): replace the 30 placeholder case digests in `evals/resume-cases.json` with the owner-approved private-corpus hashes and refresh the cascading SHA-256 pins in `docs/resume-trial.md`, `docs/resume-trial.json`, and `docs/resume-decision.json`.
 - Fast CI-driven releases & 2-core test hardening: validate annotated SemVer tags and `main` ancestry in `.github/workflows/release.yml` with idempotent `gh release create`, add `--tag-only` and `--skip-tests` -> `--no-tests` passthrough in `scripts/release.sh` / `build.sh`, and harden `TestCommitResolverPerformance` and `TestStressContendingForceTakeover` on 2-vCPU hosts.
+
+### Fixed
+- Fall back to BM25-ranked FTS5 OR matching in `SearchFactsFTS` when a multi-word strict AND query matches zero rows, preventing false `no_candidates` misses on natural multi-word `sila recall` queries while preserving project isolation (`internal/store/facts_query.go`).
 
 ## [1.2.6] - 2026-12-19
 

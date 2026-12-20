@@ -256,6 +256,7 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 			summary.ActiveHandoff = handoff
 		}
 	}
+	summary.LastGate = ReadLatestGateSignal(resolvedDir)
 
 	// Fetch top facts
 	facts, err := st.TopFactsForProject(projectSel, maxFacts)
@@ -412,6 +413,10 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 func prunePrimePayloadStep(summary *PrimeSummary, maxTokens, serializedTokens int) bool {
 	if summary.StaleHandoff != nil {
 		summary.StaleHandoff = nil
+		return true
+	}
+	if summary.LastGate != nil {
+		summary.LastGate = nil
 		return true
 	}
 	if summary.CodebaseMap != nil {
@@ -691,6 +696,9 @@ func FormatPrimeMarkdown(p *PrimeSummary) string {
 			branchPart = fmt.Sprintf(" on `%s`", h.Branch)
 		}
 		b.WriteString(fmt.Sprintf("_Stale handoff ignored_ ([STALE: %s]%s — run `sila prime --stale` to inspect).\n\n", reason, branchPart))
+	}
+	if gs := formatGateSignal(p.LastGate); gs != "" {
+		b.WriteString(gs)
 	}
 
 	if p.ActiveGoal != nil {
