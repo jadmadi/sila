@@ -7,14 +7,14 @@
   "go_version": "go1.27.5",
   "recorded_at": "2026-12-19",
   "verdict": "inconclusive",
-  "decision_rule": "Never promote synthetic checks, offline replays, or forecasts into a product verdict. Verdict remains inconclusive until live evidence from 583 (5 journeys), 577 (external developer pilot), and 576 (paired four-arm trial) is recorded and verified against frozen gates.",
+  "decision_rule": "Never promote synthetic checks, offline replays, or forecasts into a product verdict. Verdict remains inconclusive until live evidence from 583 (5 journeys), 577 (external developer pilot), and 576 (paired four-arm trial) is recorded and verified against frozen gates; 583 is now recorded as pass, while 577 and 576 remain incomplete.",
   "input_digests": {
-    "docs/resume-sprint.md": "027c20b4cb8df16fe44689c0467ca345a33ac96b25348993fb511349cec27470",
-    "docs/resume-window.md": "529341d5fffa48f34c70aad38d73c33f97cc0f175ebdbb4fa882d8a8b8faf013",
-    "docs/resume-switch.md": "ed87204add7c45a8430989e8cf130bfcfa869f73f8fa0816bb615837ce385350",
-    "evals/resume-switch.json": "7e39b9bc8af56fe811e626c27e85d4d8e69d89b2db0b08213ac914c59e8e9983",
-    "docs/resume-switch-results.json": "72a35d86ea54d9b6fb2f243324b5e38902113669daa2691b7ce4ec8c313178cd",
-    "docs/resume-switch-results.md": "00b67939ea48dfff26063b354756f1476acecb5df13ee101d66a106060936caa",
+    "docs/resume-sprint.md": "1775afae7f4def2f01d7bcd2fec7dcc4c60c7bf1381acb4917d3eb48e11b00bb",
+    "docs/resume-window.md": "2ecc5b5c63734a1b3193fae5e92e709a5f1a9e8a4e42540c8eda7fd26f39d07e",
+    "docs/resume-switch.md": "007d695b87aea1814c7500831bbef81b2d3f97365e53b916248bb45478a024ff",
+    "evals/resume-switch.json": "76dd8c7834d3a1832f96abb346a3c90a6efb97b7d785b2b69080ed0237c04b62",
+    "docs/resume-switch-results.json": "2d8d1773df7b24fb3d6781dee83648a52a379b4d5249dc61a7f9d392932cb0e0",
+    "docs/resume-switch-results.md": "73ed3c983a14678aa2c412f4ea2a1b43b825dac3cb4b08fc7ae9ebfd41f084d9",
     "docs/resume-latency.md": "f393deabc335ce5a7d077a742acdde0d47f2c564a9b2ae5b88fdf833c78610fc",
     "docs/resume-receipts.md": "f146d3d6ac8b94a873f24c9c4fd8b8793f39a0c441af1b8fb7fcfedee9b49340",
     "docs/resume-receipts.json": "558d0a8e7e379b2c5e4412fcd4cbaa415711cccd5f0c95e37ec0fc8afa4bf946",
@@ -28,8 +28,8 @@
     "evals/resume-end.sh": "78128d69daad65b2ccf8f55d43ac23a92b0e1730cb9807e9d92be9bcf003fc03",
     "docs/resume-trial.json": "9fda27cb22a11128bbee190d40f5c3100bb260d1c8aa8804c40880b22a13132f",
     "docs/resume-trial.md": "9bc06f14e7080774d9b676e67d0991597941dccce24e7e9f91fb3c93df893915",
-    "docs/resume-pilot-guide.md": "6b49ac90aea6d861931563e64306a0b7d23faab7c9deded0eac1e7bff564c43e",
-    "docs/resume-pilot-results.md": "5f3463b93b2aa50de37cfd651041a3e88be6632f07b6926544be2913e4827a0c",
+    "docs/resume-pilot-guide.md": "3b7d483242f21002b54c76a1ad0a9edba7091507fc1deba726a66a9c860fa4c9",
+    "docs/resume-pilot-results.md": "d69fe779afd0138b54bcedd494768306a65c8d120f0996737dd2e73196b46517",
     "docs/resume-components.md": "635d2e6af24a111887587c9beb595f8a11cbfbd216dbaf9d794dfb666ad1dc19",
     "evals/resume-components.json": "01cf3231f8969fe50de28e0865fd03eed68fe925489fa4b2b2308b1b68e81386",
     "docs/resume-component-results.md": "eae86e7c7cf20a00fc2e4fa28fbea4b33044f0a64a8362f0a8d48ea038228b5e"
@@ -42,12 +42,12 @@
       "note": "Signed by @jadmadi on 2026-12-19; 14-day outcome-gated window active through 2027-01-02 UTC exclusive (early-exit enabled)."
     },
     "583_live_switch_proof": {
-      "status": "incomplete",
+      "status": "complete",
       "artifact": "docs/resume-switch-results.json",
       "blocking": true,
-      "completed": 0,
+      "completed": 5,
       "required": 5,
-      "note": "0/5 live 3-agent journeys executed (Claude Code -> Codex -> OpenCode)."
+      "note": "5/5 live 3-agent journeys passed on v1.2.6 (Antigravity -> Codex -> OpenCode); 10/10 switches observed, 5/5 accepted diffs, 0 recaps."
     },
     "577_developer_pilot": {
       "status": "incomplete",
@@ -55,7 +55,7 @@
       "blocking": true,
       "completed": 0,
       "required": 10,
-      "note": "T-001 guide frozen; T-002 has 0/10 external developer starts and 0 Day-7 follow-ups."
+      "note": "T-001 guide signed off by @jadmadi on 2026-12-20 (outreach authorized); T-002 has 0/10 external developer starts and 0 Day-7 follow-ups."
     },
     "576_paired_trial": {
       "status": "inconclusive",
@@ -69,15 +69,15 @@
   "dimension_summaries": {
     "correctness": {
       "shipped_offline_evidence": "30/30 audited-view determinism, 0/540 cross-project leakage, +1.00 recall x outcome 2x2 interaction (docs/resume-component-results.md).",
-      "live_evidence": "unknown (0/5 live 3-agent journeys in 583; 0/30 blinded quartets in 576)."
+      "live_evidence": "583 passed 5/5 live 3-agent journeys (10/10 switches, 5/5 accepted diffs, 0 recaps); 576 remains unknown (0/30 blinded quartets)."
     },
     "latency": {
       "shipped_offline_evidence": "569 single-scan GoalSnapshot cut 600-goal CLI p95 from ~4.4s/8.4s to 493ms warm / 871ms fresh (docs/resume-latency.md); omitting goals on non-goal tasks saves ~10ms p50 and 1,272-1,273 bytes (docs/resume-component-results.md).",
-      "live_evidence": "unknown (awaiting live harness switch wall-clock measurements in 583 and 576)."
+      "live_evidence": "583 recorded per-hop timings across 10 live switches; 576 remains unknown."
     },
     "time_tokens_repeated_work": {
       "shipped_offline_evidence": "Not measurable offline without live coding agents.",
-      "live_evidence": "unknown (0/120 assignments in 576; 0/10 switches in 583)."
+      "live_evidence": "583 recorded 0 developer recaps and 0 repeated rejected approaches across 10 switches; 576 remains unknown (0/120 assignments)."
     },
     "retention": {
       "shipped_offline_evidence": "Not measurable offline.",
@@ -108,7 +108,7 @@
       "measured_benefit": "Project-scoped read-only transcript ingestion with monotone watermarks and turn outcome labels (0/540 leakage).",
       "cost": "Low local SQLite I/O; zero network.",
       "evidence_status": "exercised",
-      "evidence_limit": "Live multi-agent harness drift (Claude Code/Codex/OpenCode format changes) still requires 583 verification."
+      "evidence_limit": "Live Antigravity/Codex/OpenCode switch proof passed 5/5 journeys on v1.2.6 (583); external developer harness drift and retention remain unmeasured (577/576)."
     },
     {
       "id": "shared_store",
@@ -130,7 +130,7 @@
       "measured_benefit": "Excludes superseded and archived facts from prime and recall; omitting lineage leaked +1,025 superseded bytes in 580 replay.",
       "cost": "Sub-millisecond SQLite exclusion query.",
       "evidence_status": "exercised",
-      "evidence_limit": "End-to-end agent avoidance of superseded recommendations requires live 576/583 measurement."
+      "evidence_limit": "583 recorded 5/5 journeys on v1.2.6; blinded 576 avoidance and external developer 577 evidence remain unmeasured."
     },
     {
       "id": "recall",
@@ -152,7 +152,7 @@
       "measured_benefit": "Branch- and HEAD-anchored handoffs with stale suppression and optimistic revision checks prevent promoting expired next actions.",
       "cost": "Single git HEAD probe and bounded JSON/markdown section.",
       "evidence_status": "exercised",
-      "evidence_limit": "Live unprompted 'Continue.' switch accuracy across 3 harnesses is unmeasured until 583."
+      "evidence_limit": "Live 'Continue.' switch accuracy passed 5/5 journeys and 10/10 switches across Antigravity/Codex/OpenCode on v1.2.6 (583); external developer retention and blinded trial lift remain unmeasured (577/576)."
     },
     {
       "id": "rules_and_skills",
@@ -229,7 +229,7 @@
       "measured_benefit": "Default continuity profile exposes bounded core tools directly to MCP-capable harnesses with optimistic revision checks.",
       "cost": "Full 91-tool catalog adds maintenance surface if expanded further.",
       "evidence_status": "exercised",
-      "evidence_limit": "Freeze additional MCP tool categories until live 583/577/576 evidence lands."
+      "evidence_limit": "583 live switch proof passed 5/5 journeys on v1.2.6; keep additional MCP tool categories frozen until 577/576 land."
     },
     {
       "id": "conversational_aliases",
@@ -251,7 +251,7 @@
       "measured_benefit": "Deterministic harness install/connect/status wiring preserving foreign hooks across supported tools.",
       "cost": "Ongoing dialect tracking as upstream harnesses evolve.",
       "evidence_status": "exercised",
-      "evidence_limit": "Pause new harness adapters during sprint; focus on rock-solid Claude Code, Codex, and OpenCode parity for 583."
+      "evidence_limit": "Antigravity, Codex, and OpenCode parity passed 5/5 journeys on v1.2.6 (583); keep new harness adapters paused while 577/576 remain pending."
     },
     {
       "id": "cloud_bridge",
@@ -269,7 +269,7 @@
     "Historical goal-contract-pilot showed more structure hurt outcomes: 3/6 vs 5/6 accepted tasks, 3 vs 0 escaped defects, and 1.61x median time despite 83% median token use (rollout stopped).",
     "Component audit (579/580) confirmed the gates cross-session learning feedback edge is absent: .sila/gate/ receipts have zero readers in internal/dream/ or internal/store/.",
     "Live main currently reports 7/7 local goals stale after shared-file PRs, confirming governance receipt refresh overhead remains non-trivial without a separate reuse safety decision.",
-    "Zero live 3-agent switch journeys (583), zero external developer pilot sessions (577), and zero blinded paired four-arm runs (576) have been executed on v1.2.6."
+    "Live 583 3-agent switch proof now passes 5/5 journeys on v1.2.6, but zero external developer pilot sessions (577) and zero blinded paired four-arm runs (576) have been executed; retention and D vs C lift remain unproven."
   ],
   "governance": {
     "owner": "@jadmadi",
@@ -279,6 +279,6 @@
       "2027-01-02"
     ],
     "sprint_expires": "2027-01-02",
-    "next_action": "Execute 583 five live 3-agent journeys (Claude Code -> Codex -> OpenCode) on v1.2.6 and record outcomes in docs/resume-switch-results.json."
+    "next_action": "Close the remaining live gates: record 577 developer pilot starts and an approved 576 paired-trial slice or full run; 583 is recorded as pass in docs/resume-switch-results.json and awaits Day 3 review."
   }
 }

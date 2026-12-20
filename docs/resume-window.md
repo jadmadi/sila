@@ -27,7 +27,7 @@ and board items remain intact.)*
 1. **Single binary & shared local store:** Keep one `sila` binary (`CGO_ENABLED=0`),
    one local SQLite store (`sila.db`), and all existing CLI/MCP/alias surfaces
    intact. Do not fork a Lite product or mandate governance for memory-only use.
-2. **First milestone:** `583` (`Claude Code -> Codex -> OpenCode` across 5 real
+2. **First milestone:** `583` (`Antigravity -> Codex -> OpenCode` across 5 real
    journeys / 10 switches with zero developer recaps).
 3. **Evidence bar for proposed additions:** Any proposed new capability must
    name its producer, consumer, observed failure, and measurable outcome before
@@ -68,7 +68,7 @@ All 16 automated engineering tracks (`564`–`575`, `579`–`582`) shipped in
 | Seq | Track | Classification | Status |
 | :---: | :--- | :---: | :--- |
 | `563` | `resume-focus-window` | `prerequisite` | Active (signed `2026-12-19`; expires `2027-01-02` UTC) |
-| `583` | `resume-switch-proof` | `continuity` | First live milestone (`0/5` executed) |
+| `583` | `resume-switch-proof` | `continuity` | `pass` (`5/5` executed) |
 | `577` | `resume-developer-pilot` | `continuity` | Guide frozen (`T-001`); `0/10` starts (`T-002`) |
 | `576` | `resume-paired-trial` | `continuity` | Frozen runner ready; `0/120` live runs |
 | `578` | `resume-investment-decision` | `continuity` | Dossier initialized (`inconclusive` until live gates land) |

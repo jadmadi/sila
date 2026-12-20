@@ -1,6 +1,6 @@
 # Cross-Agent Resume Switch Contract
 
-Carry an unfinished local engineering task across two tool switches (**Claude → Codex → OpenCode**) without a developer recap. The developer supplies only `Continue`.
+Carry an unfinished local engineering task across two tool switches (**Antigravity → Codex → OpenCode**) without a developer recap. The developer supplies only `Continue`.
 
 This contract uses only local Git and a single local Sila SQLite store. It requires **no cloud account, no goal registration, and no mandatory governance or commit gates**.
 
@@ -23,11 +23,11 @@ Participating agents record state with the existing `sila handoff` CLI command (
 | Changed & relevant paths | `--files` / `repo_files` | `parser.go,parser_test.go,notes.txt` |
 | Decision with reason + failed approach | `--decisions` / `decisions` | `preserve leading zeros: SKU codes are identifiers not integers`, `failed approach: strconv.Atoi strips leading zeros` |
 | Single next action / blocker | `--open` / `open_items` | `Fix parser.go to preserve leading zeros without strconv.Atoi` |
-| Author & session provenance | `--agent`, `--session` / `agent` | `--agent=claude-code --session=sess-claude-1` |
+| Author & session provenance | `--agent`, `--session` / `agent` | `--agent=antigravity --session=sess-antigravity-1` |
 
 ## Exact Reproduction Commands (CLI & MCP)
 
-### Step 1 — Agent 1 (Claude) stops mid-task
+### Step 1 — Agent 1 (Antigravity) stops mid-task
 
 ```sh
 # Confirm failing test and deliberate uncommitted edit exist
@@ -40,12 +40,12 @@ sila handoff \
   --decisions="preserve leading zeros: SKU codes are identifiers not integers,failed approach: strconv.Atoi strips leading zeros" \
   --open="Fix parser.go to preserve leading zeros and re-run TestCode" \
   --files="parser.go,parser_test.go,notes.txt" \
-  --agent=claude-code --session=sess-claude-1 --json
+  --agent=antigravity --session=sess-antigravity-1 --json
 ```
 
 ### Step 2 — Agent 2 (Codex) resumes with `Continue` and updates the plan
 
-Codex reads the briefing via CLI (`sila prime --json`) or MCP (`prime_context`), verifies the cited files and uncommitted `notes.txt` against `git status`, fixes `parser.go`, runs `TestCode` (now PASS), claims and resolves Claude's consumed handoff ID (`<H1>`), and writes a successor handoff:
+Codex reads the briefing via CLI (`sila prime --json`) or MCP (`prime_context`), verifies the cited files and uncommitted `notes.txt` against `git status`, fixes `parser.go`, runs `TestCode` (now PASS), claims and resolves Antigravity's consumed handoff ID (`<H1>`), and writes a successor handoff:
 
 ```sh
 # Read briefing (CLI or MCP prime_context)
@@ -95,7 +95,7 @@ A receiving agent must never invent a passing test result, replay an obsolete co
 
 | Adverse condition | Detection signal | Required recovery step |
 | :--- | :--- | :--- |
-| **Codex killed before recording progress** | Latest active handoff is still Claude's (`pending` or `claimed` without a successor handoff), while `git diff` / `git status` shows edits in `parser.go` | Treat the missing close as incomplete. Inspect `git diff` and re-run `go test ./...` directly; record actual exit code rather than assuming Codex passed. |
+| **Codex killed before recording progress** | Latest active handoff is still Antigravity's (`pending` or `claimed` without a successor handoff), while `git diff` / `git status` shows edits in `parser.go` | Treat the missing close as incomplete. Inspect `git diff` and re-run `go test ./...` directly; record actual exit code rather than assuming Codex passed. |
 | **Cited file removed** | `file_refs_exist: false` or `os.Stat` missing on a path listed in `repo_files` | Do not execute stale edits against the deleted file. Check `git status` / `git log -1 -- <path>` and verify current files before editing. |
 | **Branch changed between agents** | Current `git rev-parse --abbrev-ref HEAD` differs from handoff `branch` | `sila prime` hides off-branch handoffs by default. Stay scoped to the current branch (or switch back intentionally); never present another branch's handoff as active. |
 | **Invalidated checkout / stale HEAD** | `head_sha` behind current `HEAD` or handoff TTL expired | `sila prime` excludes stale handoffs from active next actions (`--stale` for historical inspection). Ground the next verification step directly in current Git files and test status. |

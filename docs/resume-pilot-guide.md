@@ -1,21 +1,22 @@
 # Developer Progressive-Onboarding Pilot Guide (`577` T-001)
 
-- **Status:** `frozen_for_owner_review` *(no outreach or recruitment is authorized until signed off by the maintainer)*
+- **Status:** `signed_by_owner` *(signed off `2026-12-20` by `@jadmadi`; outreach and recruitment for `577` are authorized under the frozen rules below)*
 - **Candidate build:** `v1.2.6` (`41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952`, `go1.27.5`)
 - **Quickstart baseline:** `README.md` (`## Quickstart`)
 - **Results ledger:** `docs/resume-pilot-results.md` (`577` T-002)
 
 ## 1. Screening & Recruitment Policy
 
-- **Outreach gate:** Do not send invitations or contact any developer until the
-  maintainer explicitly approves recruitment.
+- **Outreach gate:** Cleared by maintainer sign-off (`@jadmadi`, `2026-12-20`);
+  outreach is authorized using the approved invitation and screening rules below.
 - **Eligibility:** Developers who already use **at least two AI coding agents
-  weekly** (for example Claude Code, Codex, OpenCode, Cursor, or Zed).
+  weekly** (for example Antigravity, Codex, OpenCode, Grok Build, Command Code,
+  Cursor, or Zed).
 - **Exclusions:** Sila maintainers and study authors are excluded.
 - **Target cohort:** 5–10 consenting developers (full protocol target: `10`,
   assigned anonymous IDs `P01..P10`).
 
-### Draft Invitation *(For Owner Review Only — Do Not Send Unapproved)*
+### Approved Invitation *(Signed Off `2026-12-20` by `@jadmadi`)*
 
 > I'm testing a local-first tool (`sila v1.2.6`) that lets you switch coding
 > agents mid-task without re-explaining your repo or dead ends. If you already
@@ -36,7 +37,7 @@
    - `participant_id` (`P01..P10`)
    - `install_ok` / `install_failure_reason` (recorded separately from task clock)
    - `first_explanation_sec` (`<= 300s` target) and `hint_count`
-   - `switching_direction` (e.g., `claude -> codex -> opencode`)
+   - `switching_direction` (e.g., `antigravity -> codex -> opencode`)
    - `two_switch_success` (`true`/`false`), `failure_category`, `optional_uptake`
    - `day7_voluntary_repeat` (`yes`/`no`/`missing`/`withdrawn`)
 3. **Zero surveillance:** No screen capture, no keystroke logging, no telemetry,

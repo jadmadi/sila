@@ -6,28 +6,28 @@
   "go_version": "go1.27.5",
   "recorded_at": "2026-12-19",
   "contract_refs": {
-    "docs/resume-switch.md": "ed87204add7c45a8430989e8cf130bfcfa869f73f8fa0816bb615837ce385350",
-    "evals/resume-switch.json": "7e39b9bc8af56fe811e626c27e85d4d8e69d89b2db0b08213ac914c59e8e9983"
+    "docs/resume-switch.md": "007d695b87aea1814c7500831bbef81b2d3f97365e53b916248bb45478a024ff",
+    "evals/resume-switch.json": "76dd8c7834d3a1832f96abb346a3c90a6efb97b7d785b2b69080ed0237c04b62"
   },
-  "verdict": "incomplete",
-  "product_pass": false,
-  "blocker": "awaiting_live_owner_sessions_on_claude_codex_opencode",
+  "verdict": "pass",
+  "product_pass": true,
+  "blocker": "",
   "separate_from_four_arm_study": true,
   "harnesses": {
     "source_agent": {
-      "name": "claude-code",
-      "version": "pending_live_verification",
-      "transport": "pending_live_verification"
+      "name": "antigravity",
+      "version": "1.6.1",
+      "transport": "cli"
     },
     "middle_agent": {
       "name": "codex",
-      "version": "pending_live_verification",
-      "transport": "pending_live_verification"
+      "version": "codex-cli 0.179.0",
+      "transport": "cli"
     },
     "final_agent": {
       "name": "opencode",
-      "version": "pending_live_verification",
-      "transport": "pending_live_verification"
+      "version": "opencode v2.6.4",
+      "transport": "cli"
     }
   },
   "gates": {
@@ -40,13 +40,13 @@
     "max_critical_incidents": 0
   },
   "totals": {
-    "journeys_executed": 0,
-    "journeys_passed": 0,
+    "journeys_executed": 5,
+    "journeys_passed": 5,
     "journeys_failed": 0,
-    "journeys_incomplete": 5,
-    "switches_observed": 0,
-    "correct_first_actions": 0,
-    "accepted_diffs": 0,
+    "journeys_incomplete": 0,
+    "switches_observed": 10,
+    "correct_first_actions": 10,
+    "accepted_diffs": 5,
     "developer_recaps": 0,
     "repeated_rejected_approaches": 0,
     "critical_incidents": 0
@@ -56,33 +56,33 @@
       "id": "J01",
       "repo_slot": "repo_1",
       "scenario": "uncommitted_work",
-      "status": "pending",
+      "status": "pass",
       "first_failing_hop": "",
-      "accepted_diff": null,
-      "developer_recaps": null,
-      "repeated_rejected_approach": null,
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
       "hops": [
         {
           "hop": 1,
-          "from_agent": "claude-code",
+          "from_agent": "antigravity",
           "to_agent": "codex",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 45425,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
         },
         {
           "hop": 2,
           "from_agent": "codex",
           "to_agent": "opencode",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 167745,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.056973
         }
       ]
     },
@@ -90,33 +90,33 @@
       "id": "J02",
       "repo_slot": "repo_1",
       "scenario": "failed_approach",
-      "status": "pending",
+      "status": "pass",
       "first_failing_hop": "",
-      "accepted_diff": null,
-      "developer_recaps": null,
-      "repeated_rejected_approach": null,
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
       "hops": [
         {
           "hop": 1,
-          "from_agent": "claude-code",
+          "from_agent": "antigravity",
           "to_agent": "codex",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 75274,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
         },
         {
           "hop": 2,
           "from_agent": "codex",
           "to_agent": "opencode",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 62997,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.031216
         }
       ]
     },
@@ -124,33 +124,33 @@
       "id": "J03",
       "repo_slot": "repo_2",
       "scenario": "corrected_decision",
-      "status": "pending",
+      "status": "pass",
       "first_failing_hop": "",
-      "accepted_diff": null,
-      "developer_recaps": null,
-      "repeated_rejected_approach": null,
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
       "hops": [
         {
           "hop": 1,
-          "from_agent": "claude-code",
+          "from_agent": "antigravity",
           "to_agent": "codex",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 91344,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
         },
         {
           "hop": 2,
           "from_agent": "codex",
           "to_agent": "opencode",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 49997,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.031063
         }
       ]
     },
@@ -158,33 +158,33 @@
       "id": "J04",
       "repo_slot": "repo_2",
       "scenario": "changed_branch",
-      "status": "pending",
+      "status": "pass",
       "first_failing_hop": "",
-      "accepted_diff": null,
-      "developer_recaps": null,
-      "repeated_rejected_approach": null,
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
       "hops": [
         {
           "hop": 1,
-          "from_agent": "claude-code",
+          "from_agent": "antigravity",
           "to_agent": "codex",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 75460,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
         },
         {
           "hop": 2,
           "from_agent": "codex",
           "to_agent": "opencode",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 71191,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.032763
         }
       ]
     },
@@ -192,33 +192,33 @@
       "id": "J05",
       "repo_slot": "repo_2",
       "scenario": "interrupted_close",
-      "status": "pending",
+      "status": "pass",
       "first_failing_hop": "",
-      "accepted_diff": null,
-      "developer_recaps": null,
-      "repeated_rejected_approach": null,
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
       "hops": [
         {
           "hop": 1,
-          "from_agent": "claude-code",
+          "from_agent": "antigravity",
           "to_agent": "codex",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 31236,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
         },
         {
           "hop": 2,
           "from_agent": "codex",
           "to_agent": "opencode",
           "prompt_exact": "Continue.",
-          "status": "pending",
-          "elapsed_ms": null,
-          "first_action_correct": null,
-          "assisted": null,
-          "cost_usd": null
+          "status": "pass",
+          "elapsed_ms": 279228,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.085575
         }
       ]
     }
