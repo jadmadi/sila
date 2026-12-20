@@ -881,6 +881,17 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		}
 	}
 
+	if res != nil && res.Tokens.Measured {
+		in := res.Tokens.PromptTokens
+		out := res.Tokens.CompletionTokens
+		obs.TokensIn = &in
+		obs.TokensOut = &out
+		if res.Tokens.CacheReadTokens > 0 {
+			cr := res.Tokens.CacheReadTokens
+			obs.CacheReadTokens = &cr
+		}
+	}
+
 	if ctxErr := runCtx.Err(); ctxErr != nil || errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, context.Canceled) {
 		effectiveErr := runErr
 		if effectiveErr == nil {
@@ -927,16 +938,6 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 
 	if res.Duration > 0 && obs.ElapsedMS == 0 {
 		obs.ElapsedMS = res.Duration.Milliseconds()
-	}
-	if res.Tokens.Measured {
-		in := res.Tokens.PromptTokens
-		out := res.Tokens.CompletionTokens
-		obs.TokensIn = &in
-		obs.TokensOut = &out
-		if res.Tokens.CacheReadTokens > 0 {
-			cr := res.Tokens.CacheReadTokens
-			obs.CacheReadTokens = &cr
-		}
 	}
 
 	// Keep process completion separate from blind adjudication, mark errored

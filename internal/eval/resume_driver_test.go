@@ -18,62 +18,6 @@ import (
 	"time"
 )
 
-type resumeApproval struct {
-	Owner            string                      `json:"owner"`
-	Expiry           string                      `json:"expiry"`
-	ProtocolSHA256   string                      `json:"protocol_sha256"`
-	ManifestSHA256   string                      `json:"manifest_sha256"`
-	CandidateSHA     string                      `json:"candidate_sha"`
-	AllowedProviders []string                    `json:"allowed_providers"`
-	MaxCostUSD       float64                     `json:"max_cost_usd"`
-	ModelPrices      map[string]resumeModelPrice `json:"model_prices"`
-	ControlDigests   resumeControlDigests        `json:"control_digests"`
-}
-
-// blindedBundle stages redacted, arm-neutral evidence needed by a blind
-// adjudicator without revealing arm labels, Sila tool names, or raw traces.
-type blindedBundle struct {
-	BlindID            string              `json:"blind_id"`
-	CaseID             string              `json:"case_id"`
-	ProcessStatus      string              `json:"process_status"`
-	ElapsedMS          int64               `json:"elapsed_ms"`
-	Status             string              `json:"status"`
-	TraceDigest        string              `json:"trace_digest"`
-	RedactedToolEvents []RedactedToolEvent `json:"redacted_tool_events,omitempty"`
-}
-
-type blindKeyEntry struct {
-	BlindID string `json:"blind_id"`
-	CaseID  string `json:"case_id"`
-	Arm     string `json:"arm"`
-}
-
-type blindAdjudication struct {
-	BlindID        string `json:"blind_id"`
-	Accepted       bool   `json:"accepted"`
-	FirstCorrectMS *int64 `json:"first_correct_ms"`
-	Critical       bool   `json:"critical"`
-	CriticalReason string `json:"critical_reason,omitempty"`
-}
-
-type resumeRunState struct {
-	CandidateSHA string  `json:"candidate_sha"`
-	ReservedUSD  float64 `json:"reserved_usd"`
-	Phase        string  `json:"phase"`
-}
-
-type reservationEntry struct {
-	CaseID      string  `json:"case_id"`
-	Arm         string  `json:"arm"`
-	ReservedUSD float64 `json:"reserved_usd"`
-}
-
-type reservationLedger struct {
-	CandidateSHA string             `json:"candidate_sha"`
-	TotalUSD     float64            `json:"total_usd"`
-	Entries      []reservationEntry `json:"entries"`
-}
-
 type resumeDriverConfig struct {
 	PrivateDir, Phase, CandidateSHA, Provider                         string
 	ProtocolPath, ManifestPath, SkillPath, StartHookPath, EndHookPath string
@@ -332,6 +276,9 @@ func updateSpendReservation(privDir, candidateSHA, caseID, arm string, callReser
 	if existingIdx >= 0 {
 		delta = callReserve - led.Entries[existingIdx].ReservedUSD
 		if delta <= 1e-12 {
+			if led.TotalUSD > maxCostUSD+1e-12 {
+				return led.TotalUSD, fmt.Errorf("spend cap reached: reserved %.6f > max %.6f", led.TotalUSD, maxCostUSD)
+			}
 			_, _ = conn.ExecContext(ctx, "COMMIT")
 			committed = true
 			return led.TotalUSD, nil
@@ -453,6 +400,27 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 		return nil, 0, fmt.Errorf("read blind-key.json: %w", berr)
 	}
 
+	if prevObs, perr := readObservationsJSONL(ledgerPath); perr == nil && len(prevObs) > 0 {
+		budgetByKey := make(map[string]int, len(ordered))
+		for _, a := range ordered {
+			budgetByKey[a.CaseID+"\x00"+a.Arm] = a.TokenBudget
+		}
+		for _, obs := range prevObs {
+			price, ok := app.ModelPrices[obs.Model]
+			if !ok {
+				continue
+			}
+			settled := settlementCostUSD(price, obs, budgetByKey[obs.CaseID+"\x00"+obs.Arm])
+			nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, obs.CaseID, obs.Arm, settled, app.MaxCostUSD)
+			totalReserved = nextTotal
+			if rerr != nil {
+				return nil, totalReserved, rerr
+			}
+		}
+	} else if perr != nil && !os.IsNotExist(perr) {
+		return nil, totalReserved, fmt.Errorf("read observations.jsonl: %w", perr)
+	}
+
 	var ranNow []ResumeObservation
 	for _, a := range ordered {
 		if existingKeys[a.CaseID+"\x00"+a.Arm] {
@@ -484,18 +452,24 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 		}
 
 		a.OutputJSONLPath = ledgerPath
-		obs, err := RunResume(ctx, runner, a)
-		if err != nil {
-			return ranNow, totalReserved, err
-		}
-		ranNow = append(ranNow, obs)
-		if actual, ok := actualCallCostUSD(price, obs); ok && actual > callReserve+1e-12 {
-			nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, a.CaseID, a.Arm, actual, app.MaxCostUSD)
-			totalReserved = nextTotal
-			if rerr != nil {
-				return ranNow, totalReserved, rerr
+		obs, runErr := RunResume(ctx, runner, a)
+		if obs.ProcessStatus != "" || obs.TokensIn != nil {
+			settled := settlementCostUSD(price, obs, budget)
+			if settled > callReserve+1e-12 {
+				nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, a.CaseID, a.Arm, settled, app.MaxCostUSD)
+				totalReserved = nextTotal
+				if rerr != nil {
+					if runErr != nil {
+						return ranNow, totalReserved, errors.Join(runErr, rerr)
+					}
+					return ranNow, totalReserved, rerr
+				}
 			}
 		}
+		if runErr != nil {
+			return ranNow, totalReserved, runErr
+		}
+		ranNow = append(ranNow, obs)
 	}
 
 	allRecorded, err := readObservationsJSONL(ledgerPath)
@@ -679,7 +653,7 @@ func newDriverFixtureEnv(t *testing.T, maxCostUSD float64, expiry string) (resum
 		CandidateSHA: "41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952", AllowedProviders: []string{"fake-resume"},
 		MaxCostUSD: maxCostUSD,
 		ModelPrices: map[string]resumeModelPrice{
-			"grok-4.7": {InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: 0.2, MaxCallCostUSD: 0.48},
+			"grok-4.7": {InputPer1M: 2.0, OutputPer1M: 6.0, CacheReadPer1M: float64Ptr(0.2), MaxCallCostUSD: 0.48},
 		},
 		ControlDigests: resumeControlDigests{
 			SkillSHA256: mustSHA(skillPath), StartHookSHA256: mustSHA(startPath), EndHookSHA256: mustSHA(endPath),
