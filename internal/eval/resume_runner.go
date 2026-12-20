@@ -125,7 +125,7 @@ type ResumeObservation struct {
 	TokensOut          *int                `json:"tokens_out"`
 	CacheReadTokens    *int                `json:"cache_read_tokens,omitempty"`
 	TokenBudget        int                 `json:"token_budget,omitempty"`
-	ProviderDispatched bool                `json:"provider_dispatched,omitempty"`
+	ProviderDispatched *bool               `json:"provider_dispatched,omitempty"`
 	Critical           bool                `json:"critical"`
 	CriticalReason     string              `json:"critical_reason,omitempty"`
 	Status             string              `json:"status"` // ok | unknown | rejected
@@ -742,23 +742,25 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 		"NO_PROXY":                 "*",
 	}
 
+	notDispatched := false
 	obs := ResumeObservation{
-		CaseID:            a.CaseID,
-		RepoID:            a.RepoID,
-		Category:          a.Category,
-		Arm:               a.Arm,
-		Order:             a.Order,
-		Model:             a.Model,
-		ModelVersion:      a.ModelVersion,
-		BinarySHA256:      a.SilaBinarySHA256,
-		SkillSHA256:       a.SkillSHA256,
-		StartHookSHA256:   a.StartHookSHA256,
-		EndHookSHA256:     a.EndHookSHA256,
-		SourceTraceSHA256: a.SourceTraceSHA256,
-		TokenBudget:       tokenBudget,
-		SessionID:         sessionID,
-		IsolatedHome:      isoHome,
-		SilaExposed:       a.Arm == "D",
+		CaseID:             a.CaseID,
+		RepoID:             a.RepoID,
+		Category:           a.Category,
+		Arm:                a.Arm,
+		Order:              a.Order,
+		Model:              a.Model,
+		ModelVersion:       a.ModelVersion,
+		BinarySHA256:       a.SilaBinarySHA256,
+		SkillSHA256:        a.SkillSHA256,
+		StartHookSHA256:    a.StartHookSHA256,
+		EndHookSHA256:      a.EndHookSHA256,
+		SourceTraceSHA256:  a.SourceTraceSHA256,
+		TokenBudget:        tokenBudget,
+		ProviderDispatched: &notDispatched,
+		SessionID:          sessionID,
+		IsolatedHome:       isoHome,
+		SilaExposed:        a.Arm == "D",
 	}
 
 	persistSetupTimeout := func(ctxErr error) (ResumeObservation, error) {
@@ -851,7 +853,8 @@ func RunResume(ctx context.Context, runner HarnessRunner, a ResumeAssignment) (R
 
 	// Once runner.Run is dispatched, never release the claim file.
 	keepClaim = true
-	obs.ProviderDispatched = true
+	dispatched := true
+	obs.ProviderDispatched = &dispatched
 	res, runErr := runner.Run(runCtx, req)
 	obs.ElapsedMS = time.Since(start).Milliseconds()
 

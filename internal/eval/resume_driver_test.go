@@ -406,7 +406,7 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 			budgetByKey[a.CaseID+"\x00"+a.Arm] = a.TokenBudget
 		}
 		for _, obs := range prevObs {
-			if !obs.ProviderDispatched && obs.TokensIn == nil {
+			if obs.ProviderDispatched != nil && !*obs.ProviderDispatched && obs.TokensIn == nil {
 				continue
 			}
 			price, ok := app.ModelPrices[obs.Model]
@@ -460,7 +460,7 @@ func runResumeDriverRunPhase(ctx context.Context, cfg resumeDriverConfig, runner
 
 		a.OutputJSONLPath = ledgerPath
 		obs, runErr := RunResume(ctx, runner, a)
-		if obs.ProviderDispatched || obs.TokensIn != nil {
+		if (obs.ProviderDispatched != nil && *obs.ProviderDispatched) || obs.TokensIn != nil {
 			settled := settlementCostUSD(price, obs, budget)
 			if settled > callReserve+1e-12 {
 				nextTotal, rerr := reconcileActualSpend(cfg.PrivateDir, app.CandidateSHA, a.CaseID, a.Arm, settled, app.MaxCostUSD)
