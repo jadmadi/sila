@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jadmadi/sila/internal/agents"
 	"github.com/jadmadi/sila/internal/config"
@@ -289,12 +290,13 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 		return
 	}
 
+	var pressureHeader string
 	if summary.Shrink != nil && (summary.Shrink.Pressure != store.PressureNormal || len(summary.Shrink.SectionsPruned) > 0 || (pressureStr != "" && strings.ToLower(pressureStr) != "auto")) {
 		prunedTokens := summary.Shrink.OriginalTokens - summary.Shrink.FinalTokens
 		if prunedTokens < 0 {
 			prunedTokens = 0
 		}
-		fmt.Fprintf(os.Stdout, "Pressure: %s (Original: %s, Pruned: %s -> %s)\n\n",
+		pressureHeader = fmt.Sprintf("Pressure: %s (Original: %s, Pruned: %s -> %s)\n\n",
 			summary.Shrink.Pressure,
 			formatTokenCount(summary.Shrink.OriginalTokens),
 			formatTokenCount(prunedTokens),
@@ -368,7 +370,70 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 		md += sb.String()
 	}
 
-	fmt.Fprint(os.Stdout, render.WrapAt(md, render.TerminalWidth()))
+	out := pressureHeader + render.WrapAt(md, render.TerminalWidth())
+	if maxTokens > 0 {
+		out = boundPrimeMarkdown(out, maxTokens)
+	}
+	fmt.Fprint(os.Stdout, out)
+}
+
+// boundPrimeMarkdown enforces an explicit --max-tokens ceiling on rendered
+// markdown output, preferring clean line boundaries, UTF-8 rune boundaries,
+// and preserving any concise Last Gate Failed warning that would otherwise be clipped.
+func boundPrimeMarkdown(out string, maxTokens int) string {
+	if maxTokens <= 0 || store.EstimateTokens(len(out)) <= maxTokens {
+		return out
+	}
+	suffix := "\n…\n"
+	gateWarning := extractGateWarningSnippet(out)
+	maxBytes := maxTokens * 4
+	if maxBytes <= len(suffix) {
+		return out[:0]
+	}
+	if gateWarning != "" && !strings.Contains(out[:min(len(out), maxBytes-len(suffix))], "**Last Gate Failed**") {
+		candidateSuffix := "\n…\n\n" + gateWarning + "\n"
+		if len(candidateSuffix)+32 < maxBytes {
+			suffix = candidateSuffix
+		}
+	}
+	cut := maxBytes - len(suffix)
+	if cut > len(out) {
+		cut = len(out)
+	}
+	for cut > 0 && !utf8.RuneStart(out[cut]) {
+		cut--
+	}
+	if nl := strings.LastIndexByte(out[:cut], '\n'); nl > cut/2 {
+		cut = nl
+	}
+	trimmed := strings.TrimRight(out[:cut], " \t\n") + suffix
+	for len(trimmed) > 0 && store.EstimateTokens(len(trimmed)) > maxTokens {
+		cut--
+		for cut > 0 && !utf8.RuneStart(out[cut]) {
+			cut--
+		}
+		if cut <= 0 {
+			return ""
+		}
+		trimmed = strings.TrimRight(out[:cut], " \t\n") + suffix
+	}
+	return trimmed
+}
+
+func extractGateWarningSnippet(out string) string {
+	idx := strings.Index(out, "**Last Gate Failed**")
+	if idx < 0 {
+		return ""
+	}
+	rest := out[idx:]
+	if end := strings.Index(rest, "\n\n"); end >= 0 {
+		rest = rest[:end]
+	}
+	lines := strings.Split(strings.TrimSpace(rest), "\n")
+	if len(lines) > 2 {
+		lines = lines[:2]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // stripPrimeContract removes the repeated nine-verb contract from the default

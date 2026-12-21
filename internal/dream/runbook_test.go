@@ -286,3 +286,41 @@ func TestDetectRunbook_PythonSubdirAudit(t *testing.T) {
 		t.Fatalf("Build command = %q, want python3 opencode-telemetry/telemetry.py", buildCmd)
 	}
 }
+
+func TestDetectRunbook_StripsInlineShellComments(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	agentsMD := "# AGENTS.md\n```bash\ngo test -race <touched-packages>   # or `sila gate` (scoped by default)\ngo build ./...  # compile binary\n```\n"
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(agentsMD), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rb := DetectRunbook(dir)
+	if rb == nil {
+		t.Fatal("expected runbook, got nil")
+	}
+	var testCmd, buildCmd string
+	for _, e := range rb.Entries {
+		switch e.Phase {
+		case "Test":
+			testCmd = e.Command
+		case "Build":
+			buildCmd = e.Command
+		}
+	}
+	if testCmd != "go test -race <touched-packages>" {
+		t.Fatalf("Test command = %q, want %q", testCmd, "go test -race <touched-packages>")
+	}
+	if buildCmd != "go build ./..." {
+		t.Fatalf("Build command = %q, want %q", buildCmd, "go build ./...")
+	}
+	if got := stripShellComment(`go test -coverprofile=coverage\ #1.out ./...`); got != `go test -coverprofile=coverage\ #1.out ./...` {
+		t.Fatalf("escaped space broken: got %q", got)
+	}
+	subCmd := `go test -ldflags="-X main.Version=$(cat "release #1.txt")" ./...`
+	if got := stripShellComment(subCmd); got != subCmd {
+		t.Fatalf("command substitution broken: got %q", got)
+	}
+}
