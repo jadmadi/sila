@@ -19,7 +19,14 @@ import (
 	"github.com/mattn/go-isatty"
 )
 
-const DefaultR2BaseURL = "https://sila.jadmadi.net/sila"
+const (
+	// DefaultGitHubReleasesURL is the canonical public GitHub Releases endpoint
+	// published by .github/workflows/release.yml.
+	DefaultGitHubReleasesURL = "https://github.com/jadmadi/sila/releases"
+	// DefaultR2BaseURL is retained for backwards compatibility with callers or
+	// custom mirrors configured via SILA_URL_BASE.
+	DefaultR2BaseURL = "https://sila.jadmadi.net/sila"
+)
 
 type ReleaseInfo struct {
 	Version   string   `json:"version"`
@@ -75,10 +82,14 @@ func resolveBaseURL(override string) string {
 	if override != "" {
 		return strings.TrimRight(override, "/")
 	}
-	if env := os.Getenv("SILA_URL_BASE"); env != "" {
+	if env := strings.TrimSpace(os.Getenv("SILA_URL_BASE")); env != "" {
 		return strings.TrimRight(env, "/")
 	}
-	return DefaultR2BaseURL
+	return DefaultGitHubReleasesURL
+}
+
+func isGitHubReleasesBase(baseURL string) bool {
+	return strings.HasSuffix(strings.TrimRight(baseURL, "/"), "/releases")
 }
 
 func checksumForAsset(manifest, asset string) (string, error) {
@@ -135,6 +146,7 @@ func verifiedDownload(client *http.Client, binaryURL, checksumURL, asset string,
 
 type releaseMetadata struct {
 	Version              string `json:"version"`
+	Commit               string `json:"commit"`
 	MCPContractVersion   int    `json:"mcp_contract_version"`
 	MCPContractSHA256    string `json:"mcp_contract_sha256"`
 	SchemaVersion        int    `json:"schema_version"`
@@ -154,9 +166,13 @@ func validateReleaseMetadata(metadata releaseMetadata, expectedVersion string) e
 	return nil
 }
 
-// FetchLatestRelease queries the Cloudflare R2 distribution bucket for release metadata.
+// FetchLatestRelease queries GitHub Releases (default) or a custom SILA_URL_BASE
+// distribution mirror for the latest published release metadata.
 func FetchLatestRelease(baseURL string) (ReleaseInfo, error) {
 	baseURL = resolveBaseURL(baseURL)
+	if isGitHubReleasesBase(baseURL) {
+		return fetchLatestGitHubRelease(baseURL)
+	}
 	url := baseURL + "/latest/version.json"
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -184,6 +200,71 @@ func FetchLatestRelease(baseURL string) (ReleaseInfo, error) {
 		return ReleaseInfo{}, fmt.Errorf("decode release manifest: %w", err)
 	}
 	return info, nil
+}
+
+// fetchLatestGitHubRelease resolves one pinned release tag via the /releases/latest
+// redirect (avoiding GitHub REST API rate limits) and validates release-metadata.json
+// from that exact tag before returning.
+func fetchLatestGitHubRelease(baseURL string) (ReleaseInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	latestURL := baseURL + "/latest"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
+	req.Header.Set("User-Agent", "sila-update/"+Version)
+
+	noRedirect := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := noRedirect.Do(req)
+	if err != nil {
+		return ReleaseInfo{}, fmt.Errorf("resolve latest release %s: %w", latestURL, err)
+	}
+	resp.Body.Close()
+
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return ReleaseInfo{}, fmt.Errorf("resolve latest release %s: expected redirect, got status %s", latestURL, resp.Status)
+	}
+	_, tagPart, ok := strings.Cut(loc, "/tag/")
+	if !ok {
+		return ReleaseInfo{}, fmt.Errorf("resolve latest release: redirect %q has no /tag/ segment", loc)
+	}
+	tag := strings.TrimRight(strings.SplitN(tagPart, "?", 2)[0], "/")
+	if !IsRelease(tag) {
+		return ReleaseInfo{}, fmt.Errorf("resolved release tag %q is not a valid SemVer release", tag)
+	}
+
+	metaURL := fmt.Sprintf("%s/download/%s/release-metadata.json", baseURL, tag)
+	metaReq, err := http.NewRequestWithContext(ctx, http.MethodGet, metaURL, nil)
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
+	metaReq.Header.Set("User-Agent", "sila-update/"+Version)
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	metaResp, err := client.Do(metaReq)
+	if err != nil {
+		return ReleaseInfo{}, fmt.Errorf("fetch release metadata %s: %w", metaURL, err)
+	}
+	defer metaResp.Body.Close()
+	if metaResp.StatusCode != http.StatusOK {
+		return ReleaseInfo{}, fmt.Errorf("release metadata server returned status %s", metaResp.Status)
+	}
+	var meta releaseMetadata
+	if err := json.NewDecoder(io.LimitReader(metaResp.Body, 1024*1024)).Decode(&meta); err != nil {
+		return ReleaseInfo{}, fmt.Errorf("decode release metadata: %w", err)
+	}
+	if err := validateReleaseMetadata(meta, tag); err != nil {
+		return ReleaseInfo{}, err
+	}
+	return ReleaseInfo{Version: tag, Commit: meta.Commit}, nil
 }
 
 // RunBackgroundUpdateCheck queries the latest release in the background and memoizes the result.
@@ -322,6 +403,7 @@ func RunUpgrade(ui render.UI, opts UpdateOptions) error {
 		isUpToDate = true
 	}
 
+	upToDateMsg := formatUpToDateMessage(current, latest)
 	if opts.CheckOnly {
 		if opts.JSON {
 			emitJSON(map[string]any{
@@ -334,7 +416,7 @@ func RunUpgrade(ui render.UI, opts UpdateOptions) error {
 			return nil
 		}
 		if isUpToDate {
-			fmt.Fprintf(os.Stdout, "  ✔ already up to date — %s\n", latest)
+			fmt.Fprintf(os.Stdout, "  ✔ %s\n", upToDateMsg)
 		} else {
 			fmt.Fprintf(os.Stdout, "  update available: %s → %s. Run 'sila upgrade' to update.\n", current, latest)
 		}
@@ -347,11 +429,11 @@ func RunUpgrade(ui render.UI, opts UpdateOptions) error {
 				"current_version": current,
 				"latest_version":  latest,
 				"updated":         false,
-				"message":         "already up to date",
+				"message":         upToDateMsg,
 			})
 			return nil
 		}
-		fmt.Fprintf(os.Stdout, "  ✔ already up to date — %s\n", latest)
+		fmt.Fprintf(os.Stdout, "  ✔ %s\n", upToDateMsg)
 		_ = SaveUpdateCache(UpdateCache{CheckedAt: time.Now().UTC(), LatestVersion: latest})
 		return nil
 	}
@@ -400,8 +482,7 @@ func RunUpgrade(ui render.UI, opts UpdateOptions) error {
 
 	fmt.Fprintf(os.Stdout, "  downloading %s...\n", assetName)
 
-	downloadURL := fmt.Sprintf("%s/latest/%s", baseURL, assetName)
-	checksumURL := fmt.Sprintf("%s/latest/checksums.txt", baseURL)
+	downloadURL, checksumURL := resolveAssetURLs(baseURL, latest, assetName)
 
 	client := &http.Client{Timeout: 60 * time.Second}
 
@@ -481,6 +562,25 @@ func copyFile(src, dst string) error {
 	defer out.Close()
 	_, err = io.Copy(out, in)
 	return err
+}
+
+func formatUpToDateMessage(current, latest string) string {
+	if current != "" && latest != "" && SemverCompare(current, latest) > 0 {
+		return fmt.Sprintf("already ahead of latest published release — %s (remote latest: %s)", current, latest)
+	}
+	if current != "" {
+		return fmt.Sprintf("already up to date — %s", current)
+	}
+	return fmt.Sprintf("already up to date — %s", latest)
+}
+
+func resolveAssetURLs(baseURL, tag, assetName string) (downloadURL, checksumURL string) {
+	if isGitHubReleasesBase(baseURL) {
+		return fmt.Sprintf("%s/download/%s/%s", baseURL, tag, assetName),
+			fmt.Sprintf("%s/download/%s/checksums.txt", baseURL, tag)
+	}
+	return fmt.Sprintf("%s/latest/%s", baseURL, assetName),
+		fmt.Sprintf("%s/latest/checksums.txt", baseURL)
 }
 
 func emitJSON(v any) {

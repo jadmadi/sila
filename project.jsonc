@@ -1,11 +1,11 @@
 {
   "$schema": "https://jadmadi.net/schemas/project.schema.json",
   // Timestamp of the last metadata revision (Format: YY-MM-DD-HH-MM)
-  "lastEdit": "26-12-21-06-14",
+  "lastEdit": "26-12-21-07-28",
   "id": "sila",
   "title": "Sila (صِلَة)",
   "tagline": "Switch AI coding agents without losing your work",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "summary": "A single Pure-Go binary that unifies the session stores of 13 AI coding harnesses into one local SQLite knowledge store, grounds claims against repository files, and exposes continuity through a CLI and a focused 10-tool default MCP server.",
   "description": "Sila is a local-first continuity engine for AI coding agents. It reads the session stores of T3 Code, Claude Code, Codex, OpenCode, MiMoCode, Devin, Command Code, Codewhale, Antigravity, ZCode, Muse, Zed, and Git into one SQLite WAL + FTS5 store; grounds claims against the files they cite; and serves handoffs, recall, and optional goals, gates, and project skills through a focused 10-tool default MCP profile (91 full) and a dual-syntax CLI. No cloud account, telemetry, or CGO.",
   "status": "stable",
@@ -64,7 +64,7 @@
   "faq": [
     {
       "question": "How do I install Sila?",
-      "answer": "On Linux or macOS run `curl -fsSL https://raw.githubusercontent.com/jadmadi/sila/main/install.sh | sh`. On Windows PowerShell run `irm https://raw.githubusercontent.com/jadmadi/sila/main/install.ps1 | iex`. You can also use `go install github.com/jadmadi/sila/cmd/sila@v0.18.0` or build from source with `./build.sh`."
+      "answer": "On Linux or macOS run `curl -fsSL https://raw.githubusercontent.com/jadmadi/sila/main/install.sh | sh`. On Windows PowerShell run `irm https://raw.githubusercontent.com/jadmadi/sila/main/install.ps1 | iex`. You can also use `go install github.com/jadmadi/sila/cmd/sila@v1.2.8` or build from source with `./build.sh`."
     },
     {
       "question": "Which AI tools does Sila support?",

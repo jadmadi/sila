@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.8] - 2026-12-21
+
+### Fixed
+- Switch `sila upgrade` default from stale R2 mirror to GitHub Releases (`github.com/jadmadi/sila/releases`) with pinned tag metadata/checksum verification, fix ahead-of-latest output, and make `install.sh` POSIX `sh`-compatible + binary-first (`internal/version/update.go`, `install.sh`).
+
 ## [1.2.7] - 2026-12-21
 
 ### Added
