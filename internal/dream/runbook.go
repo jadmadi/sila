@@ -375,12 +375,18 @@ func negatedConnector(connector string) bool {
 }
 
 // stripShellComment trims a leading/trailing unquoted shell comment (# ...).
+// Commands containing command substitutions ($(...)) are preserved intact to
+// avoid mis-parsing nested quotation contexts.
 func stripShellComment(cmd string) string {
 	cmd = strings.TrimSpace(cmd)
 	if cmd == "" || strings.HasPrefix(cmd, "#") {
 		return ""
 	}
+	if strings.Contains(cmd, "$(") {
+		return cmd
+	}
 	var quote byte
+	inWord := false
 	for i := 0; i < len(cmd); i++ {
 		ch := cmd[i]
 		if quote != 0 {
@@ -393,13 +399,24 @@ func stripShellComment(cmd string) string {
 			}
 			continue
 		}
+		if ch == '\\' && i+1 < len(cmd) {
+			inWord = true
+			i++
+			continue
+		}
 		if ch == '\'' || ch == '"' {
+			inWord = true
 			quote = ch
 			continue
 		}
-		if ch == '#' && i > 0 && (cmd[i-1] == ' ' || cmd[i-1] == '\t') {
+		if ch == ' ' || ch == '\t' {
+			inWord = false
+			continue
+		}
+		if ch == '#' && !inWord {
 			return strings.TrimSpace(cmd[:i])
 		}
+		inWord = true
 	}
 	return cmd
 }

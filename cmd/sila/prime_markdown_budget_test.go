@@ -34,4 +34,13 @@ func TestBoundPrimeMarkdownEnforcesTokenCeiling(t *testing.T) {
 	if unchanged := boundPrimeMarkdown(short, 600); unchanged != short {
 		t.Fatalf("short output should not be modified, got %q", unchanged)
 	}
+
+	withGate := raw + "\n**Last Gate Failed** (tier: pre-commit, exit: 1):\n• `tests`: TestAuth failed\n\n**Disk Grounding**: 0/0\n"
+	boundedGate := boundPrimeMarkdown(withGate, 400)
+	if got := store.EstimateTokens(len(boundedGate)); got > 400 {
+		t.Fatalf("bounded gate output exceeded 400 tokens: got %d", got)
+	}
+	if !strings.Contains(boundedGate, "**Last Gate Failed**") || !strings.Contains(boundedGate, "TestAuth failed") {
+		t.Fatalf("expected failed-gate warning to survive tight budget truncation, got:\n%s", boundedGate)
+	}
 }

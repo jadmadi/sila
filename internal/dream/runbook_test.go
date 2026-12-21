@@ -316,4 +316,11 @@ func TestDetectRunbook_StripsInlineShellComments(t *testing.T) {
 	if buildCmd != "go build ./..." {
 		t.Fatalf("Build command = %q, want %q", buildCmd, "go build ./...")
 	}
+	if got := stripShellComment(`go test -coverprofile=coverage\ #1.out ./...`); got != `go test -coverprofile=coverage\ #1.out ./...` {
+		t.Fatalf("escaped space broken: got %q", got)
+	}
+	subCmd := `go test -ldflags="-X main.Version=$(cat "release #1.txt")" ./...`
+	if got := stripShellComment(subCmd); got != subCmd {
+		t.Fatalf("command substitution broken: got %q", got)
+	}
 }

@@ -378,15 +378,23 @@ func runPrimeWithOptions(ui render.UI, dbPath, project string, jsonOut, toonOut 
 }
 
 // boundPrimeMarkdown enforces an explicit --max-tokens ceiling on rendered
-// markdown output, preferring clean line boundaries and UTF-8 rune boundaries.
+// markdown output, preferring clean line boundaries, UTF-8 rune boundaries,
+// and preserving any concise Last Gate Failed warning that would otherwise be clipped.
 func boundPrimeMarkdown(out string, maxTokens int) string {
 	if maxTokens <= 0 || store.EstimateTokens(len(out)) <= maxTokens {
 		return out
 	}
-	const suffix = "\n…\n"
+	suffix := "\n…\n"
+	gateWarning := extractGateWarningSnippet(out)
 	maxBytes := maxTokens * 4
 	if maxBytes <= len(suffix) {
 		return out[:0]
+	}
+	if gateWarning != "" && !strings.Contains(out[:min(len(out), maxBytes-len(suffix))], "**Last Gate Failed**") {
+		candidateSuffix := "\n…\n\n" + gateWarning + "\n"
+		if len(candidateSuffix)+32 < maxBytes {
+			suffix = candidateSuffix
+		}
 	}
 	cut := maxBytes - len(suffix)
 	if cut > len(out) {
@@ -410,6 +418,22 @@ func boundPrimeMarkdown(out string, maxTokens int) string {
 		trimmed = strings.TrimRight(out[:cut], " \t\n") + suffix
 	}
 	return trimmed
+}
+
+func extractGateWarningSnippet(out string) string {
+	idx := strings.Index(out, "**Last Gate Failed**")
+	if idx < 0 {
+		return ""
+	}
+	rest := out[idx:]
+	if end := strings.Index(rest, "\n\n"); end >= 0 {
+		rest = rest[:end]
+	}
+	lines := strings.Split(strings.TrimSpace(rest), "\n")
+	if len(lines) > 2 {
+		lines = lines[:2]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // stripPrimeContract removes the repeated nine-verb contract from the default
