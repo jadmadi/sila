@@ -183,12 +183,19 @@ func renderGateCompact(ui render.UI, checks []gateCheck, verdict gateVerdict, re
 // .sila/gate, copies the newest file to last-run.log, and keeps five runs.
 // Failures print one line and never change the exit code.
 func writeGateRunReceipt(cwd string, checks []gateCheck, verdict gateVerdict) string {
+	return writeGateRunReceiptWithTier(cwd, "pre-commit", checks, verdict)
+}
+
+func writeGateRunReceiptWithTier(cwd, tier string, checks []gateCheck, verdict gateVerdict) string {
+	if strings.TrimSpace(tier) == "" {
+		tier = "pre-commit"
+	}
 	dir := filepath.Join(cwd, filepath.FromSlash(gateReceiptDirRel))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fmt.Fprintf(os.Stderr, "gate receipt: %v\n", err)
 		return ""
 	}
-	body := renderGateReceipt(checks, verdict)
+	body := renderGateReceiptWithTier(tier, checks, verdict)
 	if redacted, redactErr := importmem.Redact(body, cwd); redactErr == nil {
 		body = redacted.Text
 	} else {
@@ -223,6 +230,13 @@ func writeGateRunReceipt(cwd string, checks []gateCheck, verdict gateVerdict) st
 }
 
 func renderGateReceipt(checks []gateCheck, verdict gateVerdict) string {
+	return renderGateReceiptWithTier("pre-commit", checks, verdict)
+}
+
+func renderGateReceiptWithTier(tier string, checks []gateCheck, verdict gateVerdict) string {
+	if strings.TrimSpace(tier) == "" {
+		tier = "pre-commit"
+	}
 	var b strings.Builder
 	var totalMS int64
 	for _, c := range checks {
@@ -230,7 +244,7 @@ func renderGateReceipt(checks []gateCheck, verdict gateVerdict) string {
 			totalMS += c.DurationMS
 		}
 	}
-	fmt.Fprintf(&b, "sila gate receipt\ntier: pre-commit\nclean: %v\nexit: %d\n", verdict.Clean, verdict.ExitCode)
+	fmt.Fprintf(&b, "sila gate receipt\ntier: %s\nclean: %v\nexit: %d\n", tier, verdict.Clean, verdict.ExitCode)
 	if totalMS > 0 {
 		fmt.Fprintf(&b, "checks_total: %s\n", gateCheckDuration(totalMS))
 	}
