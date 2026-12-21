@@ -225,6 +225,11 @@ func TestResolveBaseURLAssetURLsAndUpToDateMessage(t *testing.T) {
 		cs != "https://mirror.example.com/sila/latest/checksums.txt" {
 		t.Fatalf("unexpected mirror asset URLs: dl=%q cs=%q", dl, cs)
 	}
+	dl, cs = resolveAssetURLs("https://mirror.example.com/releases", "v1.2.7", "sila-linux-amd64")
+	if dl != "https://mirror.example.com/releases/latest/sila-linux-amd64" ||
+		cs != "https://mirror.example.com/releases/latest/checksums.txt" {
+		t.Fatalf("custom mirror ending in /releases misclassified as GitHub: dl=%q cs=%q", dl, cs)
+	}
 
 	if msg := formatUpToDateMessage("v1.2.6", "v1.2.2"); msg != "already ahead of latest published release — v1.2.6 (remote latest: v1.2.2)" {
 		t.Fatalf("ahead message = %q", msg)

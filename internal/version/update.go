@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,7 +90,16 @@ func resolveBaseURL(override string) string {
 }
 
 func isGitHubReleasesBase(baseURL string) bool {
-	return strings.HasSuffix(strings.TrimRight(baseURL, "/"), "/releases")
+	u, err := url.Parse(strings.TrimRight(baseURL, "/"))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "github.com" && host != "127.0.0.1" && host != "localhost" {
+		return false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	return len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] == "releases"
 }
 
 func checksumForAsset(manifest, asset string) (string, error) {

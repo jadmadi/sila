@@ -21,6 +21,7 @@ printf '%b\n\n' "${DIM}Created by Jad Madi (@jadmadi on X.com)${NC}"
 
 INSTALL_DIR="${SILA_INSTALL_DIR:-${HOME}/.local/bin}"
 mkdir -p "${INSTALL_DIR}"
+INSTALL_DIR="$(cd "${INSTALL_DIR}" && pwd)"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 ARCH="$(uname -m)"
