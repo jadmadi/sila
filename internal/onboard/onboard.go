@@ -131,7 +131,7 @@ func probeWithGoals(repoRoot string, preScanned *goals.AuditResult) (*Report, er
 				"leave in place or move it outside goals/")
 		}
 	} else {
-		add("goals", goalsDir, "unmanaged", "no goals directory", "sila goals create <slug>")
+		add("goals", goalsDir, "unmanaged", "no goals directory", "sila goals create <slug> --files=\"<path,...>\"")
 	}
 
 	// Agent instruction files.
@@ -599,7 +599,7 @@ func CheckWithOptions(st *store.Store, repoRoot, project string, strict, skipAli
 	} else if _, err := os.Stat(filepath.Join(repoRoot, ".sila-no-goals")); err == nil {
 		item("Goals", "pass", "explicitly none (.sila-no-goals)", "", false)
 	} else {
-		item("Goals", "warn", "no goals directory", "sila goals create <slug> (or add .sila-no-goals)", false)
+		item("Goals", "warn", "no goals directory", "sila goals create <slug> --files=\"<path,...>\" (or add .sila-no-goals)", false)
 	}
 
 	// 8. Handoff recency.
