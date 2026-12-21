@@ -380,6 +380,7 @@ func runDaemonSyncLoop(ctx context.Context, st *store.Store, dbPath string, serv
 		if ctx.Err() != nil {
 			return
 		}
+		_, _ = st.PruneExpiredHandoffs(ctx, store.HandoffBulkFilter{Now: time.Now().UTC()})
 		if spooler, err := loaders.NewSpooler(loaders.DefaultSpoolDir()); err == nil {
 			_, _ = spooler.Drain(st, nil)
 		}

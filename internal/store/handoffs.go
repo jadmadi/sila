@@ -510,8 +510,35 @@ func (s *Store) ListHandoffs(ctx context.Context, projectSel, status string, lim
 	return s.QueryRows(ctx, query, scanHandoff, args...)
 }
 
+// HandoffBulkFilter narrows a bulk handoff lifecycle update (resolve or prune).
+type HandoffBulkFilter struct {
+	ProjectSel string
+	Branch     string
+	StaleOnly  bool
+	DryRun     bool
+	Now        time.Time
+}
+
+// HandoffBulkResult reports which active handoffs matched and how many changed.
+type HandoffBulkResult struct {
+	IDs     []string `json:"ids"`
+	Matched int      `json:"matched"`
+	Updated int      `json:"updated"`
+}
+
+// LatestPendingHandoffForBranch returns the newest pending/open handoff for an
+// exact branch with no cross-branch fallback. Blocking checks (such as gate
+// freshness) use this so stale state on another branch never blocks the active
+// branch. Pass an empty branch to match only branchless handoffs.
+func (s *Store) LatestPendingHandoffForBranch(projectSel, branch string) (*Handoff, error) {
+	return s.latestOpenHandoffOnBranch(projectSel, branch)
+}
+
 // LatestHandoffForBranch returns the newest open or pending handoff for a project, preferring
 // one recorded on the given branch. Pass an empty branch to ignore branching.
+// This display-oriented lookup may fall back to another branch so prime can
+// surface a stale-branch warning; blocking checks must use
+// LatestPendingHandoffForBranch.
 func (s *Store) LatestHandoffForBranch(projectSel, branch string) (*Handoff, error) {
 	h, err := s.LatestHandoff(projectSel)
 	if err != nil || branch == "" || h == nil || h.Branch == branch {
@@ -521,6 +548,182 @@ func (s *Store) LatestHandoffForBranch(projectSel, branch string) (*Handoff, err
 		return onBranch, nil
 	}
 	return h, nil
+}
+
+// ResolveHandoffs marks all active (pending/open) handoffs matching the filter
+// as resolved. Already finalized records are never touched. DryRun reports the
+// matching IDs without changing status.
+func (s *Store) ResolveHandoffs(ctx context.Context, filter HandoffBulkFilter) (HandoffBulkResult, error) {
+	now := filter.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	candidates, err := s.listPendingHandoffsForBulk(ctx, filter)
+	if err != nil {
+		return HandoffBulkResult{IDs: []string{}}, err
+	}
+	ids := make([]string, 0, len(candidates))
+	for _, h := range candidates {
+		if filter.StaleOnly && !s.handoffIsStale(&h, now) {
+			continue
+		}
+		ids = append(ids, h.ID)
+	}
+	result := HandoffBulkResult{IDs: ids, Matched: len(ids)}
+	if filter.DryRun || len(ids) == 0 {
+		return result, nil
+	}
+	updated, err := s.updateHandoffStatuses(ctx, ids, HandoffResolved)
+	if err != nil {
+		return HandoffBulkResult{IDs: []string{}}, err
+	}
+	result.Updated = updated
+	return result, nil
+}
+
+// PruneExpiredHandoffs marks pending/open handoffs whose TTL has elapsed as
+// superseded. Fresh, claimed, resolved, and superseded records are untouched.
+func (s *Store) PruneExpiredHandoffs(ctx context.Context, filter HandoffBulkFilter) (HandoffBulkResult, error) {
+	now := filter.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	candidates, err := s.listPendingHandoffsForBulk(ctx, filter)
+	if err != nil {
+		return HandoffBulkResult{IDs: []string{}}, err
+	}
+	ids := make([]string, 0, len(candidates))
+	for _, h := range candidates {
+		if !handoffExpiredAt(h, now) {
+			continue
+		}
+		ids = append(ids, h.ID)
+	}
+	result := HandoffBulkResult{IDs: ids, Matched: len(ids)}
+	if filter.DryRun || len(ids) == 0 {
+		return result, nil
+	}
+	updated, err := s.updateHandoffStatuses(ctx, ids, HandoffSuperseded)
+	if err != nil {
+		return HandoffBulkResult{IDs: []string{}}, err
+	}
+	result.Updated = updated
+	return result, nil
+}
+
+func (s *Store) listPendingHandoffsForBulk(ctx context.Context, filter HandoffBulkFilter) ([]Handoff, error) {
+	matching, err := s.MatchingProjectIDs(filter.ProjectSel)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(filter.ProjectSel) != "" && len(matching) == 0 {
+		return []Handoff{}, nil
+	}
+	var where strings.Builder
+	where.WriteString("WHERE (status = 'pending' OR status = 'open')")
+	args := make([]any, 0, len(matching)+1)
+	if len(matching) == 1 {
+		where.WriteString(" AND project_id = ?")
+		args = append(args, matching[0])
+	} else if len(matching) > 1 {
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(matching)), ",")
+		where.WriteString(" AND project_id IN (" + placeholders + ")")
+		for _, id := range matching {
+			args = append(args, id)
+		}
+	}
+	if strings.TrimSpace(filter.Branch) != "" {
+		where.WriteString(" AND branch = ?")
+		args = append(args, filter.Branch)
+	}
+	where.WriteString(" ORDER BY created_at DESC, rowid DESC")
+	rows, err := s.QueryRows(ctx, `SELECT id, project_id, agent, branch, summary, open_items, decisions, repo_files, file_refs_exist, created_at, status, claimed_by, claimed_at, session_id, head_sha, ttl_seconds
+		FROM handoffs `+where.String(), scanHandoff, args...)
+	if err != nil {
+		return nil, err
+	}
+	if rows == nil {
+		return []Handoff{}, nil
+	}
+	return rows, nil
+}
+
+func (s *Store) updateHandoffStatuses(ctx context.Context, ids []string, status HandoffStatus) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	updated := 0
+	const chunkSize = 400
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, string(status))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE handoffs SET status = ? WHERE id IN (`+placeholders+`) AND (status = 'pending' OR status = 'open')`, args...)
+		if err != nil {
+			return 0, fmt.Errorf("update handoff statuses: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		updated += int(n)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
+func handoffExpiredAt(h Handoff, now time.Time) bool {
+	effectiveTTL := DefaultHandoffTTL
+	if h.TTLSeconds > 0 {
+		effectiveTTL = time.Duration(h.TTLSeconds) * time.Second
+	} else if h.TTLSeconds < 0 {
+		effectiveTTL = 0
+	}
+	if effectiveTTL <= 0 || strings.TrimSpace(h.CreatedAt) == "" {
+		return false
+	}
+	created, err := time.Parse(time.RFC3339, strings.TrimSpace(h.CreatedAt))
+	if err != nil {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return now.Sub(created.UTC()) > effectiveTTL
+}
+
+func (s *Store) handoffIsStale(h *Handoff, now time.Time) bool {
+	if h == nil {
+		return false
+	}
+	if handoffExpiredAt(*h, now) {
+		return true
+	}
+	dir := s.projectDirByID(h.ProjectID)
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	head, branch := DetectGitHeadBranch(dir)
+	if strings.TrimSpace(branch) != "" && strings.TrimSpace(h.Branch) != "" && h.Branch != branch {
+		return true
+	}
+	stale, _ := CheckHandoffFreshnessWithStore(s, h, dir, head, now)
+	return stale
 }
 
 func (s *Store) latestOpenHandoffOnBranch(projectSel, branch string) (*Handoff, error) {

@@ -12,7 +12,8 @@ Usage:
 Core loop:
   salam (alias: hi, hello, merhaba) [--assist] [--json]             Agent front door: 7-step working loop, ready goals & active claims
   prime                             [--top=N] [--budget=<tokens>]   Session-start context briefing with declarative token compression
-  handoff                           [<summary>] [--open=...]        View or record structured session handoffs & open items
+  handoff                           [<summary>] [--open=...] | list [--all-projects] | resolve --all [--stale] | prune
+                                    View, record, resolve, or prune structured session handoffs & open items
   search                            <query> [--omni] | expand <id>  Search knowledge: omni-search, messages, claims, or docs
   recall                            "<symptom|error>" [--top=N]     Fast cross-project solution lookup before web search
   memo                              add|list|show [--text=] [--since=] [--limit=N] [--claim=] [--json]

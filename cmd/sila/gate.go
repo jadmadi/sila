@@ -4217,7 +4217,7 @@ func gateFreshnessSentry(cwd string) gateCheck {
 	gitCtx := dream.DetectGitContext(cwd)
 	now := time.Now().UTC()
 
-	if h, herr := st.LatestHandoffForBranch(proj.ID, gitCtx.Branch); herr == nil && h != nil && h.IsPending() {
+	if h, herr := st.LatestPendingHandoffForBranch(proj.ID, gitCtx.Branch); herr == nil && h != nil && h.IsPending() {
 		if stale, reason := store.CheckHandoffFreshness(h, cwd, gitCtx.Commit, now); stale {
 			return gateCheck{
 				Name:        "freshness",
