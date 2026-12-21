@@ -2497,6 +2497,8 @@ decoration but never suppresses errors or exit codes.
 | `sila search --porcelain` | `id<TAB>project<TAB>tools<TAB>role<TAB>time<TAB>content` (two-pass: `session<TAB>turn<TAB>score<TAB>user_prompt<TAB>assistant_fix`) |
 | `sila handoff --porcelain` | `id<TAB>status<TAB>agent<TAB>branch<TAB>summary`; `none<TAB>project` when no handoff exists |
 | `sila handoff list --porcelain` | `id<TAB>status<TAB>agent<TAB>branch<TAB>summary` |
+| `sila handoff resolve --all --porcelain` | `id<TAB>resolved` (or `would-resolve` with `--dry-run`) |
+| `sila handoff prune --porcelain` | `id<TAB>superseded` (or `would-supersede` with `--dry-run`) |
 | `sila decision list --porcelain` | `ADDR<TAB>STATUS<TAB>REC<TAB>CHOICE<TAB>TITLE` |
 | `sila onboard check --porcelain` | `item<TAB>status<TAB>critical<TAB>fix`; global: `project<TAB>ready<TAB>warn<TAB>fail` |
 
@@ -3065,7 +3067,25 @@ sila handoff
 # Machine-readable sessions: --json always emits one JSON object. A project
 # with no handoff emits the same key set with "status": "none".
 sila handoff --json
+
+# Audit handoffs across every registered project, or clean up active work.
+sila handoff list --all-projects
+sila handoff resolve --all --dry-run
+sila handoff resolve --all --project=<id> --branch=<branch>
+sila handoff resolve --all --stale
+
+# Expired pending handoffs are marked superseded; fresh work is untouched.
+sila handoff prune --dry-run
+sila handoff prune
 ```
+
+Gate freshness is branch-scoped: a pending handoff blocks `sila gate` only on
+the branch where it was recorded. Foreign-branch or expired handoffs remain
+visible in `sila prime` as stale warnings, and `sila handoff prune` (also run
+on each daemon sync tick) marks expired pending handoffs `superseded`. Bulk
+`resolve --all` marks matching pending/open handoffs `resolved`; `--project`
+and `--branch` narrow the scope, `--stale` selects only expired or behind-HEAD
+records, and `--dry-run` previews without writing.
 
 ### 4. Explicit Architectural Directives and Solution Lessons (`sila memo`, `sila lesson`)
 Record hard constraints that every future agent must know, and record solved problems in the shape the next session can recall. Memos are directives; lessons are fixes. Both are authority records, both are indexed in SQLite FTS5, and both surface in `prime` context and rule files.
@@ -3827,7 +3847,7 @@ command are `--version`, `--help`, `--no-color`, and the
 | **`search`** | `sila search <query> [--omni] [--semantic] \| claims <query> \| docs <query>` | Full-text search across transcripts, claims, docs, or omni-search with optional System One semantic reranking; equal-score ties prefer fresher evidence (14-day frecency half-life), and definition-shaped documents rank above prose |
 | **`recall`** | `sila recall "<symptom\|error\|package>" [--project=] [--top=N] [--semantic] [--task=] [--paths=] [--branch=] [--head=] [--symbols=] [--budget=N] [--context-file=]` | Find prior cross-project resolutions before web search or trial and error: lessons first, then grounded claims, then transcripts; optional task context returns a bounded, tier-safe recall pack |
 | **`search expand`** | `sila search expand <id> [--window=N] [--occurrence=N]` | Expand verbatim conversation context turns around message, within its recorded source session |
-| **`handoff`** | `sila handoff [<summary>] [--open=] [--decisions=]` | View or record structured session handoff |
+| **`handoff`** | `sila handoff [<summary>] [--open=] [--decisions=] \| list [--all-projects] \| resolve --all [--stale] \| prune` | View, record, list, resolve, or prune structured session handoffs |
 | **`memo`** | `sila memo <directive> [--project=]` | Record architectural decision into store |
 | **`facts`** | `sila facts [verify\|show <id>\|list] [--project=] [--json]` | Audit and verify cryptographic SHA-256 hash-chained fact ledger |
 | **`lesson`** | `sila lesson "<symptom>" [--cause=] [--fix=] [--files=] \| list \| show <id> \| distill` | Record, read, or distill structured solution lessons with grounding (solved-before knowledge) |

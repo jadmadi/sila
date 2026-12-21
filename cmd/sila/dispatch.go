@@ -277,7 +277,16 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 		if rf.openItems != nil {
 			effOpenItems = *rf.openItems
 		}
-		runHandoff(ui, *rf.dbPath, effProject, *rf.branch, *rf.agent, effOpenItems, *rf.decisions, *rf.files, *rf.jsonOut, effVerbose, fs.Args())
+		handoffAll := rf.allGoalsFlag != nil && *rf.allGoalsFlag
+		handoffAllProjects := rf.handoffAllProjectsFlag != nil && *rf.handoffAllProjectsFlag
+		runHandoffWithOptions(ui, *rf.dbPath, effProject, *rf.branch, *rf.agent, effOpenItems, *rf.decisions, *rf.files, *rf.jsonOut, effVerbose, handoffRunOptions{
+			all:         handoffAll,
+			stale:       *rf.staleOnly,
+			dryRun:      *rf.dryRunFlag,
+			allProjects: handoffAllProjects,
+			status:      *rf.statusFlag,
+			session:     *rf.sessionFlag,
+		}, fs.Args())
 	case "memo":
 		runMemo(ui, *rf.dbPath, effProject, *rf.agent, *rf.files, *rf.decisionFlag, memoOptions{
 			text:       *rf.memoTextFlag,

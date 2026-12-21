@@ -14,7 +14,8 @@ Agent Continuity & Working Loop:
   workspace                         status [--json]                       Resolve the active project identity from a workspace root, child repo, or subdirectory
   prime                             [--top=N] [--budget=<tokens>]         Session-start context briefing with declarative token compression
   preflight                         status|set off|warn|enforce [--user]  Inspect or set the Command Code preflight policy and marker validation
-  handoff                           [<summary>] [--open=...]              View or record structured session handoffs & open items
+  handoff                           [<summary>] [--open=...] | list [--all-projects] | resolve --all [--stale] | prune
+                                    View, record, resolve, or prune structured session handoffs & open items
   standup (deprecated alias: recap) [last <window>] [-g]                  Human morning standup: decisions, commits shipped, open items
   hook                              [session-start|session-end]           Execute agent lifecycle hooks & git pre-commit quality gates
   session                           start|status|env|end|list|prune       Resolve, export, bind, and track local agent session identity

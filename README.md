@@ -159,7 +159,7 @@ mark an explicit empty reason when no candidates fit.
 
 ## Command groups
 
-- **Core continuity** — `sila sources`, `sila demo`, `sila handoff`, `sila prime`, `sila recall`, `sila connect`, `sila sync`, `sila salam`.
+- **Core continuity** — `sila sources`, `sila demo`, `sila handoff`, `sila prime`, `sila recall`, `sila connect`, `sila sync`, `sila salam`. Handoff cleanup is built in: `sila handoff list --all-projects`, `sila handoff resolve --all`, and `sila handoff prune`.
 - **Memory** — `sila memo`, `sila lesson`, `sila case`, `sila facts verify`, `sila search`.
 - **Optional governance** — `sila goals`, `sila gate` (opt-in pre-commit/pre-push checks), `sila audit`.
 - **Rules & skills** — `sila agents sync`, `sila skill assess|preview|apply|remove`, `sila install`.
