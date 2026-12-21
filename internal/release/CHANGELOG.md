@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-21
+
 ### Added
 - `gates -> prime` cross-session feedback & real-binary head-to-head resume benchmark: surface failing `.sila/gate/last-run.log` receipts directly in `sila prime` (`last_gate` JSON field + markdown summary, zero noise when clean, symlink-safe) and add a 5-scenario real-binary benchmark comparing `sila` vs static `HANDOFF.md` (`internal/dream/gate_signal.go`, `internal/dream/prime.go`, `internal/eval/resume_head2head_test.go`).
 - 14-day outcome-gated resume sprint & evidence dossiers (`resume-focus-window`, `resume-switch-proof`, `resume-developer-pilot`, `resume-paired-trial`, `resume-investment-decision`): sprint tracker, scope charter, live 3-agent switch scorecard, frozen developer pilot consent/results guides, four-arm trial ledger, 15-component investment decision dossier (fail-closed `inconclusive` pending live gates), and SHA-256 integrity tests (`docs/resume-{sprint,window,switch-results,pilot-guide,pilot-results,trial,decision}.*`, `internal/eval/resume_evidence_docs_test.go`).
