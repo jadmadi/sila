@@ -16,8 +16,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Fast CI-driven releases & 2-core test hardening: validate annotated SemVer tags and `main` ancestry in `.github/workflows/release.yml` with idempotent `gh release create`, add `--tag-only` and `--skip-tests` -> `--no-tests` passthrough in `scripts/release.sh` / `build.sh`, and harden `TestCommitResolverPerformance` and `TestStressContendingForceTakeover` on 2-vCPU hosts.
 
 ### Fixed
-- Enforce `--max-tokens` on markdown `sila prime` output (pruning `Codebase Map` under pressure while preserving `Last Gate Failed`), strip inline `#` shell comments in repo runbook extraction, and include required `--files="<path,...>"` in `sila salam`/`onboard` hints (`cmd/sila/prime.go`, `internal/dream/`, `internal/store/prime.go`, `internal/salam/`, `internal/onboard/`).
-- Fall back to BM25-ranked FTS5 OR matching in `SearchFactsFTS` when a multi-word strict AND query matches zero rows, preventing false `no_candidates` misses on natural multi-word `sila recall` queries while preserving project isolation (`internal/store/facts_query.go`).
+- Stream live `stderr` step progress and 10s heartbeats in `sila gate`, time `pre-push` checks, move `prime-canary` to `--full`, and add `CI=true` + `SILA_GATE_TEST_TIMEOUT` (`cmd/sila/gate*.go`).
+- Enforce `--max-tokens` on markdown `sila prime` (pruning `Codebase Map`, preserving `Last Gate Failed`), strip runbook `#` comments, and add `--files` to `salam`/`onboard` hints.
+- Add BM25-ranked FTS5 OR fallback in `SearchFactsFTS` when multi-word AND queries match zero rows (`internal/store/facts_query.go`).
 
 ## [1.2.6] - 2026-12-19
 
