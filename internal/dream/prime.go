@@ -342,7 +342,7 @@ func BuildPrimeBriefWithOptions(st *store.Store, opts PrimeOptions) (*PrimeSumma
 	if shrinkPressure == "" {
 		origToks := store.EstimateTokens(len(mdToUse))
 		shrinkPressure = store.DeterminePressure(origToks)
-		if compBudget >= store.PressureThresholdNormal && origToks > compBudget {
+		if compBudget > 0 && origToks > compBudget {
 			if compBudget <= store.PressureThresholdWatch {
 				shrinkPressure = store.PressureHeavy
 			} else {

@@ -237,7 +237,7 @@ func printSalam(ui render.UI, brief *salam.SalamBrief) {
 			fmt.Fprintf(&b, "     • %s — %s\n", ui.Bold(g.Slug), g.Title)
 		}
 	} else if len(brief.Claimed) == 0 {
-		fmt.Fprintf(&b, "  %s No ready goals. Run `sila goals` or create one with `sila goals create <slug>`.\n", ui.Dim("•"))
+		fmt.Fprintf(&b, "  %s No ready goals. Run `sila goals` or create one with `sila goals create <slug> --files=\"<path,...>\"`.\n", ui.Dim("•"))
 	}
 	if brief.MemoryUnavailable {
 		fmt.Fprintf(&b, "  %s Memory: unavailable (run `sila prime` to initialize)\n", ui.Dim("•"))

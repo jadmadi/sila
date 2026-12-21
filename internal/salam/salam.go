@@ -446,7 +446,7 @@ func RenderMarkdown(b *SalamBrief) string {
 		}
 		sb.WriteString("\n")
 	} else if len(b.Claimed) == 0 {
-		sb.WriteString("No ready goals currently queued. Use `sila goals create <slug>` or MCP `create_goal` to scaffold your next work package.\n\n")
+		sb.WriteString("No ready goals currently queued. Use `sila goals create <slug> --files=\"<path,...>\"` or MCP `create_goal` to scaffold your next work package.\n\n")
 	}
 
 	// Last handoff

@@ -16,6 +16,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Fast CI-driven releases & 2-core test hardening: validate annotated SemVer tags and `main` ancestry in `.github/workflows/release.yml` with idempotent `gh release create`, add `--tag-only` and `--skip-tests` -> `--no-tests` passthrough in `scripts/release.sh` / `build.sh`, and harden `TestCommitResolverPerformance` and `TestStressContendingForceTakeover` on 2-vCPU hosts.
 
 ### Fixed
+- Enforce `--max-tokens` on markdown `sila prime` output by triggering pressure shrinking on tight explicit budgets, pruning `Codebase Map` under pressure while preserving `Last Gate Failed`, and bounding final wrapped output (`cmd/sila/prime.go`, `internal/dream/prime.go`, `internal/store/prime.go`).
+- Strip trailing unquoted `#` shell comments when extracting repo runbook commands from `AGENTS.md` so inline comments do not truncate commands (`internal/dream/runbook.go`).
+- Include the required `--files="<path,...>"` flag in `sila goals create` hints emitted by `sila salam` and `sila onboard` (`cmd/sila/salam.go`, `internal/salam/salam.go`, `internal/onboard/onboard.go`).
 - Fall back to BM25-ranked FTS5 OR matching in `SearchFactsFTS` when a multi-word strict AND query matches zero rows, preventing false `no_candidates` misses on natural multi-word `sila recall` queries while preserving project isolation (`internal/store/facts_query.go`).
 
 ## [1.2.6] - 2026-12-19
