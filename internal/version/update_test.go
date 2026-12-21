@@ -162,3 +162,79 @@ func TestVerifiedDownloadSuccessAndMismatch(t *testing.T) {
 		t.Fatal("expected checksum mismatch error, got nil")
 	}
 }
+
+func TestFetchLatestReleaseGitHubReleases(t *testing.T) {
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/jadmadi/sila/releases/latest":
+			http.Redirect(w, r, serverURL+"/jadmadi/sila/releases/tag/v1.2.7", http.StatusFound)
+		case "/jadmadi/sila/releases/download/v1.2.7/release-metadata.json":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"version":"v1.2.7","commit":"e291436","mcp_contract_version":1,"mcp_contract_sha256":"7735321e82051f5a050ed4010000eb509c04a3b0a724434d000c4600f4ca0f5c","schema_version":55,"minimum_schema_version":1}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	serverURL = server.URL
+
+	info, err := FetchLatestRelease(server.URL + "/jadmadi/sila/releases")
+	if err != nil {
+		t.Fatalf("FetchLatestRelease (GitHub mode) failed: %v", err)
+	}
+	if info.Version != "v1.2.7" || info.Commit != "e291436" {
+		t.Fatalf("got %+v, want version=v1.2.7 commit=e291436", info)
+	}
+
+	// Mismatched metadata version must fail closed.
+	badServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/jadmadi/sila/releases/latest":
+			http.Redirect(w, r, "/jadmadi/sila/releases/tag/v1.2.7", http.StatusFound)
+		case "/jadmadi/sila/releases/download/v1.2.7/release-metadata.json":
+			fmt.Fprint(w, `{"version":"v1.2.2","mcp_contract_version":1,"mcp_contract_sha256":"7735321e82051f5a050ed4010000eb509c04a3b0a724434d000c4600f4ca0f5c","schema_version":55,"minimum_schema_version":1}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer badServer.Close()
+
+	if _, err := FetchLatestRelease(badServer.URL + "/jadmadi/sila/releases"); err == nil {
+		t.Fatal("expected metadata version mismatch to fail closed")
+	}
+}
+
+func TestResolveBaseURLAssetURLsAndUpToDateMessage(t *testing.T) {
+	t.Setenv("SILA_URL_BASE", "")
+	if got := resolveBaseURL(""); got != DefaultGitHubReleasesURL {
+		t.Fatalf("default base URL = %q, want %q", got, DefaultGitHubReleasesURL)
+	}
+	dl, cs := resolveAssetURLs(DefaultGitHubReleasesURL, "v1.2.7", "sila-linux-amd64")
+	if dl != "https://github.com/jadmadi/sila/releases/download/v1.2.7/sila-linux-amd64" ||
+		cs != "https://github.com/jadmadi/sila/releases/download/v1.2.7/checksums.txt" {
+		t.Fatalf("unexpected GitHub asset URLs: dl=%q cs=%q", dl, cs)
+	}
+
+	t.Setenv("SILA_URL_BASE", "https://mirror.example.com/sila/")
+	if got := resolveBaseURL(""); got != "https://mirror.example.com/sila" {
+		t.Fatalf("env override base URL = %q", got)
+	}
+	dl, cs = resolveAssetURLs("https://mirror.example.com/sila", "v1.2.7", "sila-linux-amd64")
+	if dl != "https://mirror.example.com/sila/latest/sila-linux-amd64" ||
+		cs != "https://mirror.example.com/sila/latest/checksums.txt" {
+		t.Fatalf("unexpected mirror asset URLs: dl=%q cs=%q", dl, cs)
+	}
+	dl, cs = resolveAssetURLs("https://mirror.example.com/releases", "v1.2.7", "sila-linux-amd64")
+	if dl != "https://mirror.example.com/releases/latest/sila-linux-amd64" ||
+		cs != "https://mirror.example.com/releases/latest/checksums.txt" {
+		t.Fatalf("custom mirror ending in /releases misclassified as GitHub: dl=%q cs=%q", dl, cs)
+	}
+
+	if msg := formatUpToDateMessage("v1.2.6", "v1.2.2"); msg != "already ahead of latest published release — v1.2.6 (remote latest: v1.2.2)" {
+		t.Fatalf("ahead message = %q", msg)
+	}
+	if msg := formatUpToDateMessage("v1.2.7", "v1.2.7"); msg != "already up to date — v1.2.7" {
+		t.Fatalf("equal message = %q", msg)
+	}
+}
