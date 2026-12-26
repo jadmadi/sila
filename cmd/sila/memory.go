@@ -442,6 +442,9 @@ func memoryShow(ui render.UI, dbPath, id string, jsonOut bool) {
 	fmt.Fprintf(os.Stdout, "  state      %s\n", rec.State)
 	fmt.Fprintf(os.Stdout, "  grounded   %t\n", rec.Grounded)
 	fmt.Fprintf(os.Stdout, "  superseded %t\n", rec.Superseded)
+	if len(rec.ContradictedBy) > 0 {
+		fmt.Fprintf(os.Stdout, "  contradicted_by %s\n", strings.Join(rec.ContradictedBy, ", "))
+	}
 	fmt.Fprintf(os.Stdout, "  digest     %s\n", rec.Digest)
 	fmt.Fprintf(os.Stdout, "  fact       %s\n", rec.FactID)
 	fmt.Fprintf(os.Stdout, "  created    %s\n", rec.CreatedAt)
@@ -504,17 +507,25 @@ func memoryList(ui render.UI, dbPath, project, since, kind string, limit int, js
 		marker := ui.Green("●")
 		if rec.Superseded || rec.State == "archived" || rec.State == "superseded" {
 			marker = ui.Dim("○")
-		} else if !rec.Grounded {
+		} else if !rec.Grounded || len(rec.ContradictedBy) > 0 {
 			marker = ui.Yellow("●")
 		}
 		state := rec.State
 		if state == "" {
 			state = "current"
 		}
-		fmt.Fprintf(os.Stdout, "  %s %-24s %-20s %-12s %-10s %s\n", marker, rec.ID, rec.Kind, rec.Authority, state, rec.Title)
+		suffix := ""
+		if len(rec.ContradictedBy) > 0 {
+			suffix = " " + ui.Yellow(fmt.Sprintf("[contradicted_by:%s]", strings.Join(rec.ContradictedBy, ",")))
+		}
+		fmt.Fprintf(os.Stdout, "  %s %-24s %-20s %-12s %-10s %s%s\n", marker, rec.ID, rec.Kind, rec.Authority, state, rec.Title, suffix)
 	}
-	fmt.Fprintf(os.Stdout, "\n  grounded=%d ungrounded=%d agent_save=%d user_attested=%d missing_at_write=%d\n",
-		stats.Grounded, stats.Ungrounded, stats.AgentSave, stats.UserAttested, stats.MissingAtWrite)
+	contradictedSuffix := ""
+	if stats.Contradicted > 0 {
+		contradictedSuffix = fmt.Sprintf(" contradicted=%d", stats.Contradicted)
+	}
+	fmt.Fprintf(os.Stdout, "\n  grounded=%d ungrounded=%d agent_save=%d user_attested=%d missing_at_write=%d%s\n",
+		stats.Grounded, stats.Ungrounded, stats.AgentSave, stats.UserAttested, stats.MissingAtWrite, contradictedSuffix)
 }
 
 func memoryDigest(ui render.UI, dbPath, id string, jsonOut bool) {

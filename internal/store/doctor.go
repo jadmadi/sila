@@ -350,6 +350,23 @@ func (s *Store) Doctor(repair bool) (*DoctorReport, error) {
 		}
 	}
 
+	// 7b. Active Memory Contradictions (authored `contradicts` links where both
+	// memories remain in force; reported without exposing memory content).
+	if contradictions, cErr := s.ListActiveMemoryContradictions(""); cErr == nil {
+		if len(contradictions) > 0 {
+			rep.addCheck("Knowledge", "Memory Contradictions", StatusWarn,
+				fmt.Sprintf("%d unresolved contradiction(s) between current typed memories.", len(contradictions)),
+				formatActiveContradictionsDetail(contradictions, 5),
+				"Inspect both sides with `sila memory show <id>`, then resolve with a superseding memory or `sila memory archive <id>`.")
+		} else {
+			rep.addCheck("Knowledge", "Memory Contradictions", StatusPass,
+				"No unresolved contradictions among current typed memories.", "", "")
+		}
+	} else {
+		rep.addCheck("Knowledge", "Memory Contradictions", StatusWarn,
+			fmt.Sprintf("Memory contradiction check unavailable: %v", cErr), "", "")
+	}
+
 	// 8. Always-Load Context Surface Hygiene
 	cwd, _ := os.Getwd()
 	budget := s.MeasureContextBudget(cwd, nil)
