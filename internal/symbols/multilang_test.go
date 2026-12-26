@@ -290,3 +290,53 @@ end
 		t.Errorf("aliased named import did not resolve to original export namedOnly; edges=%+v", edges)
 	}
 }
+
+func TestTSImportRequireAndDefaultNamespaceImport(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("src/mod.ts", "export default function mainExport() { return 1; }\n")
+	write("src/tsreq.ts", `import mod = require("./mod");
+export function afterRequire() { return mod; }
+`)
+	write("src/ns.ts", `import Def, * as ns from "./mod";
+export function useNs() { return [Def, ns]; }
+`)
+
+	files, err := ScanRepositoryNonGoFiles(root)
+	if err != nil {
+		t.Fatalf("ScanRepositoryNonGoFiles: %v", err)
+	}
+	syms := map[string]bool{}
+	for _, f := range files {
+		for _, s := range f.Symbols {
+			syms[s.CanonicalID] = true
+		}
+	}
+	if !syms["src/tsreq.ts::afterRequire"] {
+		t.Fatalf("import = require swallowed following export; syms=%v", syms)
+	}
+	edges := ResolveNonGoImportEdges(files)
+	hasEdge := func(src, dst string) bool {
+		for _, e := range edges {
+			if e.Source == src && e.Target == dst && e.Relation == "imports" {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasEdge("file:src/tsreq.ts", "file:src/mod.ts") {
+		t.Errorf("missing import=require file edge; edges=%+v", edges)
+	}
+	if !hasEdge("file:src/ns.ts", "src/mod.ts::mainExport") {
+		t.Errorf("default+namespace import did not resolve default export; edges=%+v", edges)
+	}
+}

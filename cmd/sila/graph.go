@@ -57,15 +57,23 @@ func runGraph(ui render.UI, dbPath, project string, jsonOut, dryRun, force, ifSt
 					if shaErr == nil && sha != "" && sha == cache.GraphSHA {
 						existing, loadErr := graph.LoadGraph(graphPath)
 						if loadErr == nil && existing != nil && existing.IndexVersion >= graph.CurrentIndexVersion {
+							reuse := true
 							if graph.RefreshFreshnessMetadata(existing, cwd) {
-								if saveErr := graph.SaveGraph(graphPath, existing, graph.BuildOptions{CodeOnly: codeOnly, AllowShrink: true}); saveErr == nil {
-									if newSHA, newSHAErr := graph.FileSHA256(graphPath); newSHAErr == nil && newSHA != "" {
-										_ = graph.SaveBuildCache(cachePath, graph.BuildCache{Version: 1, Digest: digest, CodeOnly: codeOnly, Memory: memoryPrint, GraphSHA: newSHA})
+								if recheck, recheckErr := graph.BuildDigest(cwd); recheckErr == nil && recheck == digest {
+									if saveErr := graph.SaveGraph(graphPath, existing, graph.BuildOptions{CodeOnly: codeOnly, AllowShrink: true}); saveErr == nil {
+										if newSHA, newSHAErr := graph.FileSHA256(graphPath); newSHAErr == nil && newSHA != "" {
+											_ = graph.SaveBuildCache(cachePath, graph.BuildCache{Version: 1, Digest: digest, CodeOnly: codeOnly, Memory: memoryPrint, GraphSHA: newSHA})
+										}
 									}
+								} else {
+									reuse = false
+									digest = ""
 								}
 							}
-							g = existing
-							cached = true
+							if reuse {
+								g = existing
+								cached = true
+							}
 						}
 					}
 				}

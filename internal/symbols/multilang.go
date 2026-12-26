@@ -284,8 +284,9 @@ func extractJSTSSymbolsAndImports(relPath, pkgPath, pkgName string, content []by
 		trimmed := cl.trimmed
 		lineNum := cl.lineNum
 
-		// Handle single-line and multiline import statements.
-		if strings.HasPrefix(trimmed, "import ") || strings.HasPrefix(trimmed, "import{") || strings.HasPrefix(trimmed, "import'") || strings.HasPrefix(trimmed, `import"`) {
+		// Handle single-line and multiline ES import statements (leave TypeScript
+		// `import x = require(...)` assignments for the require handler below).
+		if (strings.HasPrefix(trimmed, "import ") || strings.HasPrefix(trimmed, "import{") || strings.HasPrefix(trimmed, "import'") || strings.HasPrefix(trimmed, `import"`)) && !jsRequireRe.MatchString(trimmed) {
 			stmt := trimmed
 			if !jsImportFromRe.MatchString(stmt) && !jsBareImportRe.MatchString(stmt) {
 				var b strings.Builder
@@ -435,12 +436,15 @@ func parseJSImportClause(clause string) ([]string, bool) {
 			names = append(names, parseJSBraceNames(clause[start+1:start+1+end], true)...)
 		}
 	}
-	// Default import before '{' or whole clause without braces or '* as'.
+	// Default import before '{', ',', or whole clause without braces or '* as'.
 	head := clause
 	if idx := strings.IndexByte(head, '{'); idx >= 0 {
 		head = head[:idx]
 	}
-	head = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(head), ","))
+	if idx := strings.IndexByte(head, ','); idx >= 0 {
+		head = head[:idx]
+	}
+	head = strings.TrimSpace(head)
 	hasDefault := head != "" && !strings.HasPrefix(head, "*") && !strings.ContainsAny(head, " \t")
 	return names, hasDefault
 }
