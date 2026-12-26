@@ -27,22 +27,8 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 6. **Auto-Reconciliation**: Run `sila goals` to scan commits, mark 🟢 **Implemented**, and clear the claim lock.
 
 ## Summary
-- **Total Goals**: 7
+- **Total Goals**: 0
 - 🟡 **Ready to Execute (Pending)**: 0 (0 independent ⚡, 0 unblocked 🔗)
-- 🟢 **Implemented**: 7 (7 verified 📜, 0 unverified)
-- 🎯 **By Tier**: 3 immediate (Tier 1), 4 roadmap (Tier 2), 0 nice-to-have (Tier 3), 0 wont-fix (Tier 4)
-- 📋 **Execution Tasks Progress**: 13/13 completed (100%)
+- 🟢 **Implemented**: 0 (0 verified 📜, 0 unverified)
 
 ---
-
-## 🟢 Implemented
-
-| Goal Package | Mode | Shape | Verification | Task / Ref | Commit |
-| :--- | :---: | :--- | :---: | :--- | :--- |
-| [`single-project-onboarding-sync`](single-project-onboarding-sync/goal.md) | `⚡ Indep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `6f6122e` |
-| [`disputed-fact-triage-hygiene`](disputed-fact-triage-hygiene/goal.md) | `⚡ Indep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `ee8fab3` |
-| [`recall-provenance-and-superseded-matrix`](recall-provenance-and-superseded-matrix/goal.md) | `⚡ Indep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `afe610d` |
-| [`deterministic-goals-readme-claims`](deterministic-goals-readme-claims/goal.md) | `⚡ Indep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `f53d58e` |
-| [`goals-verification-level-badges`](goals-verification-level-badges/goal.md) | `⚡ Indep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `122525e` |
-| [`goals-readme-conflict-free-sync`](goals-readme-conflict-free-sync/goal.md) | `⚡ Indep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `1ad01ee` |
-| [`mcp-archive-goal-parity`](mcp-archive-goal-parity/goal.md) | `⚡ Indep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `b7400cd` |
