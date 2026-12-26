@@ -2,6 +2,8 @@ package goals
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -431,7 +433,10 @@ func newLockInfo() ([]byte, string, error) {
 // threshold. Its check-then-remove eviction can race under high contention,
 // which is why it is only used on platforms without advisory locks.
 func acquireSentinelLock(goalDir string, timeout time.Duration) (func(), error) {
-	lockFile := filepath.Join(goalDir, ".claim.lock")
+	return acquireSentinelLockFile(filepath.Join(goalDir, ".claim.lock"), filepath.Base(goalDir), timeout)
+}
+
+func acquireSentinelLockFile(lockFile, label string, timeout time.Duration) (func(), error) {
 	hostname, _ := os.Hostname()
 	token := uuid.New().String()
 
@@ -534,9 +539,9 @@ func acquireSentinelLock(goalDir string, timeout time.Duration) (func(), error) 
 
 		if time.Now().After(deadline) {
 			if lastHolderPID > 0 {
-				return nil, fmt.Errorf("acquire goal lock on %s timed out after %v (held by PID %d on %s)", filepath.Base(goalDir), timeout, lastHolderPID, lastHolderHost)
+				return nil, fmt.Errorf("acquire goal lock on %s timed out after %v (held by PID %d on %s)", label, timeout, lastHolderPID, lastHolderHost)
 			}
-			return nil, fmt.Errorf("acquire goal lock on %s timed out after %v", filepath.Base(goalDir), timeout)
+			return nil, fmt.Errorf("acquire goal lock on %s timed out after %v", label, timeout)
 		}
 
 		// Jittered backoff between 5ms and 25ms
@@ -598,13 +603,13 @@ func evictStaleLock(lockFile, expectedToken string) {
 	}
 }
 
-// SessionBoundGoal returns the slug of the goal whose claim carries the given
-// session id (checking both worktree-local and shared common-dir claims), or an
-// empty string when no goal is bound to it.
-func SessionBoundGoal(rootDir, session string) string {
+// SessionBoundGoals returns the sorted slugs of all goals whose effective claim
+// carries the given session id (checking both worktree-local and shared
+// common-dir claims).
+func SessionBoundGoals(rootDir, session string) []string {
 	session = strings.TrimSpace(session)
 	if session == "" {
-		return ""
+		return nil
 	}
 	rootDir = resolveGoalsRootDir(rootDir)
 	seen := make(map[string]bool)
@@ -629,16 +634,48 @@ func SessionBoundGoal(rootDir, session string) string {
 		}
 	}
 	sort.Strings(slugs)
+	var bound []string
 	for _, slug := range slugs {
 		claim, err := LoadEffectiveClaim(rootDir, slug)
 		if err != nil || claim == nil {
 			continue
 		}
 		if claim.SessionID == session {
-			return slug
+			bound = append(bound, slug)
 		}
 	}
-	return ""
+	return bound
+}
+
+// SessionBoundGoal returns the slug of the goal whose claim carries the given
+// session id (checking both worktree-local and shared common-dir claims), or an
+// empty string when no goal is bound to it.
+func SessionBoundGoal(rootDir, session string) string {
+	bound := SessionBoundGoals(rootDir, session)
+	if len(bound) == 0 {
+		return ""
+	}
+	return bound[0]
+}
+
+// acquireSessionFocusLock serializes FocusGoal operations for a given session
+// across goroutines, processes, and linked worktrees. It is always acquired
+// before any per-goal lock so lock acquisition order remains strictly acyclic.
+func acquireSessionFocusLock(rootDir, session string, timeout time.Duration) (func(), error) {
+	lockDir := LockDir(rootDir)
+	if err := os.MkdirAll(lockDir, 0755); err != nil {
+		return nil, fmt.Errorf("create session focus lock dir %s: %w", lockDir, err)
+	}
+	ensureEphemeralDirGitignore(lockDir)
+	sum := sha256.Sum256([]byte(session))
+	key := hex.EncodeToString(sum[:8])
+	if flockSupported {
+		lockFile := filepath.Join(lockDir, "focus-"+key+".flock")
+		unlock, _, err := acquireFlockFile(lockFile, timeout)
+		return unlock, err
+	}
+	lockFile := filepath.Join(lockDir, "focus-"+key+".lock")
+	return acquireSentinelLockFile(lockFile, "session-focus-"+key, timeout)
 }
 
 // clearSessionBinding removes the session binding from a goal's claim while
@@ -682,8 +719,8 @@ func clearSessionBinding(rootDir, slug string) error {
 // FocusGoal deterministically binds an agent session to a goal and returns the
 // resulting claim. It claims the goal when free, refreshes the binding when the
 // same agent already holds it, and refuses when another agent holds it. A
-// session already bound to a different goal requires force, which clears the
-// old binding before moving it.
+// session already bound to a different goal requires force, which clears all
+// old bindings before moving it.
 func FocusGoal(rootDir, slug, agent, note, session string, force bool) (*GoalClaim, error) {
 	session = strings.TrimSpace(session)
 	if session == "" {
@@ -694,12 +731,26 @@ func FocusGoal(rootDir, slug, agent, note, session string, force bool) (*GoalCla
 	if !fileExists(filepath.Join(rootDir, "goals", slug, "goal.md")) {
 		return nil, fmt.Errorf("goal package %q does not exist in goals/%s", slug, slug)
 	}
-	if bound := SessionBoundGoal(rootDir, session); bound != "" && bound != slug {
-		if !force {
-			return nil, fmt.Errorf("session %q is already focused on goal %q (use --force to move the binding)", session, bound)
+	unlockSession, err := acquireSessionFocusLock(rootDir, session, DefaultLockAcquisitionTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("acquire session focus lock: %w", err)
+	}
+	defer unlockSession()
+
+	var otherBound []string
+	for _, bound := range SessionBoundGoals(rootDir, session) {
+		if bound != slug {
+			otherBound = append(otherBound, bound)
 		}
-		if err := clearSessionBinding(rootDir, bound); err != nil {
-			return nil, fmt.Errorf("clear session binding on %q: %w", bound, err)
+	}
+	if len(otherBound) > 0 {
+		if !force {
+			return nil, fmt.Errorf("session %q is already focused on goal %q (use --force to move the binding)", session, otherBound[0])
+		}
+		for _, bound := range otherBound {
+			if err := clearSessionBinding(rootDir, bound); err != nil {
+				return nil, fmt.Errorf("clear session binding on %q: %w", bound, err)
+			}
 		}
 	}
 	if strings.TrimSpace(agent) == "" {

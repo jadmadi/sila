@@ -12,6 +12,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Bulk handoff lifecycle cleanup: `sila handoff list --all-projects`, `sila handoff resolve --all [--project=] [--branch=] [--stale] [--dry-run]`, and `sila handoff prune [--project=] [--branch=] [--dry-run]`, with expired pending handoffs auto-pruned as `superseded` on each daemon sync tick (`cmd/sila/handoff.go`, `cmd/sila/daemon.go`, `internal/store/handoffs.go`).
 
 ### Fixed
+- Memory lifecycle, handoff, and goal-focus concurrency invariants: order `memory_lifecycle` hash-chain linkage and verification by `rowid` to prevent clock-skew and `RFC3339Nano` whole-second sorting corruption, re-verify replacement state inside `SupersedeMemory`'s transaction with full multi-edge cycle BFS, serialize `FocusGoal` per session with `acquireSessionFocusLock` and multi-binding cleanup (`SessionBoundGoals`), and guard `ResolveHandoff`/`CancelHandoff` against overwriting terminal or incompatible statuses (`internal/store/memory_lifecycle.go`, `internal/store/as_of.go`, `internal/store/handoffs.go`, `internal/goals/claim.go`, `cmd/sila/handoff.go`).
 - Branch-scoped gate freshness: `sila gate` now fails only on a pending handoff recorded on the current branch instead of falling back to stale handoffs from unrelated branches (`cmd/sila/gate.go`, `internal/store/handoffs.go`).
 
 ## [1.2.8] - 2026-12-21

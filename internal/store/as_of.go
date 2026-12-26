@@ -142,7 +142,7 @@ func (s *Store) MemoryRecordsVisibleAt(projectSel string, asOf time.Time, limit 
 		AND COALESCE((
 			SELECT e.to_state FROM memory_lifecycle e
 			WHERE e.memory_id = r.id AND e.created_at <= ?
-			ORDER BY e.created_at DESC, e.event_id DESC LIMIT 1
+			ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1
 		), r.state) = 'current'
 		ORDER BY r.created_at ASC, r.id ASC LIMIT ?`
 	rows, err := s.DB.Query(query, args...)

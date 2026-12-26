@@ -138,3 +138,78 @@ func TestClaimThenFocusOrderBindsSessionAndRefusesForeignAgent(t *testing.T) {
 		t.Fatalf("expected foreign agent focus to be refused without --force, got: %v", err)
 	}
 }
+
+func TestFocusGoalConcurrentSameSessionExclusivity(t *testing.T) {
+	root := t.TempDir()
+	slugs := []string{"race-g1", "race-g2", "race-g3", "race-g4"}
+	for _, s := range slugs {
+		mustCreateTestGoal(t, root, s)
+	}
+
+	start := make(chan struct{})
+	errs := make([]error, len(slugs))
+	done := make(chan struct{}, len(slugs))
+	for i, s := range slugs {
+		go func(idx int, slug string) {
+			defer func() { done <- struct{}{} }()
+			<-start
+			_, errs[idx] = FocusGoal(root, slug, "agent-a", "", "ses-concurrent", false)
+		}(i, s)
+	}
+	close(start)
+	for range slugs {
+		<-done
+	}
+
+	wins := 0
+	for i, err := range errs {
+		if err == nil {
+			wins++
+		} else if !strings.Contains(err.Error(), "already focused on goal") {
+			t.Fatalf("goal %s unexpected error: %v", slugs[i], err)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("concurrent FocusGoal wins = %d, want 1 (errs=%v)", wins, errs)
+	}
+	bound := SessionBoundGoals(root, "ses-concurrent")
+	if len(bound) != 1 {
+		t.Fatalf("SessionBoundGoals = %v, want exactly 1 goal", bound)
+	}
+}
+
+func TestFocusGoalForceClearsAllExistingBindings(t *testing.T) {
+	root := t.TempDir()
+	for _, s := range []string{"multi-a", "multi-b", "multi-c"} {
+		mustCreateTestGoal(t, root, s)
+	}
+
+	// Simulate pre-existing multi-binding via direct ClaimGoalWithSession calls.
+	if _, err := ClaimGoalWithSession(root, "multi-a", "agent-a", "", "ses-multi", false); err != nil {
+		t.Fatalf("claim multi-a: %v", err)
+	}
+	if _, err := ClaimGoalWithSession(root, "multi-b", "agent-a", "", "ses-multi", false); err != nil {
+		t.Fatalf("claim multi-b: %v", err)
+	}
+	if got := SessionBoundGoals(root, "ses-multi"); len(got) != 2 {
+		t.Fatalf("pre-focus SessionBoundGoals = %v, want 2", got)
+	}
+
+	// Force-focusing multi-c must clear BOTH multi-a and multi-b.
+	if _, err := FocusGoal(root, "multi-c", "agent-a", "", "ses-multi", true); err != nil {
+		t.Fatalf("force focus multi-c: %v", err)
+	}
+	got := SessionBoundGoals(root, "ses-multi")
+	if len(got) != 1 || got[0] != "multi-c" {
+		t.Fatalf("post-focus SessionBoundGoals = %v, want [multi-c]", got)
+	}
+	for _, oldSlug := range []string{"multi-a", "multi-b"} {
+		cl, err := readClaim(filepath.Join(root, "goals", oldSlug, "claim.json"))
+		if err != nil {
+			t.Fatalf("read claim %s: %v", oldSlug, err)
+		}
+		if cl.SessionID != "" {
+			t.Fatalf("old claim %s still bound to %q", oldSlug, cl.SessionID)
+		}
+	}
+}

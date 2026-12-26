@@ -28,6 +28,10 @@ var (
 	ErrHandoffAlreadyClaimed = errors.New("handoff has already been claimed by another agent session")
 	// ErrHandoffNotFound is returned when a requested handoff does not exist.
 	ErrHandoffNotFound = errors.New("handoff not found")
+	// ErrHandoffInvalidTransition is returned when a handoff cannot transition
+	// from its current status (for example, mutating a resolved, cancelled, or
+	// superseded handoff).
+	ErrHandoffInvalidTransition = errors.New("handoff cannot transition from its current status")
 )
 
 // Handoff represents an explicit tactical baton-passing record between agent sessions.
@@ -405,9 +409,15 @@ func (s *Store) PopEligibleHandoff(ctx context.Context, projectID, branch, cwd, 
 	return &candidate, nil
 }
 
-// ResolveHandoff marks a claimed handoff as resolved (work completed).
+// ResolveHandoff marks a pending, open, or claimed handoff as resolved (work
+// completed). Terminal handoffs (resolved, cancelled, superseded) cannot be
+// transitioned and return ErrHandoffInvalidTransition.
 func (s *Store) ResolveHandoff(ctx context.Context, handoffID string) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE handoffs SET status = 'resolved' WHERE id = ?`, handoffID)
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE handoffs
+		SET status = 'resolved'
+		WHERE id = ? AND status IN ('pending', 'open', 'claimed')
+	`, handoffID)
 	if err != nil {
 		return err
 	}
@@ -415,15 +425,28 @@ func (s *Store) ResolveHandoff(ctx context.Context, handoffID string) error {
 	if err != nil {
 		return err
 	}
-	if rows == 0 {
+	if rows > 0 {
+		return nil
+	}
+	var status string
+	err = s.DB.QueryRowContext(ctx, `SELECT status FROM handoffs WHERE id = ?`, handoffID).Scan(&status)
+	if err == sql.ErrNoRows {
 		return ErrHandoffNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: cannot resolve handoff %s in status %q", ErrHandoffInvalidTransition, handoffID, status)
 }
 
-// CancelHandoff retracts an open or pending handoff.
+// CancelHandoff retracts an open or pending handoff. Claimed or terminal
+// handoffs cannot be cancelled and return ErrHandoffInvalidTransition.
 func (s *Store) CancelHandoff(ctx context.Context, handoffID string) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE handoffs SET status = 'cancelled' WHERE id = ?`, handoffID)
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE handoffs
+		SET status = 'cancelled'
+		WHERE id = ? AND status IN ('pending', 'open')
+	`, handoffID)
 	if err != nil {
 		return err
 	}
@@ -431,10 +454,18 @@ func (s *Store) CancelHandoff(ctx context.Context, handoffID string) error {
 	if err != nil {
 		return err
 	}
-	if rows == 0 {
+	if rows > 0 {
+		return nil
+	}
+	var status string
+	err = s.DB.QueryRowContext(ctx, `SELECT status FROM handoffs WHERE id = ?`, handoffID).Scan(&status)
+	if err == sql.ErrNoRows {
 		return ErrHandoffNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: cannot cancel handoff %s in status %q", ErrHandoffInvalidTransition, handoffID, status)
 }
 
 // GetHandoff retrieves a single handoff by its ID.

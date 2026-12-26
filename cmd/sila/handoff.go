@@ -683,6 +683,14 @@ func runHandoffResolve(ui render.UI, st *store.Store, jsonOut bool, args []strin
 			fmt.Fprintf(os.Stderr, "%s Handoff %s not found.\n", ui.Red("✖"), handoffID)
 			os.Exit(1)
 		}
+		if errors.Is(err, store.ErrHandoffInvalidTransition) {
+			if jsonOut {
+				emitErrorEnvelope("HANDOFF_INVALID_TRANSITION", err.Error(), "sila handoff list")
+				os.Exit(1)
+			}
+			fmt.Fprintf(os.Stderr, "%s %v\n", ui.Red("✖"), err)
+			os.Exit(1)
+		}
 		fmt.Fprintf(os.Stderr, "sila: %v\n", err)
 		os.Exit(1)
 	}
