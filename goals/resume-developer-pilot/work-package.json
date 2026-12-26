@@ -22,10 +22,10 @@
         "read": [
           "README.md"
         ],
-        "edit": [],
-        "create": [
+        "edit": [
           "docs/resume-pilot-guide.md"
         ],
+        "create": [],
         "forbid": [
           ".git",
           "vendor",
@@ -157,10 +157,10 @@
         "read": [
           "cmd/sila/connect.go"
         ],
-        "edit": [],
-        "create": [
+        "edit": [
           "docs/resume-pilot-results.md"
         ],
+        "create": [],
         "forbid": [
           ".git",
           "vendor",

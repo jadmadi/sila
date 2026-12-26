@@ -4,8 +4,8 @@
 Make a product decision from outcomes and costs while preserving negative evidence.
 
 ## Dependencies & Execution Order
-- **Mode**: Dependent (requires prerequisite goals)
-- **Depends On**: resume-focus-window, resume-single-scan, resume-paired-trial, resume-developer-pilot, resume-receipt-cost, resume-component-replay, resume-switch-proof
+- **Mode**: Dependent (requires remaining live-gate prerequisites; `resume-focus-window`, `resume-single-scan`, `resume-receipt-cost`, `resume-component-replay`, and `resume-switch-proof` shipped on `main` and are archived in `goals/GOALS_LOG.md`)
+- **Depends On**: resume-paired-trial, resume-developer-pilot
 - **Sequence**: 578
 - **Shape**: scout
 - **Tier**: roadmap

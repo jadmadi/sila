@@ -22,11 +22,11 @@
         "read": [
           "internal/eval/types.go"
         ],
-        "edit": [],
-        "create": [
+        "edit": [
           "docs/resume-decision.md",
           "docs/resume-decision.json"
         ],
+        "create": [],
         "forbid": [
           ".git",
           "vendor",

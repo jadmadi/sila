@@ -1,6 +1,16 @@
 # Cloud assignment for the full Sila resumption program
 
-Work through all 21 goals and 30 tasks in this assignment. Implement the
+> **Reconciled against `main` (`v1.2.8` / `b2eb900`):** 18 of the 21 planned
+> resumption goals (`563`–`575`, `579`–`583`) have already landed on `main`
+> across PRs `#46`, `#53`–`#66`, and `#78`–`#84`, and are archived in
+> `goals/GOALS_LOG.md`. See [docs/resume-sprint.md](../docs/resume-sprint.md)
+> for the live sprint status. Only the **3 live-gate goals** remain pending:
+>
+> - **`577` (`resume-developer-pilot`)** — `T-001` signed off in `#78`; `T-002` awaits 10 real external developers (`0/10`).
+> - **`576` (`resume-paired-trial`)** — manifest refrozen in `#83`; awaits owner spend approval + live paid 4-arm runs (`0/120`).
+> - **`578` (`resume-investment-decision`)** — blocked on `576` and `577` (fail-closed `inconclusive`).
+
+Work through the remaining eligible goals in this assignment. Implement the
 eligible work, collect evidence and keep going after the first goal.
 You own execution and handoff. An independent reviewer owns acceptance.
 

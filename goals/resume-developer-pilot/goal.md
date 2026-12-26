@@ -4,8 +4,8 @@
 A good benchmark alone cannot establish whether developers keep using Sila.
 
 ## Dependencies & Execution Order
-- **Mode**: Dependent (requires prerequisite goals)
-- **Depends On**: resume-first-five-minutes, resume-trust-next
+- **Mode**: Independent (prerequisites shipped on `main` and archived in `goals/GOALS_LOG.md`: `resume-first-five-minutes`, `resume-trust-next`)
+- **Depends On**: none
 - **Sequence**: 577
 - **Shape**: scout
 - **Tier**: roadmap

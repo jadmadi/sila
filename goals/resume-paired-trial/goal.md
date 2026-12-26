@@ -4,8 +4,8 @@
 Only real interrupted work can resolve whether the shared engine adds value over a good skill and hooks.
 
 ## Dependencies & Execution Order
-- **Mode**: Dependent (requires prerequisite goals)
-- **Depends On**: resume-study-runner, resume-trust-next, resume-bounded-payload, resume-root-fixtures, resume-adoption-labels
+- **Mode**: Independent (prerequisites shipped on `main` and archived in `goals/GOALS_LOG.md`: `resume-study-runner`, `resume-trust-next`, `resume-bounded-payload`, `resume-root-fixtures`, `resume-adoption-labels`)
+- **Depends On**: none
 - **Sequence**: 576
 - **Shape**: scout
 - **Tier**: roadmap

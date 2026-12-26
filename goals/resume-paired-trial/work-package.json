@@ -22,11 +22,11 @@
         "read": [
           "internal/eval/runner.go"
         ],
-        "edit": [],
-        "create": [
+        "edit": [
           "docs/resume-trial.md",
           "docs/resume-trial.json"
         ],
+        "create": [],
         "forbid": [
           ".git",
           "vendor",

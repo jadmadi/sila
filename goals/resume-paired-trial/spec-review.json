@@ -1,8 +1,8 @@
 {
   "schema_version": "sila/spec-review/v1",
-  "spec_digest": "02ce54138d7cb0dfd722a7f010278428618124f1a1e145bd274337ae8c5de839",
-  "reviewer": "Codex (author and planner, self-review only)",
-  "reviewed_at": "2026-12-17T20:22:58+00:00",
+  "spec_digest": "b076feeba2887e887ee019e2fd564c01a87e40fb691bd322d047cb9e667c3c2c",
+  "reviewer": "antigravity-cloud (reconciled files.edit against main b2eb900)",
+  "reviewed_at": "2026-12-26T06:42:00+00:00",
   "verdict": "ready",
   "shortcuts": [
     {
