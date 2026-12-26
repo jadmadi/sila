@@ -1,0 +1,179 @@
+package store
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+)
+
+// chainIntactTx reports whether the fact hash chain inside tx is currently
+// intact with zero legacy unhashed blocks, duplicate hashes, broken prev_hash
+// links, or digest mismatches. It is used as a fail-closed guard before
+// re-sealing after an authorized MergeProjects so a merge can never silently
+// erase pre-existing ledger tampering.
+func chainIntactTx(tx *sql.Tx) (bool, error) {
+	rows, err := tx.Query(`
+		SELECT id, project_id, claim, kind, session_ref, first_seen,
+		       COALESCE(origin_role, ''), COALESCE(fact_hash, ''), COALESCE(prev_hash, '')
+		FROM facts
+		ORDER BY rowid ASC
+	`)
+	if err != nil {
+		return false, fmt.Errorf("check pre-merge fact chain: %w", err)
+	}
+	defer rows.Close()
+
+	expectedPrev := GenesisHash
+	seenHashes := make(map[string]bool)
+	blockNum := 0
+	for rows.Next() {
+		var f Fact
+		if err := rows.Scan(
+			&f.ID, &f.ProjectID, &f.Claim, &f.Kind, &f.SessionRef,
+			&f.FirstSeen, &f.OriginRole, &f.FactHash, &f.PrevHash,
+		); err != nil {
+			return false, fmt.Errorf("scan pre-merge fact: %w", err)
+		}
+		blockNum++
+		if f.FactHash == "" {
+			return false, nil
+		}
+		if seenHashes[f.FactHash] {
+			return false, nil
+		}
+		seenHashes[f.FactHash] = true
+		if blockNum == 1 && f.PrevHash != GenesisHash {
+			return false, nil
+		}
+		if f.PrevHash != expectedPrev {
+			return false, nil
+		}
+		if f.FactHash != ComputeFactHash(f, f.PrevHash) {
+			return false, nil
+		}
+		expectedPrev = f.FactHash
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("iterate pre-merge facts: %w", err)
+	}
+	return true, nil
+}
+
+// resealFactsAfterMergeTx recomputes fact_hash and prev_hash across blocks
+// affected by an authorized project merge and records durable audit provenance
+// in fact_incidents. Callers MUST verify chainIntactTx(tx) == true before
+// mutating facts so pre-existing tampering is never overwritten.
+func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string) (int, error) {
+	rows, err := tx.Query(`
+		SELECT id, project_id, claim, kind, session_ref, first_seen,
+		       COALESCE(origin_role, ''), COALESCE(fact_hash, ''), COALESCE(prev_hash, '')
+		FROM facts
+		ORDER BY rowid ASC
+	`)
+	if err != nil {
+		return 0, fmt.Errorf("query facts for merge reseal: %w", err)
+	}
+
+	type resealItem struct {
+		id        string
+		factHash  string
+		prevHash  string
+		recordInc bool
+		inc       FactIncident
+	}
+
+	var updates []resealItem
+	expectedPrev := GenesisHash
+	blockNum := 0
+	linkRootSeen := false
+	now := time.Now().UTC().Format(time.RFC3339)
+	nowNano := time.Now().UTC().Format(time.RFC3339Nano)
+
+	for rows.Next() {
+		var f Fact
+		if err := rows.Scan(
+			&f.ID, &f.ProjectID, &f.Claim, &f.Kind, &f.SessionRef,
+			&f.FirstSeen, &f.OriginRole, &f.FactHash, &f.PrevHash,
+		); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("scan fact for merge reseal: %w", err)
+		}
+		blockNum++
+		computed := ComputeFactHash(f, expectedPrev)
+		if f.PrevHash != expectedPrev || f.FactHash != computed {
+			selfComputed := ComputeFactHash(f, f.PrevHash)
+			recordInc := false
+			if f.FactHash != selfComputed {
+				recordInc = true
+				linkRootSeen = true
+			} else if f.PrevHash != expectedPrev && !linkRootSeen {
+				recordInc = true
+				linkRootSeen = true
+			}
+			item := resealItem{
+				id:        f.ID,
+				factHash:  computed,
+				prevHash:  expectedPrev,
+				recordInc: recordInc,
+			}
+			if recordInc {
+				item.inc = FactIncident{
+					ID:               "merge_" + FactID(f.ID, f.FactHash+computed+nowNano),
+					FactID:           f.ID,
+					IncidentType:     "rebaseline_merge",
+					StoredHash:       f.FactHash,
+					ComputedHash:     computed,
+					StoredPrevHash:   f.PrevHash,
+					ExpectedPrevHash: expectedPrev,
+					Claim:            f.Claim,
+					Details:          fmt.Sprintf("block %d: re-sealed after project merge %s -> %s", blockNum, dropID, keepID),
+					CreatedAt:        now,
+				}
+			}
+			updates = append(updates, item)
+		}
+		expectedPrev = computed
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, fmt.Errorf("iterate facts for merge reseal: %w", err)
+	}
+	_ = rows.Close()
+
+	if len(updates) == 0 {
+		return 0, nil
+	}
+
+	stmtInc, err := tx.Prepare(`
+		INSERT OR IGNORE INTO fact_incidents(
+			id, fact_id, incident_type, stored_hash, computed_hash,
+			stored_prev_hash, expected_prev_hash, claim, details, created_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return 0, fmt.Errorf("prepare merge reseal incident: %w", err)
+	}
+	defer stmtInc.Close()
+
+	stmtUpd, err := tx.Prepare(`UPDATE facts SET fact_hash = ?, prev_hash = ? WHERE id = ?`)
+	if err != nil {
+		return 0, fmt.Errorf("prepare merge reseal update: %w", err)
+	}
+	defer stmtUpd.Close()
+
+	for _, item := range updates {
+		if item.recordInc {
+			if _, err := stmtInc.Exec(
+				item.inc.ID, item.inc.FactID, item.inc.IncidentType, item.inc.StoredHash, item.inc.ComputedHash,
+				item.inc.StoredPrevHash, item.inc.ExpectedPrevHash, item.inc.Claim, item.inc.Details, item.inc.CreatedAt,
+			); err != nil {
+				return 0, fmt.Errorf("record merge reseal incident for %s: %w", item.id, err)
+			}
+		}
+		if _, err := stmtUpd.Exec(item.factHash, item.prevHash, item.id); err != nil {
+			return 0, fmt.Errorf("update resealed fact hash for %s: %w", item.id, err)
+		}
+	}
+
+	return len(updates), nil
+}

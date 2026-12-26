@@ -982,11 +982,27 @@ func (s *Store) MergeProjects(keepID, dropID string) error {
 	if count != 2 {
 		return fmt.Errorf("both project ids must exist (need %s and %s)", keepID, dropID)
 	}
+	var dropHashed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM facts WHERE project_id = ? AND fact_hash != ''`, dropID).Scan(&dropHashed); err != nil {
+		return fmt.Errorf("count hashed facts for merge %s: %w", dropID, err)
+	}
+	preMergeIntact := false
+	if dropHashed > 0 {
+		preMergeIntact, err = chainIntactTx(tx)
+		if err != nil {
+			return err
+		}
+	}
 	if err := mergeProjectData(tx, dropID, keepID); err != nil {
 		return fmt.Errorf("merge project %s into %s: %w", dropID, keepID, err)
 	}
 	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, dropID); err != nil {
 		return fmt.Errorf("delete merged project %s: %w", dropID, err)
+	}
+	if preMergeIntact {
+		if _, err := resealFactsAfterMergeTx(tx, dropID, keepID); err != nil {
+			return fmt.Errorf("reseal fact ledger after merge %s into %s: %w", dropID, keepID, err)
+		}
 	}
 	return tx.Commit()
 }

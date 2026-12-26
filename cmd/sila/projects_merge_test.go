@@ -62,3 +62,47 @@ func TestProjectsMergeDryRunCLI(t *testing.T) {
 		t.Fatalf("messages = %d, want 1", res.Messages)
 	}
 }
+
+func TestProjectsMergeCLIResealsCleanLedgerAndReportsJSON(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "merge_ledger_cli.db")
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep, err := st.EnsureProject(filepath.Join(tmp, "keep"))
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	drop, err := st.EnsureProject(filepath.Join(tmp, "drop"))
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	if _, err := st.InsertMemo(drop.ID, "memo moving on merge", "agent", "", nil); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	st.Close()
+
+	ui := render.New(os.Stdout, true)
+	out := captureStdout(t, func() {
+		runProjects(ui, dbPath, true, false, true, false, []string{"merge", keep.ID, drop.ID})
+	})
+
+	var res struct {
+		Merged       bool   `json:"merged"`
+		Keep         string `json:"keep"`
+		Drop         string `json:"drop"`
+		HashedFacts  int    `json:"hashed_facts"`
+		LedgerIntact bool   `json:"ledger_intact"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("merge JSON: %v\n%s", err, out)
+	}
+	if !res.Merged || res.HashedFacts != 1 || !res.LedgerIntact {
+		t.Fatalf("unexpected merge payload: %+v", res)
+	}
+}

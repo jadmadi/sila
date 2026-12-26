@@ -10,6 +10,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 - Computed `contradicted_by` projection and `sila doctor` contradiction check (`#91`): `MemoryRecordByID`, `ListMemoryRecords`, `SearchMemoryRecords`, `sila memory show/list`, and MCP memory reads now compute reverse `contradicted_by` IDs from active authored `contradicts` relations without hiding either side from retrieval, and `sila doctor` warns when two current typed memories contradict each other (`internal/store/memory_contradictions.go`, `internal/store/memory_schema.go`, `internal/store/doctor.go`, `cmd/sila/memory.go`).
 
+### Fixed
+- Fact ledger re-sealing on `MergeProjects`: `sila projects merge` now verifies the fact hash chain inside the merge transaction and atomically re-seals affected blocks with `rebaseline_merge` provenance in `fact_incidents` when the ledger was intact pre-merge (failing closed to preserve pre-existing tampering evidence otherwise), adds `--yes` to `printLedgerNote` rebaseline guidance, and documents `sila facts rebaseline` in `sila facts --help` (`internal/store/merge_ledger.go`, `internal/store/repair.go`, `cmd/sila/projects.go`, `cmd/sila/usage_ops.go`).
+
 ## [1.2.9] - 2026-12-26
 
 ### Added

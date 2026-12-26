@@ -203,6 +203,7 @@ func runProjectsMerge(ui render.UI, dbPath string, force, dryRun, jsonOut bool, 
 		os.Exit(1)
 	}
 
+	hashed, _ := st.HashedFactCount(drop.ID)
 	if dryRun {
 		stats, _ := st.ProjectsWithCounts()
 		var dropStat store.ProjectStat
@@ -212,7 +213,7 @@ func runProjectsMerge(ui render.UI, dbPath string, force, dryRun, jsonOut bool, 
 			}
 		}
 		if jsonOut {
-			emitJSON(map[string]any{"dry_run": true, "keep": keep.ID, "keep_path": keep.Path, "drop": drop.ID, "drop_path": drop.Path, "messages": dropStat.Messages, "facts": dropStat.Facts})
+			emitJSON(map[string]any{"dry_run": true, "keep": keep.ID, "keep_path": keep.Path, "drop": drop.ID, "drop_path": drop.Path, "messages": dropStat.Messages, "facts": dropStat.Facts, "hashed_facts": hashed})
 			return
 		}
 		fmt.Fprintf(os.Stdout, "%s Would merge %s into %s: %d messages and %d claims move; the %s registration is removed.\n",
@@ -224,11 +225,20 @@ func runProjectsMerge(ui render.UI, dbPath string, force, dryRun, jsonOut bool, 
 		fmt.Fprintf(os.Stderr, "sila projects merge: %v\n", err)
 		os.Exit(1)
 	}
+	chainIntact := true
+	if hashed > 0 {
+		if audit, aErr := st.VerifyChain(""); aErr == nil && !audit.Intact {
+			chainIntact = false
+		}
+	}
 	if jsonOut {
-		emitJSON(map[string]any{"merged": true, "keep": keep.ID, "drop": drop.ID})
+		emitJSON(map[string]any{"merged": true, "keep": keep.ID, "drop": drop.ID, "hashed_facts": hashed, "ledger_intact": chainIntact})
 		return
 	}
 	fmt.Fprintf(os.Stdout, "%s Merged duplicate registration %s into %s (%s)\n", ui.Green("✔"), ui.Bold(drop.ID), ui.Bold(keep.ID), keep.Path)
+	if !chainIntact {
+		printLedgerNote(ui, hashed, "merge", drop.ID, keep.ID)
+	}
 }
 
 // runProjectsRename corrects a registration's id in place. It is the fix for a
@@ -269,7 +279,7 @@ func runProjectsRename(ui render.UI, dbPath string, dryRun, jsonOut bool, args [
 		}
 		fmt.Fprintf(os.Stdout, "%s Would rename %s to %s: %d messages and %d claims stay with %s.\n",
 			ui.Yellow("▲"), ui.Bold(old.ID), ui.Bold(args[1]), stat.Messages, stat.Facts, old.Path)
-		printLedgerNote(ui, hashed, old.ID, args[1])
+		printLedgerNote(ui, hashed, "rename", old.ID, args[1])
 		return
 	}
 
@@ -283,22 +293,20 @@ func runProjectsRename(ui render.UI, dbPath string, dryRun, jsonOut bool, args [
 		return
 	}
 	fmt.Fprintf(os.Stdout, "%s Renamed %s to %s (%s)\n", ui.Green("✔"), ui.Bold(old.ID), ui.Bold(renamed.Project.ID), renamed.Project.Path)
-	printLedgerNote(ui, renamed.HashedFacts, old.ID, renamed.Project.ID)
+	printLedgerNote(ui, renamed.HashedFacts, "rename", old.ID, renamed.Project.ID)
 }
 
-// printLedgerNote explains the one thing a rename cannot move: the fact ledger
-// hash binds project_id, so moved facts report as ledger mismatches until the
-// operator authorizes a rebaseline. sila never rewrites those hashes itself,
-// because that would erase the difference between a rename and tampering.
-func printLedgerNote(ui render.UI, hashed int, oldID, newID string) {
+// printLedgerNote explains when moved hashed facts require an explicit operator
+// rebaseline because the fact ledger hash binds project_id.
+func printLedgerNote(ui render.UI, hashed int, verb, oldID, newID string) {
 	if hashed == 0 {
 		return
 	}
 	fmt.Fprintln(os.Stdout)
 	fmt.Fprintf(os.Stdout, "%s %d hashed %s moved with the id; the ledger hash chain binds project_id, so they now report as mismatches in %s.\n",
 		ui.Yellow("▲"), hashed, plural(int64(hashed), "fact"), ui.Bold("sila facts verify"))
-	fmt.Fprintf(os.Stdout, "  To re-seal the ledger after this authorized rename:\n")
-	fmt.Fprintf(os.Stdout, "    %s\n", ui.Bold(fmt.Sprintf("sila facts rebaseline --reason=\"project rename %s → %s\"", oldID, newID)))
+	fmt.Fprintf(os.Stdout, "  To re-seal the ledger after this authorized %s:\n", verb)
+	fmt.Fprintf(os.Stdout, "    %s\n", ui.Bold(fmt.Sprintf("sila facts rebaseline --reason=\"project %s %s → %s\" --yes", verb, oldID, newID)))
 }
 
 // runProjectsPrune removes registrations whose temp-directory path no longer
