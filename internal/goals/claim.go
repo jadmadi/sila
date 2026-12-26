@@ -717,8 +717,20 @@ func clearSessionBinding(rootDir, slug, expectedSession string) error {
 		if !SameWorktreePath(ownerRoot, rootDir) {
 			ownerClaimPath := filepath.Join(ownerRoot, "goals", slug, "claim.json")
 			if fileExists(ownerClaimPath) {
-				if err := AtomicWriteFile(ownerClaimPath, data, 0644); err != nil {
-					return err
+				ownerClaim, ownerErr := readClaim(ownerClaimPath)
+				if ownerErr != nil {
+					return fmt.Errorf("read owner claim %s: %w", ownerClaimPath, ownerErr)
+				}
+				if ownerClaim != nil && ownerClaim.SessionID != "" && (expectedSession == "" || ownerClaim.SessionID == expectedSession) {
+					ownerClaim.SessionID = ""
+					ownerClaim.UpdatedAt = claim.UpdatedAt
+					ownerData, mErr := json.MarshalIndent(ownerClaim, "", "  ")
+					if mErr != nil {
+						return mErr
+					}
+					if err := AtomicWriteFile(ownerClaimPath, ownerData, 0644); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -734,8 +746,8 @@ func clearSessionBinding(rootDir, slug, expectedSession string) error {
 // FocusGoal deterministically binds an agent session to a goal and returns the
 // resulting claim. It claims the goal when free, refreshes the binding when the
 // same agent already holds it, and refuses when another agent holds it. A
-// session already bound to a different goal requires force, which clears all
-// old bindings before moving it.
+// session already bound to a different goal requires force, which claims the
+// target first and then clears all old bindings while holding the session lock.
 func FocusGoal(rootDir, slug, agent, note, session string, force bool) (*GoalClaim, error) {
 	session = strings.TrimSpace(session)
 	if session == "" {
@@ -758,15 +770,8 @@ func FocusGoal(rootDir, slug, agent, note, session string, force bool) (*GoalCla
 			otherBound = append(otherBound, bound)
 		}
 	}
-	if len(otherBound) > 0 {
-		if !force {
-			return nil, fmt.Errorf("session %q is already focused on goal %q (use --force to move the binding)", session, otherBound[0])
-		}
-		for _, bound := range otherBound {
-			if err := clearSessionBinding(rootDir, bound, session); err != nil {
-				return nil, fmt.Errorf("clear session binding on %q: %w", bound, err)
-			}
-		}
+	if len(otherBound) > 0 && !force {
+		return nil, fmt.Errorf("session %q is already focused on goal %q (use --force to move the binding)", session, otherBound[0])
 	}
 	if strings.TrimSpace(agent) == "" {
 		claimPath := filepath.Join(rootDir, "goals", slug, "claim.json")
@@ -781,7 +786,15 @@ func FocusGoal(rootDir, slug, agent, note, session string, force bool) (*GoalCla
 		}
 	}
 	cl, _, err := claimGoal(rootDir, slug, agent, note, session, force)
-	return cl, err
+	if err != nil {
+		return nil, err
+	}
+	for _, bound := range otherBound {
+		if clearErr := clearSessionBinding(rootDir, bound, session); clearErr != nil {
+			return nil, fmt.Errorf("clear session binding on %q: %w", bound, clearErr)
+		}
+	}
+	return cl, nil
 }
 
 // RecordClaimIteration records a test or progress attempt against an active claim.
