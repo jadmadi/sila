@@ -4,21 +4,24 @@ Give Claude Code the task once. After each switch, say only “Continue.” The 
 
 ## Cloud agent handoff
 
-Use the [full cloud assignment](resume-cloud.md) on
-`jadmadi/sila` at `docs/resume-program`. Start with 581 and keep working
-through all eligible tasks. Revisit blocked work after each review.
-The queue covers all 21 goals, including prerequisites for later studies.
-Use the execution map below to open each task card.
+Use the [full cloud assignment](resume-cloud.md) on `jadmadi/sila` at `main`.
+18 of the 21 planned goals (`563`–`575`, `579`–`583`) have landed and are
+archived in [GOALS_LOG.md](GOALS_LOG.md); see
+[docs/resume-sprint.md](../docs/resume-sprint.md) for current sprint status.
+Only the **3 live-gate goals** (`576`, `577`, `578`) remain in the active
+execution queue below.
 
 The original source snapshots refer to `38f719a`. Check each cited interface against the assigned commit, including upstream changes to readiness, claims and context budgets. If a requirement is already met, show the evidence and identify any remaining gap before changing code.
 
-## First milestone
+## First milestone (shipped)
 
-1. [Fix rapid switches](resume-switch-freshness/goal.md) so a second agent cannot silently reuse the first session’s record.
-2. [Exercise two switches](resume-switch-contract/goal.md) with isolated clients and a shared local store. Verify the newest evidence in both CLI and MCP.
-3. [Observe five real journeys](resume-switch-proof/goal.md) across ten switches. Require ten correct first actions, five accepted changes and zero developer recaps. No demo or benchmark can substitute.
+The three-goal rapid-switch milestone (`581` `resume-switch-freshness`, `582` `resume-switch-contract`, `583` `resume-switch-proof`) has landed on `main` and is archived in [GOALS_LOG.md](GOALS_LOG.md) with live proof recorded in [docs/resume-switch-results.md](../docs/resume-switch-results.md):
 
-A wrong-branch edit or leaked context stops the trial. An interrupted close should trigger a targeted check of Git and test evidence. Missing evidence remains unknown. A successful transport alone says nothing about completion.
+1. Fixed rapid switches (`581`) so a second agent cannot silently reuse the first session’s record.
+2. Exercised two switches (`582`, [docs/resume-switch.md](../docs/resume-switch.md)) with isolated clients and a shared local store across CLI and MCP.
+3. Observed five real journeys (`583`, [docs/resume-switch-results.md](../docs/resume-switch-results.md)) across ten switches with ten correct first actions, five accepted changes, and zero developer recaps.
+
+A wrong-branch edit or leaked context stops any live trial. An interrupted close should trigger a targeted check of Git and test evidence. Missing evidence remains unknown. A successful transport alone says nothing about completion.
 
 ## Supporting work
 
@@ -43,7 +46,7 @@ This is a proposal dated 2026-12-17. It does not enact a freeze, authorize outre
 
 ## Execution notes
 
-Run from the root of `jadmadi/sila`. Use `SILA_GOALS_ROOT="$PWD" sila goals ready --json` to check current eligibility and `sila goals packet resume-switch-freshness T-001 --json` for the first technical task. Never infer eligibility from a packet alone. Check the board, prerequisite evidence, and the task packet together before claiming. Stop on conflicts or stale references and amend the affected contract.
+Run from the root of `jadmadi/sila`. Use `SILA_GOALS_ROOT="$PWD" sila goals ready --json` to check current eligibility and `sila goals packet resume-paired-trial T-001 --json` to inspect the active live-trial contract. Never infer eligibility from a packet alone. Check the board, prerequisite evidence, and the task packet together before claiming. Stop on conflicts or stale references and amend the affected contract.
 
 1. Capture the latency baseline alongside the rapid-switch regression. Prioritize the two switches over all supporting studies. The component map and four-arm comparison guide later investment. Neither blocks the first milestone.
 2. Verify project identity and handoff visibility with branch-scoped fixtures before tuning stale advice. Reconcile the ready set and budget. Confirm both CLI and MCP preserve trust information. Shared code paths serialize with existing pending work. Do not start unrelated expansions to satisfy the calendar.
@@ -53,124 +56,13 @@ Run from the root of `jadmadi/sila`. Use `SILA_GOALS_ROOT="$PWD" sila goals read
 
 ## Execution map
 
-Sequence IDs are stable identifiers. Follow the dependency graph for execution order. Goals 579 through 583 feed the decision in 578. The first milestone starts at 581. The dependency list in each goal controls scheduling. Where a predecessor shares a file, recheck its changed interface before starting. Internal task IDs are local to the goal.
-
-### 563  [Prioritize the shared engineering workflow for 60 days](resume-focus-window/goal.md)
-
-Protect time for reliable cross-agent resumption while preserving supported workflows.
-
-Prerequisites: none.
-
-- [T-001  Record the scope decision and exceptions](resume-focus-window/tasks/T-001.md)
-
-### 564  [Keep stale instructions out of the next action](resume-trust-next/goal.md)
-
-An expired suggestion must never outrank the warning that invalidates it.
-
-Prerequisites: none.
-
-- [T-001  Use one eligibility decision for the compact briefing](resume-trust-next/tasks/T-001.md)
-- [T-002  Prove that each consumer treats stale content as history](resume-trust-next/tasks/T-002.md)
-
-### 565  [Use the same ready goals in the board and briefing](resume-ready-parity/goal.md)
-
-A session must be able to trust the work queue.
-
-Prerequisites: [resume-trust-next](resume-trust-next/goal.md).
-
-- [T-001  Centralize the ready predicate](resume-ready-parity/tasks/T-001.md)
-- [T-002  Derive the compact count from the shared predicate](resume-ready-parity/tasks/T-002.md)
-
-### 566  [Make lineage tests independent of ancestor checkout markers](resume-root-fixtures/goal.md)
-
-A passing lineage case must distinguish two registered projects.
-
-Prerequisites: none.
-
-- [T-001  Establish both repositories before registration](resume-root-fixtures/tasks/T-001.md)
-
-### 567  [Keep the serialized briefing within budget on long paths](resume-bounded-payload/goal.md)
-
-Reliable budgets must include the final serialized metadata.
-
-Prerequisites: none.
-
-- [T-001  Make pruning and measurement converge on final bytes](resume-bounded-payload/tasks/T-001.md)
-
-### 568  [Measure session start before optimizing it](resume-latency-baseline/goal.md)
-
-Separate SQLite, Git, goal scans and rendering so optimization follows measurements.
-
-Prerequisites: none.
-
-- [T-001  Build a repeatable local start benchmark](resume-latency-baseline/tasks/T-001.md)
-
-### 569  [Reuse one goal snapshot during session start](resume-single-scan/goal.md)
-
-Session setup should stay fast without hiding changed work.
-
-Prerequisites: [resume-latency-baseline](resume-latency-baseline/goal.md), [resume-ready-parity](resume-ready-parity/goal.md), [resume-bounded-payload](resume-bounded-payload/goal.md), [resume-trust-next](resume-trust-next/goal.md).
-
-- [T-001  Share request-local audit data across the two builders](resume-single-scan/tasks/T-001.md)
-- [T-002  Use the snapshot in both interactive consumers](resume-single-scan/tasks/T-002.md)
-
-### 570  [Separate scripted checks from real adoption evidence](resume-adoption-labels/goal.md)
-
-A scripted first-tool match cannot establish independent agent behavior.
-
-Prerequisites: none.
-
-- [T-001  Label evaluation outputs by evidence source](resume-adoption-labels/tasks/T-001.md)
-
-### 571  [Measure verification overhead without weakening evidence](resume-receipt-cost/goal.md)
-
-Reduce the work paid for unrelated changes while retaining every substantive check.
-
-Prerequisites: none.
-
-- [T-001  Replay invalidations against the release rule](resume-receipt-cost/tasks/T-001.md)
-
-### 572  [Prove safe reuse of identical verification work in shadow mode](resume-receipt-reuse/goal.md)
-
-An optimization must never turn unverified work green.
-
-Prerequisites: [resume-receipt-cost](resume-receipt-cost/goal.md).
-
-- [T-001  Compare per-goal decisions against uncached execution](resume-receipt-reuse/tasks/T-001.md)
-
-### 573  [Demonstrate a useful handoff in the first five minutes](resume-first-five-minutes/goal.md)
-
-A new user should see verifiable continuity before consenting to index personal logs.
-
-Prerequisites: none.
-
-- [T-001  Demonstrate one binary with progressive discovery](resume-first-five-minutes/tasks/T-001.md)
-
-### 574  [Isolate engine value from Markdown, skills and hooks](resume-study-protocol/goal.md)
-
-Separate gains from instructions and automation from gains attributable to shared history and retrieval.
-
-Prerequisites: none.
-
-- [T-001  Freeze eligibility, arms and interruption snapshots](resume-study-protocol/tasks/T-001.md)
-- [T-002  Precommit the outcome and stopping rules](resume-study-protocol/tasks/T-002.md)
-
-### 575  [Make the four-arm comparison reproducible offline](resume-study-runner/goal.md)
-
-Failures, leakage and duplicate runs can create fictitious productivity gains.
-
-Prerequisites: [resume-study-protocol](resume-study-protocol/goal.md).
-
-- [T-001  Build an isolated assignment runner](resume-study-runner/tasks/T-001.md)
-- [T-002  Score by matched case and expose incomplete results](resume-study-runner/tasks/T-002.md)
-- [T-003  Provide an opt-in study driver with a hard spend boundary](resume-study-runner/tasks/T-003.md)
-- [T-004  Verify the portable control without a Sila installation](resume-study-runner/tasks/T-004.md)
+Sequence IDs are stable identifiers. Only the three live-gate goals (`576`, `577`, `578`) remain open in `goals/`; the 18 shipped prerequisite goals are summarized in the historical reference table below.
 
 ### 576  [Run 120 matched continuations and report the result](resume-paired-trial/goal.md)
 
 Only real interrupted work can resolve whether the shared engine adds value over a good skill and hooks.
 
-Prerequisites: [resume-study-runner](resume-study-runner/goal.md), [resume-trust-next](resume-trust-next/goal.md), [resume-bounded-payload](resume-bounded-payload/goal.md), [resume-root-fixtures](resume-root-fixtures/goal.md), [resume-adoption-labels](resume-adoption-labels/goal.md).
+Shipped prerequisites: `resume-study-runner`, `resume-trust-next`, `resume-bounded-payload`, `resume-root-fixtures`, `resume-adoption-labels` (archived in [GOALS_LOG.md](GOALS_LOG.md); evidence in [docs/resume-protocol.md](../docs/resume-protocol.md), [docs/resume-runbook.md](../docs/resume-runbook.md), [docs/resume-sprint.md](../docs/resume-sprint.md)).
 
 - [T-001  Run the frozen comparison with blinded review](resume-paired-trial/tasks/T-001.md)
 
@@ -178,59 +70,41 @@ Prerequisites: [resume-study-runner](resume-study-runner/goal.md), [resume-trust
 
 A good benchmark alone cannot establish whether developers keep using Sila.
 
-Prerequisites: [resume-first-five-minutes](resume-first-five-minutes/goal.md), [resume-trust-next](resume-trust-next/goal.md).
+Shipped prerequisites: `resume-first-five-minutes`, `resume-trust-next` (archived in [GOALS_LOG.md](GOALS_LOG.md); evidence in [README.md](../README.md), [docs/resume-sprint.md](../docs/resume-sprint.md)).
 
 - [T-001  Freeze consent, observation and deletion procedures](resume-developer-pilot/tasks/T-001.md)
 - [T-002  Measure unprompted reuse after seven days](resume-developer-pilot/tasks/T-002.md)
-
-### 579  [Trace how Sila components feed one another](resume-component-map/goal.md)
-
-Show why each capability belongs in the same binary and what happens when it is absent.
-
-Prerequisites: none.
-
-- [T-001  Map producers, consumers and missing links](resume-component-map/tasks/T-001.md)
-
-### 580  [Measure the effect of disabling one component at a time](resume-component-replay/goal.md)
-
-Distinguish shared value from complexity and overhead before changing product boundaries.
-
-Prerequisites: [resume-component-map](resume-component-map/goal.md), [resume-latency-baseline](resume-latency-baseline/goal.md).
-
-- [T-001  Replay controlled omissions and one interaction](resume-component-replay/tasks/T-001.md)
-
-### 581  [Give each new agent the latest session on this branch](resume-switch-freshness/goal.md)
-
-The third agent must see what the second agent changed, even when both switches occur within an hour.
-
-Prerequisites: none.
-
-- [T-001  Distinguish a retried close from a second agent closing](resume-switch-freshness/tasks/T-001.md)
-
-### 582  [Carry the task through two switches without a developer recap](resume-switch-contract/goal.md)
-
-Claude starts a task, Codex changes the plan and OpenCode finishes from the updated evidence.
-
-Prerequisites: [resume-switch-freshness](resume-switch-freshness/goal.md), [resume-trust-next](resume-trust-next/goal.md).
-
-- [T-001  Define the smallest useful handoff for participating agents](resume-switch-contract/tasks/T-001.md)
-- [T-002  Run isolated CLI and MCP round trips across fresh processes](resume-switch-contract/tasks/T-002.md)
-
-### 583  [Prove Claude to Codex to OpenCode on real work](resume-switch-proof/goal.md)
-
-Make the two-switch experience the first product acceptance decision.
-
-Prerequisites: [resume-switch-contract](resume-switch-contract/goal.md).
-
-- [T-001  Observe five complete three-agent journeys with no recap](resume-switch-proof/tasks/T-001.md)
 
 ### 578  [Decide which integrated capabilities earn their cost](resume-investment-decision/goal.md)
 
 Make a product decision from outcomes and costs while preserving negative evidence.
 
-Prerequisites: [resume-focus-window](resume-focus-window/goal.md), [resume-single-scan](resume-single-scan/goal.md), [resume-paired-trial](resume-paired-trial/goal.md), [resume-developer-pilot](resume-developer-pilot/goal.md), [resume-receipt-cost](resume-receipt-cost/goal.md), [resume-component-replay](resume-component-replay/goal.md), [resume-switch-proof](resume-switch-proof/goal.md).
+Live prerequisites: [resume-paired-trial](resume-paired-trial/goal.md), [resume-developer-pilot](resume-developer-pilot/goal.md). Shipped prerequisites: `resume-focus-window`, `resume-single-scan`, `resume-receipt-cost`, `resume-component-replay`, `resume-switch-proof` (archived in [GOALS_LOG.md](GOALS_LOG.md); evidence in [docs/resume-window.md](../docs/resume-window.md), [docs/resume-latency.md](../docs/resume-latency.md), [docs/resume-receipts.md](../docs/resume-receipts.md), [docs/resume-component-results.md](../docs/resume-component-results.md), [docs/resume-switch-results.md](../docs/resume-switch-results.md)).
 
 - [T-001  Write a version-bound decision with counterevidence](resume-investment-decision/tasks/T-001.md)
+
+### Historical reference (18 shipped & archived goals)
+
+| ID  | Slug                      | Outcome / Evidence |
+| --- | ------------------------- | ------------------ |
+| 563 | `resume-focus-window`     | Shipped; [docs/resume-window.md](../docs/resume-window.md) |
+| 564 | `resume-trust-next`       | Shipped; archived in [GOALS_LOG.md](GOALS_LOG.md) |
+| 565 | `resume-ready-parity`     | Shipped; archived in [GOALS_LOG.md](GOALS_LOG.md) |
+| 566 | `resume-root-fixtures`    | Shipped; archived in [GOALS_LOG.md](GOALS_LOG.md) |
+| 567 | `resume-bounded-payload`  | Shipped; archived in [GOALS_LOG.md](GOALS_LOG.md) |
+| 568 | `resume-latency-baseline` | Shipped; [docs/resume-latency.md](../docs/resume-latency.md) |
+| 569 | `resume-single-scan`      | Shipped; archived in [GOALS_LOG.md](GOALS_LOG.md) |
+| 570 | `resume-adoption-labels`  | Shipped; archived in [GOALS_LOG.md](GOALS_LOG.md) |
+| 571 | `resume-receipt-cost`     | Shipped; [docs/resume-receipts.md](../docs/resume-receipts.md) |
+| 572 | `resume-receipt-reuse`    | Shipped; [docs/resume-shadow.md](../docs/resume-shadow.md) |
+| 573 | `resume-first-five-minutes` | Shipped; [README.md](../README.md) |
+| 574 | `resume-study-protocol`   | Shipped; [docs/resume-protocol.md](../docs/resume-protocol.md) |
+| 575 | `resume-study-runner`     | Shipped; [docs/resume-runbook.md](../docs/resume-runbook.md) |
+| 579 | `resume-component-map`    | Shipped; [docs/resume-components.md](../docs/resume-components.md) |
+| 580 | `resume-component-replay` | Shipped; [docs/resume-component-results.md](../docs/resume-component-results.md) |
+| 581 | `resume-switch-freshness` | Shipped; archived in [GOALS_LOG.md](GOALS_LOG.md) |
+| 582 | `resume-switch-contract`  | Shipped; [docs/resume-switch.md](../docs/resume-switch.md) |
+| 583 | `resume-switch-proof`     | Shipped; [docs/resume-switch-results.md](../docs/resume-switch-results.md) |
 
 ## Review and evidence
 

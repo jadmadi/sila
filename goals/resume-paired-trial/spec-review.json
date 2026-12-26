@@ -1,6 +1,6 @@
 {
   "schema_version": "sila/spec-review/v1",
-  "spec_digest": "b076feeba2887e887ee019e2fd564c01a87e40fb691bd322d047cb9e667c3c2c",
+  "spec_digest": "0574ab620dd8fae8c7691c96b3204581e900e66d6bb8bbb6506b01d18f53e53a",
   "reviewer": "antigravity-cloud (reconciled files.edit against main b2eb900)",
   "reviewed_at": "2026-12-26T06:42:00+00:00",
   "verdict": "ready",

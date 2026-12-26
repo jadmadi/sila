@@ -58,8 +58,8 @@ go version
 CGO_ENABLED=0 go build -o "$run_dir/sila" ./cmd/sila
 sila goals --no-sync --json
 sila goals ready --json
-sila goals readiness resume-switch-freshness --json
-sila goals packet resume-switch-freshness T-001 --json
+sila goals readiness resume-paired-trial --json
+sila goals packet resume-paired-trial T-001 --json
 ```
 
 Stop the affected step on command failure. Never fall back to an unrelated
@@ -69,39 +69,48 @@ sync external stores, install global hooks or change global configuration.
 A local claim in a cloud clone cannot exclude another clone. Check the
 assignment and existing claims before editing shared files.
 
-## Work queue
+## Work queue (live goals)
 
 Each name below expands to `goals/resume-NAME/`. Task numbers expand to
 `T-001`, `T-002` and so on inside that goal. Run each row left to right.
-The [execution map](resume-program.md#execution-map) links every card.
+The [execution map](resume-program.md#execution-map) links every active card.
 The order breaks ties between ready goals. Only the listed dependencies,
 task contracts, review requirements and required inputs gate execution.
-Skip a blocked row and scan the rest. Return to newly eligible work
-before starting lower-priority studies.
+Skip a blocked row and scan the rest.
 
-| ID  | Name                | Tasks   | Prior goals                 |
-| --- | ------------------- | ------- | --------------------------- |
-| 581 | switch-freshness    | 1       | none                        |
-| 568 | latency-baseline    | 1       | none                        |
-| 566 | root-fixtures       | 1       | none                        |
-| 564 | trust-next          | 1 2     | none                        |
-| 582 | switch-contract     | 1 2     | 581 564                     |
-| 565 | ready-parity        | 1 2     | 564                         |
-| 567 | bounded-payload     | 1       | none                        |
-| 569 | single-scan         | 1 2     | 568 565 567 564             |
-| 573 | first-five-minutes  | 1       | none                        |
-| 570 | adoption-labels     | 1       | none                        |
-| 579 | component-map       | 1       | none                        |
-| 580 | component-replay    | 1       | 579 568                     |
-| 571 | receipt-cost        | 1       | none                        |
-| 572 | receipt-reuse       | 1       | 571                         |
-| 574 | study-protocol      | 1 2     | none                        |
-| 575 | study-runner        | 1 2 3 4 | 574                         |
-| 577 | developer-pilot     | 1 2     | 573 564                     |
-| 563 | focus-window        | 1       | none                        |
-| 583 | switch-proof        | 1       | 582                         |
-| 576 | paired-trial        | 1       | 575 564 567 566 570         |
-| 578 | investment-decision | 1       | 563 569 576 577 571 580 583 |
+| ID  | Name                | Tasks | Prior live goals | Gate |
+| --- | ------------------- | ----- | ---------------- | ---- |
+| 577 | developer-pilot     | 1 2   | none (573, 564 shipped) | `T-001` signed off; `T-002` awaits 10 external developers (`0/10`) |
+| 576 | paired-trial        | 1     | none (575, 564, 567, 566, 570 shipped) | Manifest refrozen; awaits spend approval + 120 live runs (`0/120`) |
+| 578 | investment-decision | 1     | 576 577 (563, 569, 571, 580, 583 shipped) | Blocked on 576 and 577 (fail-closed `inconclusive`) |
+
+### Historical reference (shipped & archived)
+
+The 18 engineering and offline-evidence goals below have already landed on
+`main` and are archived in [GOALS_LOG.md](GOALS_LOG.md) and tracked in
+[docs/resume-sprint.md](../docs/resume-sprint.md). Do not dispatch them as
+open queue items.
+
+| ID  | Name               | Tasks   | Prior goals          | Status   |
+| --- | ------------------ | ------- | -------------------- | -------- |
+| 581 | switch-freshness   | 1       | none                 | archived |
+| 568 | latency-baseline   | 1       | none                 | archived |
+| 566 | root-fixtures      | 1       | none                 | archived |
+| 564 | trust-next         | 1 2     | none                 | archived |
+| 582 | switch-contract    | 1 2     | 581 564              | archived |
+| 565 | ready-parity       | 1 2     | 564                  | archived |
+| 567 | bounded-payload    | 1       | none                 | archived |
+| 569 | single-scan        | 1 2     | 568 565 567 564      | archived |
+| 573 | first-five-minutes | 1       | none                 | archived |
+| 570 | adoption-labels    | 1       | none                 | archived |
+| 579 | component-map      | 1       | none                 | archived |
+| 580 | component-replay   | 1       | 579 568              | archived |
+| 571 | receipt-cost       | 1       | none                 | archived |
+| 572 | receipt-reuse      | 1       | 571                  | archived |
+| 574 | study-protocol     | 1 2     | none                 | archived |
+| 575 | study-runner       | 1 2 3 4 | 574                  | archived |
+| 563 | focus-window       | 1       | none                 | archived |
+| 583 | switch-proof       | 1       | 582                  | archived |
 
 ## Execute one card at a time
 

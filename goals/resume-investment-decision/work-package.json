@@ -15,7 +15,7 @@
     {
       "id": "T-001",
       "title": "Write a version-bound decision with counterevidence",
-      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-focus-window resume-single-scan resume-paired-trial resume-developer-pilot resume-receipt-cost resume-component-replay resume-switch-proof. Feature breadth, stars, test counts and scripted adoption are insufficient proxies for successful handoffs.  Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-focus-window/goal.md, goals/resume-single-scan/goal.md, goals/resume-paired-trial/goal.md, goals/resume-developer-pilot/goal.md, goals/resume-receipt-cost/goal.md, goals/resume-component-replay/goal.md, goals/resume-switch-proof/goal.md.",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Live goal prerequisites: resume-paired-trial resume-developer-pilot. Shipped prerequisites (archived in goals/GOALS_LOG.md): resume-focus-window resume-single-scan resume-receipt-cost resume-component-replay resume-switch-proof. Feature breadth, stars, test counts and scripted adoption are insufficient proxies for successful handoffs. Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-paired-trial/goal.md, goals/resume-developer-pilot/goal.md, docs/resume-window.md, docs/resume-latency.md, docs/resume-receipts.md, docs/resume-component-results.md, docs/resume-switch-results.md, docs/resume-sprint.md, goals/GOALS_LOG.md.",
       "why": "Make a product decision from outcomes and costs while preserving negative evidence.",
       "depends_on": [],
       "files": {

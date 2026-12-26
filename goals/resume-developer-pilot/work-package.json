@@ -15,7 +15,7 @@
     {
       "id": "T-001",
       "title": "Freeze consent, observation and deletion procedures",
-      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-first-five-minutes resume-trust-next. The target audience regularly switches between two coding agents. No recruitment, telemetry or outreach is authorized by this plan.  Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-first-five-minutes/goal.md, goals/resume-trust-next/goal.md.",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites (shipped & archived in goals/GOALS_LOG.md): resume-first-five-minutes resume-trust-next. The target audience regularly switches between two coding agents. No recruitment, telemetry or outreach is authorized by this plan. Check prerequisite implementation evidence against the candidate before dispatch. Read docs/resume-sprint.md, README.md, goals/GOALS_LOG.md.",
       "why": "A good benchmark alone cannot establish whether developers keep using Sila.",
       "depends_on": [],
       "files": {
@@ -148,7 +148,7 @@
     {
       "id": "T-002",
       "title": "Measure unprompted reuse after seven days",
-      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-first-five-minutes resume-trust-next. The target audience regularly switches between two coding agents. No recruitment, telemetry or outreach is authorized by this plan.  After T-001 verify its result: Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only. Read predecessor outputs: docs/resume-pilot-guide.md. Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-first-five-minutes/goal.md, goals/resume-trust-next/goal.md.",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites (shipped & archived in goals/GOALS_LOG.md): resume-first-five-minutes resume-trust-next. The target audience regularly switches between two coding agents. No recruitment, telemetry or outreach is authorized by this plan. After T-001 verify its result: Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only. Read predecessor outputs: docs/resume-pilot-guide.md. Check prerequisite implementation evidence against the candidate before dispatch. Read docs/resume-sprint.md, README.md, goals/GOALS_LOG.md.",
       "why": "A good benchmark alone cannot establish whether developers keep using Sila.",
       "depends_on": [
         "T-001"

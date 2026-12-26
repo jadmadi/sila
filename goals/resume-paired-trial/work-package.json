@@ -15,7 +15,7 @@
     {
       "id": "T-001",
       "title": "Run the frozen comparison with blinded review",
-      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites: resume-study-runner resume-trust-next resume-bounded-payload resume-root-fixtures resume-adoption-labels. Offline scripted checks answer a different question. Use the frozen study, isolated candidate and approved corpus.  Check prerequisite implementation evidence against the candidate before dispatch. Read goals/resume-study-runner/goal.md, goals/resume-trust-next/goal.md, goals/resume-bounded-payload/goal.md, goals/resume-root-fixtures/goal.md, goals/resume-adoption-labels/goal.md.",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites (shipped & archived in goals/GOALS_LOG.md): resume-study-runner resume-trust-next resume-bounded-payload resume-root-fixtures resume-adoption-labels. Offline scripted checks answer a different question. Use the frozen study, isolated candidate and approved corpus. Check prerequisite implementation evidence against the candidate before dispatch. Read docs/resume-sprint.md, docs/resume-protocol.md, docs/resume-runbook.md, evals/resume-cases.json, goals/GOALS_LOG.md.",
       "why": "Only real interrupted work can resolve whether the shared engine adds value over a good skill and hooks.",
       "depends_on": [],
       "files": {
