@@ -310,15 +310,16 @@ func runProjectsRename(ui render.UI, dbPath string, dryRun, jsonOut bool, args [
 	printLedgerNote(ui, st.FilePath(), renamed.HashedFacts, old.ID, renamed.Project.ID)
 }
 
-// withDBFlag appends a shell-quoted --db flag when storePath differs from
-// store.DefaultDBPath() so copy-pasted commands never target the wrong ledger.
+// withDBFlag appends a shell-quoted --db flag whenever storePath differs from
+// store.DefaultDBPath() or was selected via SILA_DB so copy-pasted commands
+// remain bound to the same database even without inline env assignments.
 func withDBFlag(cmd, storePath string) string {
 	clean := filepath.Clean(strings.TrimSpace(storePath))
 	if clean == "" || clean == "." {
 		return cmd
 	}
 	def := filepath.Clean(store.DefaultDBPath())
-	if clean == def {
+	if strings.TrimSpace(os.Getenv("SILA_DB")) == "" && clean == def {
 		return cmd
 	}
 	quoted := "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"

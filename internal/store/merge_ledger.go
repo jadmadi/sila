@@ -6,6 +6,38 @@ import (
 	"time"
 )
 
+// factsHasHashColumnsTx reports whether the facts table already has the
+// fact_hash and prev_hash columns added in migration 19. Migration 18 runs
+// repairWorktreeProjects -> mergeProjectData before those columns exist.
+func factsHasHashColumnsTx(tx *sql.Tx) (bool, error) {
+	rows, err := tx.Query(`PRAGMA table_info(facts)`)
+	if err != nil {
+		return false, fmt.Errorf("inspect facts columns: %w", err)
+	}
+	defer rows.Close()
+
+	hasFactHash, hasPrevHash := false, false
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, fmt.Errorf("scan facts column info: %w", err)
+		}
+		switch name {
+		case "fact_hash":
+			hasFactHash = true
+		case "prev_hash":
+			hasPrevHash = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("iterate facts column info: %w", err)
+	}
+	return hasFactHash && hasPrevHash, nil
+}
+
 // chainIntactTx reports whether the fact hash chain inside tx is currently
 // intact with zero legacy unhashed blocks, duplicate hashes, broken prev_hash
 // links, or digest mismatches. It is used as a fail-closed guard before
@@ -86,7 +118,6 @@ func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string, deletedHashed []
 	var updates []resealItem
 	expectedPrev := GenesisHash
 	blockNum := 0
-	linkRootSeen := false
 	now := time.Now().UTC().Format(time.RFC3339)
 	nowNano := time.Now().UTC().Format(time.RFC3339Nano)
 
@@ -102,23 +133,12 @@ func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string, deletedHashed []
 		blockNum++
 		computed := ComputeFactHash(f, expectedPrev)
 		if f.PrevHash != expectedPrev || f.FactHash != computed {
-			selfComputed := ComputeFactHash(f, f.PrevHash)
-			recordInc := false
-			if f.FactHash != selfComputed {
-				recordInc = true
-				linkRootSeen = true
-			} else if f.PrevHash != expectedPrev && !linkRootSeen {
-				recordInc = true
-				linkRootSeen = true
-			}
 			item := resealItem{
 				id:        f.ID,
 				factHash:  computed,
 				prevHash:  expectedPrev,
-				recordInc: recordInc,
-			}
-			if recordInc {
-				item.inc = FactIncident{
+				recordInc: true,
+				inc: FactIncident{
 					ID:               "merge_" + FactID(f.ID, f.FactHash+computed+nowNano),
 					FactID:           f.ID,
 					IncidentType:     "rebaseline_merge",
@@ -129,7 +149,7 @@ func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string, deletedHashed []
 					Claim:            f.Claim,
 					Details:          fmt.Sprintf("block %d: re-sealed after project merge %s -> %s", blockNum, dropID, keepID),
 					CreatedAt:        now,
-				}
+				},
 			}
 			updates = append(updates, item)
 		}

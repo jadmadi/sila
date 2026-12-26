@@ -808,41 +808,67 @@ func mergeProjectData(tx *sql.Tx, srcID, dstID string) error {
 		}
 	}
 
-	// 2. Facts: fail closed before mutating if srcID owns hashed facts and the
-	// global ledger already has integrity violations, so tampering evidence is
-	// never deleted or obscured by a merge.
-	var srcHashed int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM facts WHERE project_id = ? AND fact_hash != ''`, srcID).Scan(&srcHashed); err != nil {
-		return fmt.Errorf("count hashed facts for merge %s: %w", srcID, err)
+	// 2. Facts: when hash columns exist (schema >= v19), fail closed before
+	// mutating if srcID owns hashed facts and the global ledger already has
+	// integrity violations, so tampering evidence is never deleted or obscured.
+	// Pre-hash schemas (migration 18) skip hash queries cleanly.
+	hasHashCols, err := factsHasHashColumnsTx(tx)
+	if err != nil {
+		return err
 	}
-	if srcHashed > 0 {
-		intact, err := chainIntactTx(tx)
-		if err != nil {
-			return err
+	var srcHashed int
+	if hasHashCols {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM facts WHERE project_id = ? AND fact_hash != ''`, srcID).Scan(&srcHashed); err != nil {
+			return fmt.Errorf("count hashed facts for merge %s: %w", srcID, err)
 		}
-		if !intact {
-			return fmt.Errorf("refusing to merge %d hashed fact(s) from %s into %s because the fact ledger has pre-existing integrity violations (in this or another project); run `sila facts verify` to inspect before deciding whether to authorize `sila facts rebaseline`", srcHashed, srcID, dstID)
+		if srcHashed > 0 {
+			intact, err := chainIntactTx(tx)
+			if err != nil {
+				return err
+			}
+			if !intact {
+				return fmt.Errorf("refusing to merge %d hashed fact(s) from %s into %s because the fact ledger has pre-existing integrity violations (in this or another project); run `sila facts verify` to inspect before deciding whether to authorize `sila facts rebaseline`", srcHashed, srcID, dstID)
+			}
 		}
 	}
 
 	// Handle potential (dstID, claim) collisions while capturing deleted hashed
 	// duplicates so durable merge provenance is recorded for every removed block.
-	factRows, err := tx.Query(`SELECT id, claim, COALESCE(fact_hash, ''), COALESCE(prev_hash, '') FROM facts WHERE project_id = ?`, srcID)
-	if err != nil {
-		return fmt.Errorf("query facts for merge: %w", err)
-	}
 	var facts []Fact
-	for factRows.Next() {
-		var f Fact
-		if err := factRows.Scan(&f.ID, &f.Claim, &f.FactHash, &f.PrevHash); err != nil {
-			factRows.Close()
+	if hasHashCols {
+		factRows, err := tx.Query(`SELECT id, claim, COALESCE(fact_hash, ''), COALESCE(prev_hash, '') FROM facts WHERE project_id = ?`, srcID)
+		if err != nil {
+			return fmt.Errorf("query facts for merge: %w", err)
+		}
+		for factRows.Next() {
+			var f Fact
+			if err := factRows.Scan(&f.ID, &f.Claim, &f.FactHash, &f.PrevHash); err != nil {
+				factRows.Close()
+				return err
+			}
+			facts = append(facts, f)
+		}
+		factRows.Close()
+		if err := factRows.Err(); err != nil {
 			return err
 		}
-		facts = append(facts, f)
-	}
-	factRows.Close()
-	if err := factRows.Err(); err != nil {
-		return err
+	} else {
+		factRows, err := tx.Query(`SELECT id, claim FROM facts WHERE project_id = ?`, srcID)
+		if err != nil {
+			return fmt.Errorf("query facts for merge: %w", err)
+		}
+		for factRows.Next() {
+			var f Fact
+			if err := factRows.Scan(&f.ID, &f.Claim); err != nil {
+				factRows.Close()
+				return err
+			}
+			facts = append(facts, f)
+		}
+		factRows.Close()
+		if err := factRows.Err(); err != nil {
+			return err
+		}
 	}
 
 	var deletedHashed []Fact

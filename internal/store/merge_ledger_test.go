@@ -40,7 +40,8 @@ func TestMergeProjectsResealsIntactFactLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.InsertMemo(other.ID, "trailing other project memo", "agent", "", nil); err != nil {
+	trailing, err := st.InsertMemo(other.ID, "trailing other project memo", "agent", "", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,7 +74,7 @@ func TestMergeProjectsResealsIntactFactLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FactIncidents: %v", err)
 	}
-	foundMoved, foundDeleted := false, false
+	foundMoved, foundDeleted, foundTrailing := false, false, false
 	for _, inc := range incidents {
 		if inc.FactID == moved.ID && inc.IncidentType == "rebaseline_merge" && strings.Contains(inc.Details, drop.ID+" -> "+keep.ID) {
 			foundMoved = true
@@ -81,12 +82,18 @@ func TestMergeProjectsResealsIntactFactLedger(t *testing.T) {
 		if inc.FactID == deletedDup.ID && inc.IncidentType == "rebaseline_merge" && inc.StoredHash == deletedDup.FactHash && strings.Contains(inc.Details, "deleted duplicate fact") {
 			foundDeleted = true
 		}
+		if inc.FactID == trailing.ID && inc.IncidentType == "rebaseline_merge" && inc.StoredHash == trailing.FactHash {
+			foundTrailing = true
+		}
 	}
 	if !foundMoved {
 		t.Fatalf("expected rebaseline_merge provenance for moved fact %s, got %+v", moved.ID, incidents)
 	}
 	if !foundDeleted {
 		t.Fatalf("expected rebaseline_merge provenance for deleted duplicate %s, got %+v", deletedDup.ID, incidents)
+	}
+	if !foundTrailing {
+		t.Fatalf("expected rebaseline_merge provenance for re-linked trailing fact %s, got %+v", trailing.ID, incidents)
 	}
 }
 
@@ -231,5 +238,52 @@ func TestMergeAliasDuplicatesStopsOnPreExistingTampering(t *testing.T) {
 	_, err = st.MergeAliasDuplicates()
 	if err == nil || !strings.Contains(err.Error(), "sila facts verify") {
 		t.Fatalf("expected MergeAliasDuplicates to stop on tampering, got %v", err)
+	}
+}
+
+func TestMergeProjectDataPreHashSchemaCompatibility(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "prehash-v17.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Simulate a schema-v17 facts table before migration 19 adds fact_hash/prev_hash.
+	stmts := []string{
+		`DROP TABLE IF EXISTS facts_fts`,
+		`DROP TABLE IF EXISTS facts`,
+		`CREATE TABLE facts (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, claim TEXT NOT NULL, repo_files TEXT NOT NULL DEFAULT '[]', tools TEXT NOT NULL DEFAULT '[]')`,
+		`CREATE VIRTUAL TABLE facts_fts USING fts5(id UNINDEXED, project_id UNINDEXED, claim, repo_files, tools)`,
+		`INSERT INTO projects(id, path, created_at) VALUES ('keep-v17', '/tmp/keep-v17', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO projects(id, path, created_at) VALUES ('drop-v17', '/tmp/drop-v17', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO facts(id, project_id, claim) VALUES ('f1', 'keep-v17', 'dup claim')`,
+		`INSERT INTO facts(id, project_id, claim) VALUES ('f2', 'drop-v17', 'dup claim')`,
+		`INSERT INTO facts(id, project_id, claim) VALUES ('f3', 'drop-v17', 'moved claim')`,
+	}
+	for _, q := range stmts {
+		if _, err := st.DB.Exec(q); err != nil {
+			t.Fatalf("setup %q: %v", q, err)
+		}
+	}
+
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mergeProjectData(tx, "drop-v17", "keep-v17"); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("mergeProjectData on pre-hash schema failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var count int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM facts WHERE project_id = 'keep-v17'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("keep-v17 facts after pre-hash merge = %d, want 2", count)
 	}
 }

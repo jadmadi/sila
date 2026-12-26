@@ -169,4 +169,13 @@ func TestPrintLedgerNoteIncludesNonDefaultDBFlag(t *testing.T) {
 	if !strings.Contains(out, "--yes") {
 		t.Fatalf("expected --yes in rebaseline command, got:\n%s", out)
 	}
+
+	// Even when SILA_DB matches DefaultDBPath(), --db must still be emitted.
+	t.Setenv("SILA_DB", customDB)
+	envOut := captureStdout(t, func() {
+		printLedgerNote(ui, customDB, 1, "old-proj", "new-proj")
+	})
+	if !strings.Contains(envOut, "--db='"+customDB+"'") {
+		t.Fatalf("expected --db flag when selected via SILA_DB, got:\n%s", envOut)
+	}
 }
