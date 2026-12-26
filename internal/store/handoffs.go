@@ -413,7 +413,13 @@ func (s *Store) PopEligibleHandoff(ctx context.Context, projectID, branch, cwd, 
 // completed). Terminal handoffs (resolved, cancelled, superseded) cannot be
 // transitioned and return ErrHandoffInvalidTransition.
 func (s *Store) ResolveHandoff(ctx context.Context, handoffID string) error {
-	res, err := s.DB.ExecContext(ctx, `
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `
 		UPDATE handoffs
 		SET status = 'resolved'
 		WHERE id = ? AND status IN ('pending', 'open', 'claimed')
@@ -426,10 +432,10 @@ func (s *Store) ResolveHandoff(ctx context.Context, handoffID string) error {
 		return err
 	}
 	if rows > 0 {
-		return nil
+		return tx.Commit()
 	}
 	var status string
-	err = s.DB.QueryRowContext(ctx, `SELECT status FROM handoffs WHERE id = ?`, handoffID).Scan(&status)
+	err = tx.QueryRowContext(ctx, `SELECT status FROM handoffs WHERE id = ?`, handoffID).Scan(&status)
 	if err == sql.ErrNoRows {
 		return ErrHandoffNotFound
 	}
@@ -442,7 +448,13 @@ func (s *Store) ResolveHandoff(ctx context.Context, handoffID string) error {
 // CancelHandoff retracts an open or pending handoff. Claimed or terminal
 // handoffs cannot be cancelled and return ErrHandoffInvalidTransition.
 func (s *Store) CancelHandoff(ctx context.Context, handoffID string) error {
-	res, err := s.DB.ExecContext(ctx, `
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `
 		UPDATE handoffs
 		SET status = 'cancelled'
 		WHERE id = ? AND status IN ('pending', 'open')
@@ -455,10 +467,10 @@ func (s *Store) CancelHandoff(ctx context.Context, handoffID string) error {
 		return err
 	}
 	if rows > 0 {
-		return nil
+		return tx.Commit()
 	}
 	var status string
-	err = s.DB.QueryRowContext(ctx, `SELECT status FROM handoffs WHERE id = ?`, handoffID).Scan(&status)
+	err = tx.QueryRowContext(ctx, `SELECT status FROM handoffs WHERE id = ?`, handoffID).Scan(&status)
 	if err == sql.ErrNoRows {
 		return ErrHandoffNotFound
 	}

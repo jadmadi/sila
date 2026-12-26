@@ -679,8 +679,9 @@ func acquireSessionFocusLock(rootDir, session string, timeout time.Duration) (fu
 }
 
 // clearSessionBinding removes the session binding from a goal's claim while
-// leaving the claim itself in place.
-func clearSessionBinding(rootDir, slug string) error {
+// leaving the claim itself in place. When expectedSession is non-empty, it
+// preserves the binding if another session has already taken ownership.
+func clearSessionBinding(rootDir, slug, expectedSession string) error {
 	rootDir = resolveGoalsRootDir(rootDir)
 	goalDir := filepath.Join(rootDir, "goals", slug)
 	claimPath := filepath.Join(goalDir, "claim.json")
@@ -697,6 +698,9 @@ func clearSessionBinding(rootDir, slug string) error {
 	if claim == nil || claim.SessionID == "" {
 		return nil
 	}
+	if expectedSession != "" && claim.SessionID != expectedSession {
+		return nil
+	}
 	claim.SessionID = ""
 	claim.UpdatedAt = time.Now().UTC()
 	data, err := json.MarshalIndent(claim, "", "  ")
@@ -706,6 +710,17 @@ func clearSessionBinding(rootDir, slug string) error {
 	if fileExists(claimPath) {
 		if err := AtomicWriteFile(claimPath, data, 0644); err != nil {
 			return err
+		}
+	}
+	if strings.TrimSpace(claim.WorktreePath) != "" {
+		ownerRoot := resolveGoalsRootDir(claim.WorktreePath)
+		if !SameWorktreePath(ownerRoot, rootDir) {
+			ownerClaimPath := filepath.Join(ownerRoot, "goals", slug, "claim.json")
+			if fileExists(ownerClaimPath) {
+				if err := AtomicWriteFile(ownerClaimPath, data, 0644); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if fileExists(SharedClaimPath(rootDir, slug)) {
@@ -748,7 +763,7 @@ func FocusGoal(rootDir, slug, agent, note, session string, force bool) (*GoalCla
 			return nil, fmt.Errorf("session %q is already focused on goal %q (use --force to move the binding)", session, otherBound[0])
 		}
 		for _, bound := range otherBound {
-			if err := clearSessionBinding(rootDir, bound); err != nil {
+			if err := clearSessionBinding(rootDir, bound, session); err != nil {
 				return nil, fmt.Errorf("clear session binding on %q: %w", bound, err)
 			}
 		}
