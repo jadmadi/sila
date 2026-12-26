@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -203,12 +204,12 @@ func runProjectsMerge(ui render.UI, dbPath string, force, dryRun, jsonOut bool, 
 		os.Exit(1)
 	}
 
-	hashed, err := st.HashedFactCount(drop.ID)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "sila projects merge: count hashed facts: %v\n", err)
-		os.Exit(1)
-	}
 	if dryRun {
+		hashed, err := st.HashedFactCount(drop.ID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sila projects merge: count hashed facts: %v\n", err)
+			os.Exit(1)
+		}
 		stats, _ := st.ProjectsWithCounts()
 		var dropStat store.ProjectStat
 		for _, s := range stats {
@@ -225,7 +226,13 @@ func runProjectsMerge(ui render.UI, dbPath string, force, dryRun, jsonOut bool, 
 		return
 	}
 
-	if err := st.MergeProjects(keep.ID, drop.ID); err != nil {
+	hashed, err := st.MergeProjectsCount(keep.ID, drop.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrMergeBlockedByLedger) {
+			fmt.Fprintf(os.Stderr, "sila projects merge: refusing to merge hashed facts from %s into %s because the fact ledger has pre-existing integrity violations (in this or another project); run `%s` to inspect before deciding whether to authorize `%s`\n",
+				drop.ID, keep.ID, withDBFlag("sila facts verify", st.FilePath()), withDBFlag("sila facts rebaseline", st.FilePath()))
+			os.Exit(1)
+		}
 		fmt.Fprintf(os.Stderr, "sila projects merge: %v\n", err)
 		os.Exit(1)
 	}
@@ -312,17 +319,20 @@ func runProjectsRename(ui render.UI, dbPath string, dryRun, jsonOut bool, args [
 
 // withDBFlag appends a shell-quoted --db flag whenever storePath differs from
 // store.DefaultDBPath() or was selected via SILA_DB so copy-pasted commands
-// remain bound to the same database even without inline env assignments.
+// remain bound to the exact opened database path (preserving any whitespace).
 func withDBFlag(cmd, storePath string) string {
-	clean := filepath.Clean(strings.TrimSpace(storePath))
-	if clean == "" || clean == "." {
+	if storePath == "" {
+		return cmd
+	}
+	clean := filepath.Clean(storePath)
+	if clean == "." {
 		return cmd
 	}
 	def := filepath.Clean(store.DefaultDBPath())
-	if strings.TrimSpace(os.Getenv("SILA_DB")) == "" && clean == def {
+	if strings.TrimSpace(os.Getenv("SILA_DB")) == "" && clean == def && storePath == clean {
 		return cmd
 	}
-	quoted := "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
+	quoted := "'" + strings.ReplaceAll(storePath, "'", `'\''`) + "'"
 	return cmd + " --db=" + quoted
 }
 

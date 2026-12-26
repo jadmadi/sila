@@ -271,7 +271,7 @@ func TestMergeProjectDataPreHashSchemaCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mergeProjectData(tx, "drop-v17", "keep-v17"); err != nil {
+	if _, err := mergeProjectData(tx, "drop-v17", "keep-v17"); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("mergeProjectData on pre-hash schema failed: %v", err)
 	}

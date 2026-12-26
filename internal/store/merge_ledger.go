@@ -1,10 +1,33 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrMergeBlockedByLedger is returned when MergeProjects refuses to mutate
+// hashed facts because the global fact ledger already has integrity violations.
+var ErrMergeBlockedByLedger = errors.New("fact ledger has pre-existing integrity violations")
+
+// mergeIncidentID generates a collision-resistant SHA-256 incident ID so
+// large multi-thousand-block merges never collide or drop audit provenance.
+func mergeIncidentID(prefix, factID, storedHash, computedHash, nowNano string) string {
+	h := sha256.New()
+	h.Write([]byte(prefix))
+	h.Write([]byte{0})
+	h.Write([]byte(factID))
+	h.Write([]byte{0})
+	h.Write([]byte(storedHash))
+	h.Write([]byte{0})
+	h.Write([]byte(computedHash))
+	h.Write([]byte{0})
+	h.Write([]byte(nowNano))
+	return prefix + "_" + hex.EncodeToString(h.Sum(nil))
+}
 
 // factsHasHashColumnsTx reports whether the facts table already has the
 // fact_hash and prev_hash columns added in migration 19. Migration 18 runs
@@ -139,7 +162,7 @@ func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string, deletedHashed []
 				prevHash:  expectedPrev,
 				recordInc: true,
 				inc: FactIncident{
-					ID:               "merge_" + FactID(f.ID, f.FactHash+computed+nowNano),
+					ID:               mergeIncidentID("merge", f.ID, f.FactHash, computed, nowNano),
 					FactID:           f.ID,
 					IncidentType:     "rebaseline_merge",
 					StoredHash:       f.FactHash,
@@ -166,7 +189,7 @@ func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string, deletedHashed []
 	}
 
 	stmtInc, err := tx.Prepare(`
-		INSERT OR IGNORE INTO fact_incidents(
+		INSERT INTO fact_incidents(
 			id, fact_id, incident_type, stored_hash, computed_hash,
 			stored_prev_hash, expected_prev_hash, claim, details, created_at
 		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -177,7 +200,7 @@ func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string, deletedHashed []
 	defer stmtInc.Close()
 
 	for _, del := range deletedHashed {
-		incID := "merge_del_" + FactID(del.ID, del.FactHash+dropID+keepID+nowNano)
+		incID := mergeIncidentID("merge_del", del.ID, del.FactHash, dropID+"->"+keepID, nowNano)
 		details := fmt.Sprintf("deleted duplicate fact during project merge %s -> %s", dropID, keepID)
 		if _, err := stmtInc.Exec(
 			incID, del.ID, "rebaseline_merge", del.FactHash, "",
