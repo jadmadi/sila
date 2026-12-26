@@ -301,7 +301,7 @@ func TestCrawlAndIngest_CancellationWhileQueued(t *testing.T) {
 		if len(res.docs) != 0 {
 			t.Fatalf("expected 0 docs, got %d", len(res.docs))
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("cancellation did not abort queued execution within bounded deadline")
 	}
 

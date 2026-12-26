@@ -94,7 +94,7 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 	commitMsg := gc.commitMsg
 
 	machineRead := jsonOut || toonOut || outModes.porcelain
-	readOnly := (machineRead && !outModes.sync) || noSync || checkMode || statsMode || filterMode != "" || sessionID != ""
+	readOnly := ((machineRead && !outModes.sync) || noSync || checkMode || statsMode || filterMode != "" || sessionID != "") && !gc.resolveMode
 	if readOnly {
 		targetDir = gc.resolveCanonicalReadDir(targetDir)
 	} else if targetDir == "" {
@@ -201,7 +201,14 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 	var clearedClaims []string
 	var mutations []string
 	syncPerformed := false
-	if !noSync && !checkMode && filterMode == "" && res.Total > 0 && (!machineRead || outModes.sync) {
+	syncOpts := goals.SyncReadmeOptions{
+		Stage:     stage,
+		CommitMsg: commitMsg,
+		Force:     gc.force || gc.resolveMode,
+		Resolve:   gc.resolveMode,
+	}
+	skipByPolicy, skipPolicyReason := goals.ShouldSkipReadmeSync(targetDir, syncOpts)
+	if !noSync && !checkMode && filterMode == "" && res.Total > 0 && (!machineRead || outModes.sync || gc.resolveMode) {
 		rootDir := goals.ResolveGoalsRootDir(targetDir)
 		readmePath := filepath.Join(rootDir, "goals", "README.md")
 		before, _ := os.ReadFile(readmePath)
@@ -212,16 +219,19 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 			fmt.Fprintf(os.Stderr, "sila goals: clear closed claims: %v\n", err)
 			os.Exit(1)
 		}
-		if err := goals.SyncReadmeWithOpts(targetDir, res, goals.SyncReadmeOptions{Stage: stage, CommitMsg: commitMsg, ExtraPaths: clearedClaims}); err != nil {
-			fmt.Fprintf(os.Stderr, "sila goals: sync README: %v\n", err)
-			os.Exit(1)
-		}
-		after, _ := os.ReadFile(readmePath)
-		if !bytes.Equal(before, after) {
-			mutations = append(mutations, "goals/README.md")
-		}
 		mutations = append(mutations, clearedClaims...)
-		syncPerformed = true
+		if !skipByPolicy {
+			syncOpts.ExtraPaths = clearedClaims
+			if err := goals.SyncReadmeWithOpts(targetDir, res, syncOpts); err != nil {
+				fmt.Fprintf(os.Stderr, "sila goals: sync README: %v\n", err)
+				os.Exit(1)
+			}
+			after, _ := os.ReadFile(readmePath)
+			if !bytes.Equal(before, after) {
+				mutations = append(mutations, "goals/README.md")
+			}
+			syncPerformed = true
+		}
 	}
 
 	matchesFilter := func(g goals.Goal) bool {
@@ -388,12 +398,18 @@ func (gc *goalsContext) renderAudit(targetDir string) {
 		return
 	}
 
-	if goalsSyncNotice(noSync, false, outModes.quiet, filterMode, res.Total) {
+	if !skipByPolicy && goalsSyncNotice(noSync, false, outModes.quiet, filterMode, res.Total) {
 		marker := "ℹ"
 		if gc.ascii {
 			marker = "[i]"
 		}
 		fmt.Fprintf(os.Stdout, "%s goals/README.md will be reconciled after this report (use --no-sync to preview only)\n\n", ui.Dim(marker))
+	} else if skipByPolicy && goalsSyncNotice(noSync, false, outModes.quiet, filterMode, res.Total) {
+		marker := "ℹ"
+		if gc.ascii {
+			marker = "[i]"
+		}
+		fmt.Fprintf(os.Stdout, "%s Skipping goals/README.md sync (%s; use --force to override)\n\n", ui.Dim(marker), skipPolicyReason)
 	}
 	goals.PrintAuditTable(ui, res, filterMode, showAll, gc.ascii)
 	if !outModes.quiet {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +61,8 @@ func detectOverlaps(st *store.Store, rows []store.LoadMessage) int {
 type Result struct {
 	Tool       string
 	Messages   int
+	Sessions   int
+	Projects   []string
 	NewRecords int
 	Merged     int
 	Overlaps   int
@@ -97,17 +100,25 @@ type Options struct {
 }
 
 // Run executes the ingest for the requested tools into st.
+// st may be nil only when opts.DryRun is true.
 func Run(st *store.Store, opts Options) ([]Result, error) {
 	return runWithSources(st, loaders.AllSources(), opts)
 }
 
+// Preview runs a strictly read-only ingest scan without writing to st (st may be nil).
+func Preview(st *store.Store, opts Options) ([]Result, error) {
+	opts.DryRun = true
+	return Run(st, opts)
+}
+
 // loaded is the read-only result of one tool's load phase, ready to be committed.
 type loaded struct {
-	name  string
-	wmKey string // watermark key; defaults to name, scoped for per-repo git
-	msgs  []loaders.Message
-	newWM string
-	err   error
+	name      string
+	wmKey     string // watermark key; defaults to name, scoped for per-repo git
+	filterSel string // resolved project selector used for strict normalize filtering
+	msgs      []loaders.Message
+	newWM     string
+	err       error
 }
 
 // runWithSources is Run with an injectable source map (used by tests to avoid
@@ -227,36 +238,159 @@ func runWithSources(st *store.Store, sources map[string]*loaders.Source, opts Op
 	return results, nil
 }
 
+// SyntheticNoProjectPath returns the canonicalized-free synthetic directory path
+// assigned to transcript messages that have no working directory.
+func SyntheticNoProjectPath() string {
+	return filepath.Clean(filepath.Join(os.Getenv("HOME"), "sila", "no-project"))
+}
+
+// resolveSymlinksPreserveNonexistent resolves filesystem symlinks on the deepest
+// existing ancestor of p without walking up to any enclosing Git root.
+func resolveSymlinksPreserveNonexistent(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	cur := clean
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := []string{resolved}
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Clean(filepath.Join(parts...))
+		}
+	}
+}
+
+// IsSyntheticNoProjectSelector reports whether sel explicitly targets the
+// synthetic no-project bucket (by name, path, or symlink alias) without
+// collapsing through any enclosing Git repository root.
+func IsSyntheticNoProjectSelector(sel string) bool {
+	sel = strings.TrimSpace(sel)
+	if sel == "" {
+		return false
+	}
+	if strings.EqualFold(sel, "no-project") {
+		return true
+	}
+	noProj := SyntheticNoProjectPath()
+	noProjReal := resolveSymlinksPreserveNonexistent(noProj)
+	check := func(candidate string) bool {
+		c := filepath.Clean(candidate)
+		if c == noProj || c == noProjReal {
+			return true
+		}
+		cr := resolveSymlinksPreserveNonexistent(c)
+		return cr == noProj || cr == noProjReal
+	}
+	if check(sel) {
+		return true
+	}
+	if abs, err := filepath.Abs(sel); err == nil && check(abs) {
+		return true
+	}
+	return false
+}
+
+// resolveProjectFilter canonicalizes an explicit project selector for strict
+// filtering: existing directories (including relative paths like ".") resolve to
+// their canonical project root path, and registered project IDs resolve to their
+// stored canonical path so distinct repos sharing a basename never collide.
+func resolveProjectFilter(st *store.Store, sel string) string {
+	sel = strings.TrimSpace(sel)
+	if sel == "" {
+		return ""
+	}
+	if IsSyntheticNoProjectSelector(sel) {
+		return SyntheticNoProjectPath()
+	}
+	if st != nil && !filepath.IsAbs(sel) && !strings.ContainsRune(sel, filepath.Separator) && sel != "." && sel != ".." {
+		if p, err := st.ResolveProject(sel); err == nil && p.Path != "" {
+			return store.CanonicalProjectPath(p.Path)
+		}
+	}
+	if fi, err := os.Stat(sel); err == nil && fi.IsDir() {
+		if abs, aErr := filepath.Abs(sel); aErr == nil {
+			return store.CanonicalProjectPath(abs)
+		}
+		return store.CanonicalProjectPath(sel)
+	}
+	if filepath.IsAbs(sel) {
+		return store.CanonicalProjectPath(sel)
+	}
+	return sel
+}
+
+func gitScopeFor(st *store.Store, selector string) (string, string) {
+	if st != nil {
+		return st.GitScope(selector)
+	}
+	dir := strings.TrimSpace(selector)
+	if dir == "" {
+		if wd, err := os.Getwd(); err == nil {
+			dir = wd
+		}
+	} else if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		if abs, aErr := filepath.Abs(dir); aErr == nil {
+			dir = abs
+		}
+	}
+	dir = store.CanonicalProjectPath(dir)
+	return dir, "git:" + store.ProjectID(dir)
+}
+
 // loadTool runs the read-only loader scan for one source.
 func loadTool(st *store.Store, src *loaders.Source, opts Options) loaded {
-	ld := loaded{name: src.Name, wmKey: src.Name}
+	filterSel := resolveProjectFilter(st, opts.ProjectSel)
+	ld := loaded{name: src.Name, wmKey: src.Name, filterSel: filterSel}
 	loader, err := loaders.BuildLoader(src)
 	if err != nil {
 		ld.err = err
 		return ld
 	}
+	isSyntheticNoProj := IsSyntheticNoProjectSelector(filterSel)
 	var projSel *string
-	if opts.ProjectSel != "" {
-		s := opts.ProjectSel
+	if filterSel != "" && !isSyntheticNoProj {
+		s := filterSel
 		projSel = &s
 	}
 	// Git is repository-scoped: the loader needs a directory, not a project
 	// selector, and its cursor is tracked per repository so a sync in one
 	// workspace cannot skip commits in another.
 	if src.Name == "git" {
-		repoDir, wmKey := st.GitScope(opts.ProjectSel)
+		repoDir, wmKey := gitScopeFor(st, opts.ProjectSel)
 		ld.wmKey = wmKey
 		projSel = &repoDir
+	} else if isSyntheticNoProj {
+		ld.wmKey = src.Name + ":synthetic:no-project"
 	} else if opts.ProjectSel != "" {
 		ld.wmKey = src.Name + ":" + opts.ProjectSel
 	}
-	wm, err := st.GetWatermark(opts.RunID, ld.wmKey)
-	if err != nil {
-		ld.err = err
-		return ld
-	}
-	if wm == "" && opts.ProjectSel != "" && src.Name != "git" {
-		wm, _ = st.GetWatermark(opts.RunID, src.Name)
+	var wm string
+	if st != nil {
+		wm, err = st.GetWatermark(opts.RunID, ld.wmKey)
+		if err != nil {
+			ld.err = err
+			return ld
+		}
+		if wm == "" && opts.ProjectSel != "" && src.Name != "git" && !isSyntheticNoProj {
+			// Preserve legacy <tool>:<projectID> scoped cursors when selector was
+			// canonicalized from a project ID to a directory path.
+			if p, ok, pErr := st.ProjectForDir(filterSel); pErr == nil && ok && p.ID != "" && p.ID != opts.ProjectSel {
+				wm, _ = st.GetWatermark(opts.RunID, src.Name+":"+p.ID)
+			}
+			if wm == "" {
+				wm, _ = st.GetWatermark(opts.RunID, src.Name)
+			}
+		}
 	}
 	if opts.Full {
 		// A full run re-reads every source record, which backfills source
@@ -290,13 +424,16 @@ func commitTool(st *store.Store, ld loaded, opts Options) Result {
 		return res
 	}
 	res.Messages = len(ld.msgs)
-	rows, err := normalize(st, ld.name, ld.msgs, opts.ProjectSel, opts.DryRun)
+	dryRun := opts.DryRun || st == nil
+	rows, projects, err := normalizeWithProjects(st, ld.name, ld.msgs, ld.filterSel, dryRun)
 	if err != nil {
 		res.Error = err
 		return res
 	}
+	res.Sessions = countDistinctSessions(rows)
+	res.Projects = projects
 	wmToCommit := ld.newWM
-	if opts.DryRun {
+	if dryRun {
 		res.NewRecords = len(rows)
 		return res
 	}
@@ -331,34 +468,67 @@ func commitTool(st *store.Store, ld loaded, opts Options) Result {
 	return res
 }
 
+func countDistinctSessions(rows []store.LoadMessage) int {
+	if len(rows) == 0 {
+		return 0
+	}
+	seen := make(map[string]struct{})
+	for _, r := range rows {
+		if id := strings.TrimSpace(r.SessionID); id != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return 1
+	}
+	return len(seen)
+}
+
 // normalize resolves each message's project id and content hash, falling back
 // to a synthetic project for messages without a working dir. When projectSel is
-// set, dirs that don't match it are dropped at load time by the loaders.
+// set, unrelated directories and unscoped messages (empty ProjectDir) are dropped
+// so scoped syncs never import unrelated repositories.
 func normalize(st *store.Store, tool string, msgs []loaders.Message, projectSel string, dryRun bool) ([]store.LoadMessage, error) {
+	rows, _, err := normalizeWithProjects(st, tool, msgs, projectSel, dryRun)
+	return rows, err
+}
+
+func normalizeWithProjects(st *store.Store, tool string, msgs []loaders.Message, projectSel string, dryRun bool) ([]store.LoadMessage, []string, error) {
 	rows := make([]store.LoadMessage, 0, len(msgs))
 	seen := map[string]string{} // projectDir -> id
+	syntheticNoProject := SyntheticNoProjectPath()
 	for _, m := range msgs {
-		if projectSel != "" && m.ProjectDir != "" && !dirMatches(m.ProjectDir, projectSel) {
-			continue
+		if projectSel != "" {
+			if strings.TrimSpace(m.ProjectDir) == "" {
+				if !IsSyntheticNoProjectSelector(projectSel) {
+					continue
+				}
+			} else if IsSyntheticNoProjectSelector(projectSel) || !dirMatches(m.ProjectDir, projectSel) {
+				continue
+			}
 		}
 		projPath := m.ProjectDir
 		if projPath == "" {
-			projPath = filepath.Join(os.Getenv("HOME"), "sila", "no-project")
+			projPath = syntheticNoProject
 		} else {
 			projPath = store.CanonicalProjectPath(projPath)
 		}
 		id, ok := seen[projPath]
 		if !ok {
-			if dryRun {
-				if p, okP, _ := st.ProjectForDir(projPath); okP {
-					id = p.ID
+			if dryRun || st == nil {
+				if st != nil {
+					if p, okP, _ := st.ProjectForDir(projPath); okP {
+						id = p.ID
+					} else {
+						id = store.ProjectID(projPath)
+					}
 				} else {
 					id = store.ProjectID(projPath)
 				}
 			} else {
 				p, err := st.EnsureProject(projPath)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				id = p.ID
 			}
@@ -368,7 +538,7 @@ func normalize(st *store.Store, tool string, msgs []loaders.Message, projectSel 
 		if redacted, redactErr := importmem.Redact(m.Content, projPath); redactErr == nil {
 			content = redacted.Text
 		} else {
-			return nil, fmt.Errorf("redact transcript %s: %w", m.SourceLocation, redactErr)
+			return nil, nil, fmt.Errorf("redact transcript %s: %w", m.SourceLocation, redactErr)
 		}
 		rowTool := tool
 		if mt := strings.TrimSpace(m.Tool); mt != "" {
@@ -387,19 +557,41 @@ func normalize(st *store.Store, tool string, msgs []loaders.Message, projectSel 
 			SourceTime:     store.SortableTime(m.TS),
 		})
 	}
-	return rows, nil
+	var projects []string
+	if len(seen) > 0 {
+		projects = make([]string, 0, len(seen))
+		for p := range seen {
+			projects = append(projects, p)
+		}
+		sort.Strings(projects)
+	}
+	return rows, projects, nil
 }
 
-// dirMatches reports whether dir's basename (dir name) equals sel, or dir
-// equals sel. This is the project-id/dir-name matching semantics.
+// dirMatches reports whether dir belongs to sel. When sel is a path (absolute
+// or containing a path separator), dir must equal sel or be a subdirectory of
+// sel after canonicalization so distinct repos sharing a basename never collide.
+// When sel is a bare project name/ID, dir's basename matches case-insensitively.
 func dirMatches(dir, sel string) bool {
-	dir = store.CanonicalProjectPath(dir)
-	sel = store.CanonicalProjectPath(sel)
-	if filepath.Clean(dir) == filepath.Clean(sel) {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(sel) == "" {
+		return false
+	}
+	cleanDir := filepath.Clean(store.CanonicalProjectPath(dir))
+	if filepath.IsAbs(sel) || strings.ContainsRune(sel, filepath.Separator) {
+		cleanSel := filepath.Clean(store.CanonicalProjectPath(sel))
+		if cleanDir == cleanSel {
+			return true
+		}
+		prefix := cleanSel
+		if !strings.HasSuffix(prefix, string(os.PathSeparator)) {
+			prefix += string(os.PathSeparator)
+		}
+		return strings.HasPrefix(cleanDir, prefix)
+	}
+	cleanSel := filepath.Clean(store.CanonicalProjectPath(sel))
+	if cleanDir == cleanSel {
 		return true
 	}
-	if filepath.Base(filepath.Clean(dir)) == sel {
-		return true
-	}
-	return strings.EqualFold(filepath.Base(filepath.Clean(dir)), sel)
+	base := filepath.Base(cleanDir)
+	return base == sel || strings.EqualFold(base, sel)
 }

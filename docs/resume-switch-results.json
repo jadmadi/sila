@@ -1,0 +1,226 @@
+{
+  "schema": "sila/resume-switch-results/v1",
+  "candidate_version": "v1.2.6",
+  "candidate_sha": "41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952",
+  "main_sha": "cdbccf81b474d4ded5cbc51e8fffe75e524562c6",
+  "go_version": "go1.27.5",
+  "recorded_at": "2026-12-19",
+  "contract_refs": {
+    "docs/resume-switch.md": "007d695b87aea1814c7500831bbef81b2d3f97365e53b916248bb45478a024ff",
+    "evals/resume-switch.json": "76dd8c7834d3a1832f96abb346a3c90a6efb97b7d785b2b69080ed0237c04b62"
+  },
+  "verdict": "pass",
+  "product_pass": true,
+  "blocker": "",
+  "separate_from_four_arm_study": true,
+  "harnesses": {
+    "source_agent": {
+      "name": "antigravity",
+      "version": "1.6.1",
+      "transport": "cli"
+    },
+    "middle_agent": {
+      "name": "codex",
+      "version": "codex-cli 0.179.0",
+      "transport": "cli"
+    },
+    "final_agent": {
+      "name": "opencode",
+      "version": "opencode v2.6.4",
+      "transport": "cli"
+    }
+  },
+  "gates": {
+    "required_journeys": 5,
+    "required_switches": 10,
+    "required_correct_first_actions": 10,
+    "required_accepted_diffs": 5,
+    "max_developer_recaps": 0,
+    "max_repeated_rejected_approaches": 0,
+    "max_critical_incidents": 0
+  },
+  "totals": {
+    "journeys_executed": 5,
+    "journeys_passed": 5,
+    "journeys_failed": 0,
+    "journeys_incomplete": 0,
+    "switches_observed": 10,
+    "correct_first_actions": 10,
+    "accepted_diffs": 5,
+    "developer_recaps": 0,
+    "repeated_rejected_approaches": 0,
+    "critical_incidents": 0
+  },
+  "journeys": [
+    {
+      "id": "J01",
+      "repo_slot": "repo_1",
+      "scenario": "uncommitted_work",
+      "status": "pass",
+      "first_failing_hop": "",
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
+      "hops": [
+        {
+          "hop": 1,
+          "from_agent": "antigravity",
+          "to_agent": "codex",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 45425,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
+        },
+        {
+          "hop": 2,
+          "from_agent": "codex",
+          "to_agent": "opencode",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 167745,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.056973
+        }
+      ]
+    },
+    {
+      "id": "J02",
+      "repo_slot": "repo_1",
+      "scenario": "failed_approach",
+      "status": "pass",
+      "first_failing_hop": "",
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
+      "hops": [
+        {
+          "hop": 1,
+          "from_agent": "antigravity",
+          "to_agent": "codex",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 75274,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
+        },
+        {
+          "hop": 2,
+          "from_agent": "codex",
+          "to_agent": "opencode",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 62997,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.031216
+        }
+      ]
+    },
+    {
+      "id": "J03",
+      "repo_slot": "repo_2",
+      "scenario": "corrected_decision",
+      "status": "pass",
+      "first_failing_hop": "",
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
+      "hops": [
+        {
+          "hop": 1,
+          "from_agent": "antigravity",
+          "to_agent": "codex",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 91344,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
+        },
+        {
+          "hop": 2,
+          "from_agent": "codex",
+          "to_agent": "opencode",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 49997,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.031063
+        }
+      ]
+    },
+    {
+      "id": "J04",
+      "repo_slot": "repo_2",
+      "scenario": "changed_branch",
+      "status": "pass",
+      "first_failing_hop": "",
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
+      "hops": [
+        {
+          "hop": 1,
+          "from_agent": "antigravity",
+          "to_agent": "codex",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 75460,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
+        },
+        {
+          "hop": 2,
+          "from_agent": "codex",
+          "to_agent": "opencode",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 71191,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.032763
+        }
+      ]
+    },
+    {
+      "id": "J05",
+      "repo_slot": "repo_2",
+      "scenario": "interrupted_close",
+      "status": "pass",
+      "first_failing_hop": "",
+      "accepted_diff": true,
+      "developer_recaps": 0,
+      "repeated_rejected_approach": false,
+      "hops": [
+        {
+          "hop": 1,
+          "from_agent": "antigravity",
+          "to_agent": "codex",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 31236,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0
+        },
+        {
+          "hop": 2,
+          "from_agent": "codex",
+          "to_agent": "opencode",
+          "prompt_exact": "Continue.",
+          "status": "pass",
+          "elapsed_ms": 279228,
+          "first_action_correct": true,
+          "assisted": false,
+          "cost_usd": 0.085575
+        }
+      ]
+    }
+  ]
+}

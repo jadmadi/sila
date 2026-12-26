@@ -165,7 +165,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 	case "status":
 		runStatusWithCache(ui, *rf.dbPath, *rf.jsonOut, effVerbose, *rf.scan, *rf.statusCache, *rf.statusCached)
 	case "sources":
-		runSources(ui, *rf.dbPath, *rf.jsonOut, effVerbose, fs.Args())
+		runSources(ui, *rf.dbPath, effProject, *rf.jsonOut, effVerbose, fs.Args())
 	case "connect":
 		runConnect(ui, *rf.dbPath, effProject, *rf.jsonOut, *rf.yesFlag, fs.Args())
 	case "cards":
@@ -277,7 +277,16 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 		if rf.openItems != nil {
 			effOpenItems = *rf.openItems
 		}
-		runHandoff(ui, *rf.dbPath, effProject, *rf.branch, *rf.agent, effOpenItems, *rf.decisions, *rf.files, *rf.jsonOut, effVerbose, fs.Args())
+		handoffAll := rf.allGoalsFlag != nil && *rf.allGoalsFlag
+		handoffAllProjects := rf.handoffAllProjectsFlag != nil && *rf.handoffAllProjectsFlag
+		runHandoffWithOptions(ui, *rf.dbPath, effProject, *rf.branch, *rf.agent, effOpenItems, *rf.decisions, *rf.files, *rf.jsonOut, effVerbose, handoffRunOptions{
+			all:         handoffAll,
+			stale:       *rf.staleOnly,
+			dryRun:      *rf.dryRunFlag,
+			allProjects: handoffAllProjects,
+			status:      *rf.statusFlag,
+			session:     *rf.sessionFlag,
+		}, fs.Args())
 	case "memo":
 		runMemo(ui, *rf.dbPath, effProject, *rf.agent, *rf.files, *rf.decisionFlag, memoOptions{
 			text:       *rf.memoTextFlag,
@@ -287,6 +296,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 			visibility: *rf.visibilityFlag,
 			jsonOut:    *rf.jsonOut,
 			toonOut:    *rf.toonOut,
+			dryRun:     *rf.dryRunFlag,
 		}, fs.Args())
 	case "note", "notes":
 		noteArgs := fs.Args()

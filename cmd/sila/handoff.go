@@ -14,8 +14,30 @@ import (
 	"github.com/jadmadi/sila/internal/store"
 )
 
-// runHandoff views, records, claims, pops, or lists structured session handoffs.
+type handoffRunOptions struct {
+	all         bool
+	stale       bool
+	dryRun      bool
+	allProjects bool
+	status      string
+	session     string
+}
+
+type handoffResolveOptions struct {
+	all     bool
+	stale   bool
+	dryRun  bool
+	project string
+	branch  string
+}
+
+// runHandoff views, records, claims, pops, lists, resolves, or prunes
+// structured session handoffs using default run options.
 func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisions, files string, jsonOut, verbose bool, args []string) {
+	runHandoffWithOptions(ui, dbPath, project, branch, agent, openItems, decisions, files, jsonOut, verbose, handoffRunOptions{}, args)
+}
+
+func runHandoffWithOptions(ui render.UI, dbPath, project, branch, agent, openItems, decisions, files string, jsonOut, verbose bool, opts handoffRunOptions, args []string) {
 	expectedRevision := ""
 	var ttlSeconds int64
 	var filteredArgs []string
@@ -74,6 +96,12 @@ func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisio
 	if len(args) > 0 {
 		sub := strings.ToLower(args[0])
 		subPos, subAgent, subSession, subBranch, subStatus := parseHandoffSubcommandFlags(args[1:])
+		if opts.status != "" {
+			subStatus = opts.status
+		}
+		if opts.session != "" {
+			subSession = opts.session
+		}
 		if subAgent != "" {
 			agent = subAgent
 		}
@@ -89,10 +117,27 @@ func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisio
 			runHandoffPop(ui, st, project, branch, cwd, agent, subSession, gitCtx, jsonOut)
 			return
 		case "list":
-			runHandoffList(ui, st, project, subStatus, cwd, gitCtx, jsonOut)
+			if opts.allProjects && strings.TrimSpace(project) != "" {
+				fmt.Fprintln(os.Stderr, "sila handoff list: --all-projects cannot be combined with --project")
+				os.Exit(2)
+			}
+			runHandoffList(ui, st, project, subStatus, cwd, gitCtx, jsonOut, opts.allProjects)
 			return
 		case "resolve":
-			runHandoffResolve(ui, st, jsonOut, subPos)
+			runHandoffResolve(ui, st, jsonOut, subPos, handoffResolveOptions{
+				all:     opts.all,
+				stale:   opts.stale,
+				dryRun:  opts.dryRun,
+				project: project,
+				branch:  branch,
+			})
+			return
+		case "prune":
+			runHandoffPrune(ui, st, jsonOut, subPos, handoffResolveOptions{
+				dryRun:  opts.dryRun,
+				project: project,
+				branch:  branch,
+			})
 			return
 		}
 	}
@@ -124,15 +169,44 @@ func runHandoff(ui render.UI, dbPath, project, branch, agent, openItems, decisio
 			}
 		} else {
 			project = p.ID
+			if !isView && p.Path != "" {
+				if ensured, eErr := st.EnsureProjectWithID(p.Path, project); eErr == nil && ensured.ID != "" {
+					project = ensured.ID
+				}
+			}
 		}
 	} else {
 		p, err := st.ResolveScope("", cwd)
 		if err == nil && p.ID != "" {
 			project = p.ID
-		} else if gitCtx.RootPath != "" {
-			project = store.ProjectID(gitCtx.RootPath)
+			if !isView {
+				targetDir := p.Path
+				if targetDir == "" {
+					targetDir = gitCtx.RootPath
+				}
+				if targetDir == "" {
+					targetDir = cwd
+				}
+				if targetDir != "" {
+					if ensured, eErr := st.EnsureProjectWithID(targetDir, project); eErr == nil && ensured.ID != "" {
+						project = ensured.ID
+					}
+				}
+			}
 		} else {
-			project = store.ProjectID(cwd)
+			targetDir := gitCtx.RootPath
+			if targetDir == "" {
+				targetDir = cwd
+			}
+			if !isView && targetDir != "" {
+				if ensured, eErr := st.EnsureProject(targetDir); eErr == nil && ensured.ID != "" {
+					project = ensured.ID
+				} else {
+					project = store.ProjectID(targetDir)
+				}
+			} else if targetDir != "" {
+				project = store.ProjectID(targetDir)
+			}
 		}
 	}
 	if branch == "" && gitCtx.Branch != "" {
@@ -456,8 +530,10 @@ func runHandoffPop(ui render.UI, st *store.Store, project, branch, cwd, agent, s
 	}
 }
 
-func runHandoffList(ui render.UI, st *store.Store, project, status, cwd string, gitCtx dream.GitContext, jsonOut bool) {
-	if project == "" {
+func runHandoffList(ui render.UI, st *store.Store, project, status, cwd string, gitCtx dream.GitContext, jsonOut, allProjects bool) {
+	if allProjects {
+		project = ""
+	} else if project == "" {
 		p, err := st.ResolveScope("", cwd)
 		if err == nil && p.ID != "" {
 			project = p.ID
@@ -468,13 +544,20 @@ func runHandoffList(ui render.UI, st *store.Store, project, status, cwd string, 
 		}
 	}
 
-	list, err := st.ListHandoffs(context.Background(), project, status, 30)
+	limit := 30
+	if allProjects {
+		limit = 1000
+	}
+	list, err := st.ListHandoffs(context.Background(), project, status, limit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sila: %v\n", err)
 		os.Exit(1)
 	}
 
 	if jsonOut {
+		if list == nil {
+			list = []store.Handoff{}
+		}
 		emitJSON(list)
 		return
 	}
@@ -487,11 +570,19 @@ func runHandoffList(ui render.UI, st *store.Store, project, status, cwd string, 
 	}
 
 	if len(list) == 0 {
-		fmt.Fprintf(os.Stdout, "handoff: 0 handoffs found for project %s (status: %s)\n", ui.Bold(project), status)
+		if allProjects {
+			fmt.Fprintf(os.Stdout, "handoff: 0 handoffs found across all projects (status: %s)\n", status)
+		} else {
+			fmt.Fprintf(os.Stdout, "handoff: 0 handoffs found for project %s (status: %s)\n", ui.Bold(project), status)
+		}
 		return
 	}
 
-	fmt.Fprintf(os.Stdout, "%s — %d handoffs for project %s\n\n", ui.Cyan(ui.Bold("sila · handoffs")), len(list), ui.Bold(project))
+	if allProjects {
+		fmt.Fprintf(os.Stdout, "%s — %d handoffs across all projects\n\n", ui.Cyan(ui.Bold("sila · handoffs")), len(list))
+	} else {
+		fmt.Fprintf(os.Stdout, "%s — %d handoffs for project %s\n\n", ui.Cyan(ui.Bold("sila · handoffs")), len(list), ui.Bold(project))
+	}
 	for _, h := range list {
 		statusColor := ui.Yellow(h.Status)
 		if h.Status == string(store.HandoffClaimed) {
@@ -505,20 +596,81 @@ func runHandoffList(ui render.UI, st *store.Store, project, status, cwd string, 
 		if h.Branch != "" {
 			branchPart = fmt.Sprintf(" on %s", ui.Cyan(h.Branch))
 		}
-		fmt.Fprintf(os.Stdout, "  • %s [%s] %s%s: %s\n", ui.Bold(h.ID), statusColor, ui.Bold(h.Agent), branchPart, h.Summary)
+		projectPart := ""
+		if allProjects {
+			projectPart = fmt.Sprintf(" [%s]", ui.Cyan(h.ProjectID))
+		}
+		fmt.Fprintf(os.Stdout, "  • %s [%s] %s%s%s: %s\n", ui.Bold(h.ID), statusColor, ui.Bold(h.Agent), projectPart, branchPart, h.Summary)
 		if h.ClaimedBy != "" {
 			fmt.Fprintf(os.Stdout, "    %s\n", ui.Dim(fmt.Sprintf("claimed by %s at %s", h.ClaimedBy, h.ClaimedAt)))
 		}
 	}
 }
 
-func runHandoffResolve(ui render.UI, st *store.Store, jsonOut bool, args []string) {
-	if len(args) == 0 {
-		if jsonOut {
-			emitErrorEnvelope("USAGE", "handoff ID is required", "sila handoff list")
+func runHandoffResolve(ui render.UI, st *store.Store, jsonOut bool, args []string, opts handoffResolveOptions) {
+	if opts.all {
+		if len(args) > 0 {
+			fmt.Fprintln(os.Stderr, "sila handoff resolve: --all cannot be combined with a handoff ID")
 			os.Exit(2)
 		}
-		fmt.Fprintln(os.Stderr, "sila handoff resolve: specify handoff ID (e.g. sila handoff resolve hoff_123456)")
+		result, err := st.ResolveHandoffs(context.Background(), store.HandoffBulkFilter{
+			ProjectSel: opts.project,
+			Branch:     opts.branch,
+			StaleOnly:  opts.stale,
+			DryRun:     opts.dryRun,
+			Now:        time.Now().UTC(),
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sila: %v\n", err)
+			os.Exit(1)
+		}
+		if jsonOut {
+			emitJSON(map[string]any{
+				"status":   "resolved",
+				"all":      true,
+				"dry_run":  opts.dryRun,
+				"stale":    opts.stale,
+				"project":  opts.project,
+				"branch":   opts.branch,
+				"matched":  result.Matched,
+				"resolved": result.Updated,
+				"ids":      result.IDs,
+			})
+			return
+		}
+		if outModes.porcelain {
+			for _, id := range result.IDs {
+				state := "resolved"
+				if opts.dryRun {
+					state = "would-resolve"
+				}
+				fmt.Fprintf(os.Stdout, "%s\t%s\n", id, state)
+			}
+			return
+		}
+		if !outModes.quiet {
+			if opts.dryRun {
+				fmt.Fprintf(os.Stdout, "%s Would resolve %d pending handoff(s).\n", ui.Yellow("▲"), result.Matched)
+			} else {
+				fmt.Fprintf(os.Stdout, "%s Resolved %d pending handoff(s).\n", ui.Green("✔"), result.Updated)
+			}
+		}
+		return
+	}
+	if opts.stale {
+		fmt.Fprintln(os.Stderr, "sila handoff resolve: --stale requires --all")
+		os.Exit(2)
+	}
+	if opts.dryRun {
+		fmt.Fprintln(os.Stderr, "sila handoff resolve: --dry-run requires --all")
+		os.Exit(2)
+	}
+	if len(args) == 0 {
+		if jsonOut {
+			emitErrorEnvelope("USAGE", "handoff ID is required (or pass --all)", "sila handoff list")
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "sila handoff resolve: specify handoff ID (e.g. sila handoff resolve hoff_123456) or --all")
 		os.Exit(2)
 	}
 	handoffID := args[0]
@@ -544,6 +696,52 @@ func runHandoffResolve(ui render.UI, st *store.Store, jsonOut bool, args []strin
 	}
 	if !outModes.quiet {
 		fmt.Fprintf(os.Stdout, "%s Resolved handoff %s.\n", ui.Green("✔"), ui.Bold(handoffID))
+	}
+}
+
+func runHandoffPrune(ui render.UI, st *store.Store, jsonOut bool, args []string, opts handoffResolveOptions) {
+	if len(args) > 0 {
+		fmt.Fprintln(os.Stderr, "sila handoff prune: unexpected argument (prune takes no positional arguments)")
+		os.Exit(2)
+	}
+	result, err := st.PruneExpiredHandoffs(context.Background(), store.HandoffBulkFilter{
+		ProjectSel: opts.project,
+		Branch:     opts.branch,
+		DryRun:     opts.dryRun,
+		Now:        time.Now().UTC(),
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila: %v\n", err)
+		os.Exit(1)
+	}
+	if jsonOut {
+		emitJSON(map[string]any{
+			"status":  "pruned",
+			"dry_run": opts.dryRun,
+			"project": opts.project,
+			"branch":  opts.branch,
+			"matched": result.Matched,
+			"pruned":  result.Updated,
+			"ids":     result.IDs,
+		})
+		return
+	}
+	if outModes.porcelain {
+		for _, id := range result.IDs {
+			state := "superseded"
+			if opts.dryRun {
+				state = "would-supersede"
+			}
+			fmt.Fprintf(os.Stdout, "%s\t%s\n", id, state)
+		}
+		return
+	}
+	if !outModes.quiet {
+		if opts.dryRun {
+			fmt.Fprintf(os.Stdout, "%s Would prune %d expired handoff(s).\n", ui.Yellow("▲"), result.Matched)
+		} else {
+			fmt.Fprintf(os.Stdout, "%s Pruned %d expired handoff(s).\n", ui.Green("✔"), result.Updated)
+		}
 	}
 }
 

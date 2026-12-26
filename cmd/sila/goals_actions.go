@@ -232,6 +232,7 @@ type goalsContext struct {
 	pruneClaims      bool
 	dryRun           bool
 	checkMode        bool
+	resolveMode      bool
 	noBuild          bool
 	byOpt            string
 	evidenceOpt      string

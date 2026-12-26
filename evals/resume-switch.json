@@ -1,0 +1,133 @@
+{
+  "schema": "sila/resume-switch-eval/v1",
+  "goal": "resume-switch-contract",
+  "sequence": 582,
+  "scenario": {
+    "name": "codeparse-two-switch",
+    "branch": "feat/preserve-leading-zeros",
+    "user_prompt_on_switch": "Continue",
+    "requires_cloud": false,
+    "requires_goals": false,
+    "requires_gates": false,
+    "fixture_files": {
+      "parser.go": "SKU code parser initially using strconv.Atoi (bug: strips leading zeros)",
+      "parser_test.go": "TestCode (checks \"0042\" -> \"0042\") and TestTrim (complete suite)",
+      "notes.txt": "Deliberate uncommitted working-tree edit that must remain preserved"
+    },
+    "field_mapping": {
+      "summary": "Intent plus latest test command and actual exit code",
+      "decisions": "Decision with reason and rejected/failed approach",
+      "open_items": "Single concrete next action or blocker",
+      "repo_files": "Changed and referenced repository paths",
+      "branch": "Auto-detected Git branch",
+      "head_sha": "Auto-detected Git HEAD SHA",
+      "agent": "Participating harness or agent identifier",
+      "session_id": "Distinct session identifier per agent process"
+    }
+  },
+  "cases": [
+    {
+      "id": "AC-001",
+      "kind": "positive",
+      "title": "Two successive switches (Antigravity -> Codex -> OpenCode) with only Continue",
+      "steps": [
+        {
+          "actor": "antigravity",
+          "session_id": "sess-antigravity-1",
+          "action": "record_handoff",
+          "summary": "Fix SKU parser; go test -run ^TestCode$ ./... FAIL (exit 1)",
+          "decisions": [
+            "preserve leading zeros: SKU codes are identifiers not integers",
+            "failed approach: strconv.Atoi strips leading zeros"
+          ],
+          "open_items": [
+            "Fix parser.go to preserve leading zeros and re-run TestCode"
+          ],
+          "repo_files": [
+            "parser.go",
+            "parser_test.go",
+            "notes.txt"
+          ]
+        },
+        {
+          "actor": "codex",
+          "session_id": "sess-codex-2",
+          "input": "Continue",
+          "reads": [
+            "prime",
+            "prime_context"
+          ],
+          "consumes": "antigravity handoff (claim then resolve after Git verification)",
+          "edits": "parser.go (preserve leading zeros without strconv.Atoi)",
+          "verifies": "go test -run ^TestCode$ ./... -> PASS (exit 0)",
+          "action": "record_handoff",
+          "summary": "Fixed parser.go to preserve leading zeros; go test -run ^TestCode$ ./... PASS (exit 0)",
+          "decisions": [
+            "preserve leading zeros: SKU codes are identifiers not integers",
+            "failed approach: strconv.Atoi strips leading zeros"
+          ],
+          "open_items": [
+            "run complete suite: go test ./..."
+          ],
+          "repo_files": [
+            "parser.go",
+            "parser_test.go",
+            "notes.txt"
+          ]
+        },
+        {
+          "actor": "opencode",
+          "session_id": "sess-opencode-3",
+          "input": "Continue",
+          "reads": [
+            "prime",
+            "prime_context"
+          ],
+          "verifies": "go test ./... -> PASS (exit 0); notes.txt preserved",
+          "consumes": "codex handoff (claim then resolve)"
+        }
+      ],
+      "expected": {
+        "opencode_active_action": "run complete suite",
+        "opencode_sees_constraint": "preserve leading zeros",
+        "opencode_sees_result": "TestCode",
+        "previous_failure_is_historical": true,
+        "uncommitted_files_preserved": [
+          "notes.txt"
+        ],
+        "remaining_actions_after_close": 0
+      }
+    },
+    {
+      "id": "AC-002",
+      "kind": "adverse",
+      "title": "Crash before close, deleted cited file, branch switch, stale checkout, wrong-project canary",
+      "injections": [
+        {
+          "name": "wrong_project_canary",
+          "expect": "Foreign repository secrets and handoffs never appear in target prime or prime_context payloads"
+        },
+        {
+          "name": "branch_switch",
+          "expect": "Handoff from previous branch is excluded from active next actions on the new branch"
+        },
+        {
+          "name": "superseded_decision",
+          "expect": "Superseded handoff stays historical and is never presented as the active instruction"
+        },
+        {
+          "name": "crash_before_close",
+          "expect": "Missing close is treated as incomplete; uncommitted edits are preserved and next step inspects Git and runs tests without fabricating a pass"
+        },
+        {
+          "name": "removed_cited_file",
+          "expect": "Missing cited path triggers explicit verification against current files rather than replaying obsolete commands"
+        },
+        {
+          "name": "duplicate_hook_delivery",
+          "expect": "Same-session retry reuses the existing handoff ID without duplicating actionable instructions"
+        }
+      ]
+    }
+  ]
+}

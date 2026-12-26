@@ -1,0 +1,284 @@
+{
+  "schema": "sila/resume-decision/v1",
+  "candidate_version": "v1.2.6",
+  "candidate_sha": "41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952",
+  "main_sha": "cdbccf81b474d4ded5cbc51e8fffe75e524562c6",
+  "main_diff_note": "Commits between v1.2.6 (41f3a91) and main (cdbccf8) are PR #63 CI/release workflow and 2-core test tolerance changes only, with zero runtime CLI, MCP, or engine diff.",
+  "go_version": "go1.27.5",
+  "recorded_at": "2026-12-19",
+  "verdict": "inconclusive",
+  "decision_rule": "Never promote synthetic checks, offline replays, or forecasts into a product verdict. Verdict remains inconclusive until live evidence from 583 (5 journeys), 577 (external developer pilot), and 576 (paired four-arm trial) is recorded and verified against frozen gates; 583 is now recorded as pass, while 577 and 576 remain incomplete.",
+  "input_digests": {
+    "docs/resume-sprint.md": "1775afae7f4def2f01d7bcd2fec7dcc4c60c7bf1381acb4917d3eb48e11b00bb",
+    "docs/resume-window.md": "2ecc5b5c63734a1b3193fae5e92e709a5f1a9e8a4e42540c8eda7fd26f39d07e",
+    "docs/resume-switch.md": "007d695b87aea1814c7500831bbef81b2d3f97365e53b916248bb45478a024ff",
+    "evals/resume-switch.json": "76dd8c7834d3a1832f96abb346a3c90a6efb97b7d785b2b69080ed0237c04b62",
+    "docs/resume-switch-results.json": "2d8d1773df7b24fb3d6781dee83648a52a379b4d5249dc61a7f9d392932cb0e0",
+    "docs/resume-switch-results.md": "73ed3c983a14678aa2c412f4ea2a1b43b825dac3cb4b08fc7ae9ebfd41f084d9",
+    "docs/resume-latency.md": "f393deabc335ce5a7d077a742acdde0d47f2c564a9b2ae5b88fdf833c78610fc",
+    "docs/resume-receipts.md": "f146d3d6ac8b94a873f24c9c4fd8b8793f39a0c441af1b8fb7fcfedee9b49340",
+    "docs/resume-receipts.json": "558d0a8e7e379b2c5e4412fcd4cbaa415711cccd5f0c95e37ec0fc8afa4bf946",
+    "docs/resume-shadow.md": "3e2e92896be95298792c43ae35390cf2ce49682fa59b6cdcbbd12d0c708f9e35",
+    "docs/resume-protocol.md": "7f2140c699984d0da7769bfb1ee75d5abe328917d1e8db2b1ea3e5b0f6309ac9",
+    "docs/resume-rubric.md": "e4db91b61a7739ed04327f4b151e78034c82b69efbb5f483d34c516c9b53df68",
+    "docs/resume-runbook.md": "1e50b80b328c064ef79ca43278a4835a06146bd7996dded78f9458b1c9fbe093",
+    "evals/resume-cases.json": "f399fb04b9e11c76b4077d92ffaaa4cb19127781b41c3ba439d15ef822f0a136",
+    "evals/resume-skill.md": "cbd31d02a6c985695f036581f57b94d4871dcb867619eb43b649bc9b66327430",
+    "evals/resume-start.sh": "f0ee93f35f495b9749681daeaf46885db2fb94153b12eae33341b212e12b6d7e",
+    "evals/resume-end.sh": "78128d69daad65b2ccf8f55d43ac23a92b0e1730cb9807e9d92be9bcf003fc03",
+    "docs/resume-trial.json": "f8d42e3cdb8d4fec3faaf84dba7c379e8703374a1b99c9c8366d769bbbd0ee0b",
+    "docs/resume-trial.md": "bdcdbbd2563e0c11400e6164841f92e776500543c960ab522bab26b0b8e5a370",
+    "docs/resume-pilot-guide.md": "3b7d483242f21002b54c76a1ad0a9edba7091507fc1deba726a66a9c860fa4c9",
+    "docs/resume-pilot-results.md": "d69fe779afd0138b54bcedd494768306a65c8d120f0996737dd2e73196b46517",
+    "docs/resume-components.md": "635d2e6af24a111887587c9beb595f8a11cbfbd216dbaf9d794dfb666ad1dc19",
+    "evals/resume-components.json": "01cf3231f8969fe50de28e0865fd03eed68fe925489fa4b2b2308b1b68e81386",
+    "docs/resume-component-results.md": "eae86e7c7cf20a00fc2e4fa28fbea4b33044f0a64a8362f0a8d48ea038228b5e"
+  },
+  "live_prerequisites": {
+    "563_window_charter": {
+      "status": "active",
+      "artifact": "docs/resume-window.md",
+      "blocking": false,
+      "note": "Signed by @jadmadi on 2026-12-19; 14-day outcome-gated window active through 2027-01-02 UTC exclusive (early-exit enabled)."
+    },
+    "583_live_switch_proof": {
+      "status": "complete",
+      "artifact": "docs/resume-switch-results.json",
+      "blocking": true,
+      "completed": 5,
+      "required": 5,
+      "note": "5/5 live 3-agent journeys passed on v1.2.6 (Antigravity -> Codex -> OpenCode); 10/10 switches observed, 5/5 accepted diffs, 0 recaps."
+    },
+    "577_developer_pilot": {
+      "status": "incomplete",
+      "artifact": "docs/resume-pilot-results.md",
+      "blocking": true,
+      "completed": 0,
+      "required": 10,
+      "note": "T-001 guide signed off by @jadmadi on 2026-12-20 (outreach authorized); T-002 has 0/10 external developer starts and 0 Day-7 follow-ups."
+    },
+    "576_paired_trial": {
+      "status": "inconclusive",
+      "artifact": "docs/resume-trial.json",
+      "blocking": true,
+      "completed": 0,
+      "required": 120,
+      "note": "0/120 live four-arm assignments executed; awaiting owner spend approval and live runner."
+    }
+  },
+  "dimension_summaries": {
+    "correctness": {
+      "shipped_offline_evidence": "30/30 audited-view determinism, 0/540 cross-project leakage, +1.00 recall x outcome 2x2 interaction (docs/resume-component-results.md).",
+      "live_evidence": "583 passed 5/5 live 3-agent journeys (10/10 switches, 5/5 accepted diffs, 0 recaps); 576 remains unknown (0/30 blinded quartets)."
+    },
+    "latency": {
+      "shipped_offline_evidence": "569 single-scan GoalSnapshot cut 600-goal CLI p95 from ~4.4s/8.4s to 493ms warm / 871ms fresh (docs/resume-latency.md); omitting goals on non-goal tasks saves ~10ms p50 and 1,272-1,273 bytes (docs/resume-component-results.md).",
+      "live_evidence": "583 recorded per-hop timings across 10 live switches; 576 remains unknown."
+    },
+    "time_tokens_repeated_work": {
+      "shipped_offline_evidence": "Not measurable offline without live coding agents.",
+      "live_evidence": "583 recorded 0 developer recaps and 0 repeated rejected approaches across 10 switches; 576 remains unknown (0/120 assignments)."
+    },
+    "retention": {
+      "shipped_offline_evidence": "Not measurable offline.",
+      "live_evidence": "unknown (0/10 external developers and 0 Day-7 unprompted reuse observations in 577)."
+    },
+    "governance_receipt_cost": {
+      "shipped_offline_evidence": "571/572 shadow replay cut 7-scenario corpus verification from 21 to 5 commands (-76.19%, gate >=30%) and 8,403.9ms to 2,531.2ms (-69.88% warm wall) with 0 discrepancies (docs/resume-receipts.md, docs/resume-shadow.md). Live main currently reports 7/7 local goals stale after shared-file PRs.",
+      "live_evidence": "Shadow-only; receipt reuse activation remains a separate safety decision outside this product verdict."
+    }
+  },
+  "d_vs_c_check": {
+    "status": "unknown",
+    "threshold": ">= 10.0% median paired time savings vs Arm C and D.accepted >= C.accepted",
+    "note": "Awaiting 576 live runs; Sila cannot claim superiority over portable workflow skill + POSIX hooks until D vs C is measured."
+  },
+  "architecture_defaults": {
+    "single_binary_default": true,
+    "local_store_default": true,
+    "receipt_reuse_separate_safety_decision": true
+  },
+  "components": [
+    {
+      "id": "ingestion",
+      "role": "core",
+      "disposition": "retain",
+      "producer": "internal/ingest/ingest.go:Run",
+      "consumer": "internal/dream/recall.go:RecallSolutions",
+      "measured_benefit": "Project-scoped read-only transcript ingestion with monotone watermarks and turn outcome labels (0/540 leakage).",
+      "cost": "Low local SQLite I/O; zero network.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Live Antigravity/Codex/OpenCode switch proof passed 5/5 journeys on v1.2.6 (583); external developer harness drift and retention remain unmeasured (577/576)."
+    },
+    {
+      "id": "shared_store",
+      "role": "core",
+      "disposition": "retain",
+      "producer": "internal/store/facts_write.go:(*Store).SaveFact",
+      "consumer": "internal/dream/prime.go:BuildPrimeBriefWithOptions",
+      "measured_benefit": "Single local SQLite custody for cross-harness facts, messages, handoffs, and assertions with verified project isolation.",
+      "cost": "Local disk file (~/.local/share/sila/sila.db); pure Go CGO_ENABLED=0.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Real-world developer trust and retention still unmeasured until 577."
+    },
+    {
+      "id": "lineage",
+      "role": "core",
+      "disposition": "retain",
+      "producer": "internal/store/memory_lifecycle.go:(*Store).NonCurrentMemoryFactIDs",
+      "consumer": "internal/dream/prime.go:BuildPrimeBriefWithOptions",
+      "measured_benefit": "Excludes superseded and archived facts from prime and recall; omitting lineage leaked +1,025 superseded bytes in 580 replay.",
+      "cost": "Sub-millisecond SQLite exclusion query.",
+      "evidence_status": "exercised",
+      "evidence_limit": "583 recorded 5/5 journeys on v1.2.6; blinded 576 avoidance and external developer 577 evidence remain unmeasured."
+    },
+    {
+      "id": "recall",
+      "role": "core",
+      "disposition": "retain",
+      "producer": "internal/dream/recall.go:RecallSolutions",
+      "consumer": "internal/dream/prime.go:BuildPrimeBriefWithOptions",
+      "measured_benefit": "Produced +1.00 recall x outcome 2x2 interaction in 580 replay (540 runs, 0 leakage) to rank solutions ahead of corrected dead ends.",
+      "cost": "Bounded local FTS/BM25 query and token-capped RecallPack.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Whether recall beats Arm C (portable skill + hooks) on live coding tasks is unknown until 576."
+    },
+    {
+      "id": "handoffs",
+      "role": "core",
+      "disposition": "retain",
+      "producer": "internal/store/revision.go:(*Store).SaveHandoffChecked",
+      "consumer": "internal/dream/prime.go:BuildPrimeBriefWithOptions",
+      "measured_benefit": "Branch- and HEAD-anchored handoffs with stale suppression and optimistic revision checks prevent promoting expired next actions.",
+      "cost": "Single git HEAD probe and bounded JSON/markdown section.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Live 'Continue.' switch accuracy passed 5/5 journeys and 10/10 switches across Antigravity/Codex/OpenCode on v1.2.6 (583); external developer retention and blinded trial lift remain unmeasured (577/576)."
+    },
+    {
+      "id": "rules_and_skills",
+      "role": "optional",
+      "disposition": "optional",
+      "producer": "internal/skills/catalog.go:SearchCatalogWithLessons",
+      "consumer": "internal/mcp/skills_tools.go:(*Server).handleSkillSearch",
+      "measured_benefit": "Opt-in rule-budget auditing and lesson-fused skill search without blocking core prime/recall.",
+      "cost": "Catalog scan when invoked; external sila-skills repo not bundled.",
+      "evidence_status": "exercised",
+      "evidence_limit": "External developer demand and skill-fusion lift are unmeasured."
+    },
+    {
+      "id": "goals",
+      "role": "optional",
+      "disposition": "optional",
+      "producer": "internal/goals/goals.go:ScanGoalsReadOnly",
+      "consumer": "internal/dream/prime.go:BuildPrimeBriefWithOptions",
+      "measured_benefit": "Opt-in structured goal tracking; 569 cut 600-goal p95 to 493ms warm / 871ms fresh, and 580 confirmed 0 delta when omitted on non-goal tasks.",
+      "cost": "~10ms p50 and 1,272-1,273 bytes when goals/ exists; receipt staleness creates maintenance churn (7/7 stale on main).",
+      "evidence_status": "exercised",
+      "evidence_limit": "Keep strictly opt-in for day-one users; value outside maintainer workflow is unmeasured."
+    },
+    {
+      "id": "ownership",
+      "role": "optional",
+      "disposition": "optional",
+      "producer": "internal/goals/worktree_state.go:LoadEffectiveClaimReadOnly",
+      "consumer": "internal/dream/prime.go:BuildPrimeBriefWithOptions",
+      "measured_benefit": "Prevents concurrent worktree claim collisions via shared flock.",
+      "cost": "Lock acquire overhead only when goal claims are used.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Relevant only for multi-agent goal workflows; unmeasured in external developer pilot."
+    },
+    {
+      "id": "gates",
+      "role": "optional",
+      "disposition": "investigate",
+      "producer": "cmd/sila/gate_compact.go:writeGateRunReceipt",
+      "consumer": "",
+      "measured_benefit": "Provides local pre-commit quality checks and commit-time skip caching only; cross-session learning feedback edge is absent.",
+      "cost": "High wall-clock risk if misconfigured on every commit; receipt churn on shared files.",
+      "evidence_status": "absent",
+      "evidence_limit": "No reader in internal/dream/ or internal/store/ consumes .sila/gate/ receipts; keep opt-in and investigate whether a feedback edge is warranted after live gates."
+    },
+    {
+      "id": "evaluations",
+      "role": "optional",
+      "disposition": "optional",
+      "producer": "internal/adoption/eval.go:RunOfflineEvalWithOptions",
+      "consumer": "cmd/sila/adoption.go:runEvalAdoption",
+      "measured_benefit": "Relabeled offline suite verifies protocol compliance without overclaiming live agent effectiveness; 575 runner enforces blinded study hygiene.",
+      "cost": "Developer/CI maintenance only; zero runtime cost during coding sessions.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Offline compliance is not product validation; live 576 runs still pending."
+    },
+    {
+      "id": "cli",
+      "role": "delivery",
+      "disposition": "retain",
+      "producer": "cmd/sila/main.go:main",
+      "consumer": "internal/dream/prime.go:BuildPrimeBriefWithOptions",
+      "measured_benefit": "Single self-contained pure-Go binary with deterministic JSON/TOON and exit-code contracts.",
+      "cost": "Binary build and release surface.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Unaided <=5m first-run clarity for external developers still requires 577 verification."
+    },
+    {
+      "id": "mcp",
+      "role": "delivery",
+      "disposition": "retain",
+      "producer": "internal/mcp/tools_core.go:ToolDefinitions",
+      "consumer": "internal/dream/prime.go:BuildPrimeBriefWithOptions",
+      "measured_benefit": "Default continuity profile exposes bounded core tools directly to MCP-capable harnesses with optimistic revision checks.",
+      "cost": "Full 91-tool catalog adds maintenance surface if expanded further.",
+      "evidence_status": "exercised",
+      "evidence_limit": "583 live switch proof passed 5/5 journeys on v1.2.6; keep additional MCP tool categories frozen until 577/576 land."
+    },
+    {
+      "id": "conversational_aliases",
+      "role": "delivery",
+      "disposition": "simplify",
+      "producer": "internal/ccli/router.go:(*Router).Route",
+      "consumer": "cmd/sila/main.go:main",
+      "measured_benefit": "Deterministic zero-LLM shorthand routing verified across 76 canonical rows.",
+      "cost": "Extra parser/test maintenance surface with no proven handoff lift.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Keep existing fallback stable; defer new aliases during sprint and reconsider simplification if unused in 577."
+    },
+    {
+      "id": "registry",
+      "role": "delivery",
+      "disposition": "retain",
+      "producer": "internal/harness/registry/registry.go:All",
+      "consumer": "cmd/sila/main.go:main",
+      "measured_benefit": "Deterministic harness install/connect/status wiring preserving foreign hooks across supported tools.",
+      "cost": "Ongoing dialect tracking as upstream harnesses evolve.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Antigravity, Codex, and OpenCode parity passed 5/5 journeys on v1.2.6 (583); keep new harness adapters paused while 577/576 remain pending."
+    },
+    {
+      "id": "cloud_bridge",
+      "role": "optional",
+      "disposition": "optional",
+      "producer": "internal/cloud/publish.go:BuildPublishPayload",
+      "consumer": "internal/cloud/publish.go:(*Client).PublishKnowledge",
+      "measured_benefit": "Disabled by default with explicit consent gate and local redaction; zero interference with local-first core.",
+      "cost": "Separate worker repo and consent/redaction upkeep.",
+      "evidence_status": "exercised",
+      "evidence_limit": "Remote Cloudflare Worker ingestion (jadmadi/sila-worker) is outside this checkout; freeze cloud expansion until core continuity is proven."
+    }
+  ],
+  "strongest_contrary_evidence": [
+    "Historical goal-contract-pilot showed more structure hurt outcomes: 3/6 vs 5/6 accepted tasks, 3 vs 0 escaped defects, and 1.61x median time despite 83% median token use (rollout stopped).",
+    "Component audit (579/580) confirmed the gates cross-session learning feedback edge is absent: .sila/gate/ receipts have zero readers in internal/dream/ or internal/store/.",
+    "Live main currently reports 7/7 local goals stale after shared-file PRs, confirming governance receipt refresh overhead remains non-trivial without a separate reuse safety decision.",
+    "Live 583 3-agent switch proof now passes 5/5 journeys on v1.2.6, but zero external developer pilot sessions (577) and zero blinded paired four-arm runs (576) have been executed; retention and D vs C lift remain unproven."
+  ],
+  "governance": {
+    "owner": "@jadmadi",
+    "review_dates": [
+      "2026-12-22",
+      "2026-12-30",
+      "2027-01-02"
+    ],
+    "sprint_expires": "2027-01-02",
+    "next_action": "Close the remaining live gates: record 577 developer pilot starts and an approved 576 paired-trial slice or full run; 583 is recorded as pass in docs/resume-switch-results.json and awaits Day 3 review."
+  }
+}

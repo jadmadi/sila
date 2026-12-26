@@ -14,9 +14,23 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 	prevHeartbeat := goals.SetClaimHeartbeatLiveness(true)
 	defer goals.SetClaimHeartbeatLiveness(prevHeartbeat)
 
-	st, _ := store.OpenRO(dbPath)
-	if st != nil {
-		defer st.Close()
+	isCreateDryRun := len(opts) > 0 && opts[0].dryRun && len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "create")
+	needStore := true
+	if isCreateDryRun {
+		pTrim := strings.TrimSpace(project)
+		if pTrim == "" || pTrim == "." {
+			needStore = false
+		} else if fi, statErr := os.Stat(pTrim); statErr == nil && fi.IsDir() {
+			needStore = false
+		}
+	}
+
+	var st *store.Store
+	if needStore {
+		st, _ = store.OpenRO(dbPath)
+		if st != nil {
+			defer st.Close()
+		}
 	}
 
 	noBuild := false
@@ -293,6 +307,13 @@ func runGoals(ui render.UI, dbPath, project, agent, note, status, reason string,
 			for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 				if args[0] == "--check" || args[0] == "-check" {
 					checkMode = true
+				} else if args[0] == "--resolve" || args[0] == "-resolve" {
+					gc.resolveMode = true
+					gc.stage = true
+					stage = true
+				} else if args[0] == "--force" || args[0] == "-force" {
+					gc.force = true
+					force = true
 				}
 				args = args[1:]
 			}
@@ -713,7 +734,7 @@ func isKnownGoalsInlineFlag(a string) bool {
 		"--auto-run", "-auto-run", "--clear-personas", "--clear-squad",
 		"--self-certify", "-self-certify", "--preview",
 		"--claims", "--dry-run", "--force", "--independent", "--dependent",
-		"--stage", "--no-sync", "--no-build", "--check-tasks", "--skip-canary",
+		"--stage", "--no-sync", "--resolve", "-resolve", "--no-build", "--check-tasks", "--skip-canary",
 		"--strict-memory", "--no-memory", "--line", "--full", "--live",
 		"--shared-only", "-shared-only",
 		"--stale", "--all", "-g", "--global", "--json", "--toon", "--ascii":

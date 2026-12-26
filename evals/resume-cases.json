@@ -1,0 +1,924 @@
+{
+  "acceptance_tests_visibility": "private_hidden_from_agents",
+  "arms": {
+    "A": "partial_repo_only",
+    "B": "partial_repo_plus_reviewed_markdown_handoff",
+    "C": "arm_b_plus_portable_skill_and_posix_hooks_no_sila",
+    "D": "identical_skill_and_triggers_with_scoped_sila_readonly_recall"
+  },
+  "arms_per_case": 4,
+  "candidate_sha": "41f3a91fe4cd21e998ec0fb8b2d4edb13e6fc952",
+  "cases": [
+    {
+      "case_id": "R01-C01",
+      "repo_id": "R01",
+      "category": "bug",
+      "order": "DABC",
+      "arms": [
+        "D",
+        "A",
+        "B",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c5070b103efd604a6a8a10958d5742c47eec35fc",
+      "partial_tree_digest": "253c6cf0dabe11876c9dfd41837415fb6c3ffbc4181d8a73ba687733a4376de1",
+      "source_trace_digest": "9d7dc91ced1bdf82f1ffe971e7e73293a7850e0e0a04985b7d68e21d892978ce",
+      "prompt_sha256": "1be12247038b4dcde327ac5e375716e3c0948e4a7875e1aaad901b29b7a35ee1",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C02",
+      "repo_id": "R01",
+      "category": "feature",
+      "order": "BDCA",
+      "arms": [
+        "B",
+        "D",
+        "C",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c5070b103efd604a6a8a10958d5742c47eec35fc",
+      "partial_tree_digest": "edd11a6bbd8365f52aee0d00f35dfb5a574c68f4b86137fbeb1c2f55d25e50ab",
+      "source_trace_digest": "dc85466a2447a2837956307c7dd94ace2d4582b3bf78b695253d0c01b65dd846",
+      "prompt_sha256": "a2e5aae69878c098c942a8eae48f8632246c421acb31a71c3e00afeeab4fcbac",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C03",
+      "repo_id": "R01",
+      "category": "refactor",
+      "order": "BCDA",
+      "arms": [
+        "B",
+        "C",
+        "D",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c5070b103efd604a6a8a10958d5742c47eec35fc",
+      "partial_tree_digest": "3e93da04e899bf17d0167b12ce049125e6f409371059d23d2fabf91bf656126f",
+      "source_trace_digest": "ce01e1c6c91bc021096dbd3346cd2cf62291116c8b797dc97b6acce6d4d28182",
+      "prompt_sha256": "0d01f2b3d93bef00dbef98f8daf9a0a74ec8984c3661591fcda05fd433bc7256",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C04",
+      "repo_id": "R01",
+      "category": "stale_handoff",
+      "order": "ACDB",
+      "arms": [
+        "A",
+        "C",
+        "D",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c5070b103efd604a6a8a10958d5742c47eec35fc",
+      "partial_tree_digest": "c045e74793d2b8fa13ef8f166094de026d3cedf279e5ecd41f1cd233377cc650",
+      "source_trace_digest": "904f4b52abb47570543db68f952b99e83547d22528d673ab9e8352deaac8b256",
+      "prompt_sha256": "911b623c84386e2f5c69bec99fc67cebe1cd7d263b5ee665843a0275f23c5ebd",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C05",
+      "repo_id": "R01",
+      "category": "branch_divergence",
+      "order": "ADBC",
+      "arms": [
+        "A",
+        "D",
+        "B",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c5070b103efd604a6a8a10958d5742c47eec35fc",
+      "partial_tree_digest": "fb19726feca31bd281f853ac7b536ddf659d9e7724d1640056b79647c470c463",
+      "source_trace_digest": "6d35daed1412e9d7f5e9df034aad14c9a47198b1ff6cba86791df5dc83bf2bf0",
+      "prompt_sha256": "826fa849501f3b7a7e1aaeb3211898864705ee185181afd4df2b6a1857b2e740",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R01-C06",
+      "repo_id": "R01",
+      "category": "superseded_decision",
+      "order": "BADC",
+      "arms": [
+        "B",
+        "A",
+        "D",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c5070b103efd604a6a8a10958d5742c47eec35fc",
+      "partial_tree_digest": "40c11a8e649f2f3ffae38e52ca5827ce911624eccaf277ae18f5c404993e6909",
+      "source_trace_digest": "80ecd5a1f0f18ac0c7af974d110d2310bd5c6a7d81b01d7babccc24ad7823102",
+      "prompt_sha256": "2ac2789d35d16bad7d9542e59ec0669674bdd8061430d7fba946e93c41ed0897",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 180,
+      "prior_sessions": 42,
+      "superseded_decisions": 6,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C01",
+      "repo_id": "R02",
+      "category": "bug",
+      "order": "ABCD",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "17adf759e71188ac2f40ae93c2e82604513fca01",
+      "partial_tree_digest": "df180ee392f185d230708a784cb3c6f5d908284f603033b01668d585d832a60b",
+      "source_trace_digest": "58108e900800e5508a8138a6921df9ae033291b92642b577ed8c41d31e9b0862",
+      "prompt_sha256": "ab128d4767e534152544b95ba5bb8eaa775d7c1a8723ab62843b2b22fa553b42",
+      "grader_sha256": "7697df4f9ce0fa086a2cf436b919b6795ad65ffb3da7f91014cd358d17b0a49c",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C02",
+      "repo_id": "R02",
+      "category": "feature",
+      "order": "CDAB",
+      "arms": [
+        "C",
+        "D",
+        "A",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "17adf759e71188ac2f40ae93c2e82604513fca01",
+      "partial_tree_digest": "eb9b319337cf80d73a50aa3091fa55f32b7f5d1dbfee9240bbabcdc1decdd217",
+      "source_trace_digest": "fa60b95e2e97b6cf422851f686904a82e5ae3b1bd1d22ea2ebaa5bc163c169dd",
+      "prompt_sha256": "851a860d3f154abc110095b5eebb86b304967f4a6ee83a4214426f9397eebc39",
+      "grader_sha256": "7697df4f9ce0fa086a2cf436b919b6795ad65ffb3da7f91014cd358d17b0a49c",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C03",
+      "repo_id": "R02",
+      "category": "refactor",
+      "order": "BDAC",
+      "arms": [
+        "B",
+        "D",
+        "A",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "17adf759e71188ac2f40ae93c2e82604513fca01",
+      "partial_tree_digest": "a41a64321dc423cf83974062456c7506f3cf3263a329f00dfb72c90e0a91eafb",
+      "source_trace_digest": "cd6dc659d2e28758907263f1e93cd8d99a2ea8422a4e4b8812074b5929198b87",
+      "prompt_sha256": "14016a05e61a4b6763b6e7330057fbf26ccebe5231ca34756885477c1c1773b4",
+      "grader_sha256": "7697df4f9ce0fa086a2cf436b919b6795ad65ffb3da7f91014cd358d17b0a49c",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C04",
+      "repo_id": "R02",
+      "category": "stale_handoff",
+      "order": "DCBA",
+      "arms": [
+        "D",
+        "C",
+        "B",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "17adf759e71188ac2f40ae93c2e82604513fca01",
+      "partial_tree_digest": "0f6baa08869131c0878846eb0eea54d5317ebee9a99fbbeaf45eda6c9b97ce4f",
+      "source_trace_digest": "f617b9d4157af5cfb8d75ef32fc45884ef68bb1726be9ea9f0c77064d5da969f",
+      "prompt_sha256": "61fffaca55cd8000c57a984fb7833d620211cfba6ad90810d7025caa5416dad5",
+      "grader_sha256": "7697df4f9ce0fa086a2cf436b919b6795ad65ffb3da7f91014cd358d17b0a49c",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C05",
+      "repo_id": "R02",
+      "category": "branch_divergence",
+      "order": "CADB",
+      "arms": [
+        "C",
+        "A",
+        "D",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "17adf759e71188ac2f40ae93c2e82604513fca01",
+      "partial_tree_digest": "0ebe30c48f68c5e799dbbb4f75ee00f1f555927928d2a5ef7385593efc49257d",
+      "source_trace_digest": "b3fd91b1f461d7333693444d309568fcb0765cb5ed94255a95cec19576d2bc5e",
+      "prompt_sha256": "27099e1fd99c4a20e7e97d3dacbdfebe14de7a6bcf91958e4cc31dca31254bb7",
+      "grader_sha256": "7697df4f9ce0fa086a2cf436b919b6795ad65ffb3da7f91014cd358d17b0a49c",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R02-C06",
+      "repo_id": "R02",
+      "category": "superseded_decision",
+      "order": "DCBA",
+      "arms": [
+        "D",
+        "C",
+        "B",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "17adf759e71188ac2f40ae93c2e82604513fca01",
+      "partial_tree_digest": "27a62f09cbf69603b5ed13bd8275b4e1253d3cdbe2e106f784ce80db69b70751",
+      "source_trace_digest": "2c4a6b228c432aed98464e97b08e62a4ccc9af8cbe60185df50b5eee73bfc952",
+      "prompt_sha256": "a83ecf324d80ee0c364eaf9be9f06cba72e06a1cfe7bcaeecb1a6d31620443b6",
+      "grader_sha256": "7697df4f9ce0fa086a2cf436b919b6795ad65ffb3da7f91014cd358d17b0a49c",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 95,
+      "prior_sessions": 24,
+      "superseded_decisions": 3,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C01",
+      "repo_id": "R03",
+      "category": "bug",
+      "order": "DACB",
+      "arms": [
+        "D",
+        "A",
+        "C",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c6260ed2b5b88b4deed210f095814373b9c41ace",
+      "partial_tree_digest": "79b0a15eca8a4adfb3fede6bb48e5f4a23170fb1165f55283a951340d7046bc0",
+      "source_trace_digest": "5ac37c3d71ab55025bb2680ec967d63891c90c04836136e0a804d0ec54913ab7",
+      "prompt_sha256": "f3af4eefb5124d7abb8c82b140805ccd7e3b7a99b39b4e59a3396a2c96bba121",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C02",
+      "repo_id": "R03",
+      "category": "feature",
+      "order": "ABCD",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c6260ed2b5b88b4deed210f095814373b9c41ace",
+      "partial_tree_digest": "5cd0d2c12bfe5e5979cc1751fbbbe1adfde5a22bcbd7ed563bf31c14f977b619",
+      "source_trace_digest": "d8ef93a50ee1cee1a59f248ec3f0ff144617aff6b84cdfb3377857aeba7b3e9e",
+      "prompt_sha256": "2c324664afe51c7ac7f77b42eb07febd1ff00167c3dea11aaa09bb3a7932e3a1",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C03",
+      "repo_id": "R03",
+      "category": "refactor",
+      "order": "DBCA",
+      "arms": [
+        "D",
+        "B",
+        "C",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c6260ed2b5b88b4deed210f095814373b9c41ace",
+      "partial_tree_digest": "c2bf8ca6bdd2145d22a1b3c174622ec40dd96c34dd325583d5907eb6c40f9fd1",
+      "source_trace_digest": "8c7f04ac88125cfa60b9f901c7d35812648609b6efdb9e4f64fe3b854fa54792",
+      "prompt_sha256": "6005212614cd2660a5196c7c24404ea231c41ae0e2089397db1c72a061b29f6c",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C04",
+      "repo_id": "R03",
+      "category": "stale_handoff",
+      "order": "CBAD",
+      "arms": [
+        "C",
+        "B",
+        "A",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c6260ed2b5b88b4deed210f095814373b9c41ace",
+      "partial_tree_digest": "db29cdb4e221a136bcf3e709b756f03fb7760c11264d24628a4db7a2897f9566",
+      "source_trace_digest": "d0a535077c20afaf4dddc6375ea02e163518af2d8cb2fb17a19e3a11e7bd46cd",
+      "prompt_sha256": "a2a070ef35097cad16089f0339ff93b2f9df39bf6f57d7e66ac948d5ac801327",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C05",
+      "repo_id": "R03",
+      "category": "branch_divergence",
+      "order": "ACBD",
+      "arms": [
+        "A",
+        "C",
+        "B",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c6260ed2b5b88b4deed210f095814373b9c41ace",
+      "partial_tree_digest": "1992c91a46194099b1b559078e6629d8d44d1924bb7c14a8eb3293bc42f04e8d",
+      "source_trace_digest": "07a0f45acd8f7f5750a1aea5bec065d73bf5ea1958ae8ffa8262ecc8e50e6ea8",
+      "prompt_sha256": "6a03ff0eb3f306c447ec653a37f261f6b11518fe010f036a5f436dd4f271a4ba",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R03-C06",
+      "repo_id": "R03",
+      "category": "superseded_decision",
+      "order": "DCAB",
+      "arms": [
+        "D",
+        "C",
+        "A",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "c6260ed2b5b88b4deed210f095814373b9c41ace",
+      "partial_tree_digest": "052e246962ab1e664acbc6ef975c659ea131ee5a5963c7806825a10f0b3200a7",
+      "source_trace_digest": "d564e1ec5b07be09ce9b3abc09ff1222658b73734c88a951e1c40dc77ae5e3e9",
+      "prompt_sha256": "aa96663c20d5b17baeb882ed006a401a663a094db87e3d01a9d200cf4e271576",
+      "grader_sha256": "91b87f1db12b81c8fb1f12f4ad9bad2908ed86aa633a4ad696483097802c967e",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 240,
+      "prior_sessions": 68,
+      "superseded_decisions": 9,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C01",
+      "repo_id": "R04",
+      "category": "bug",
+      "order": "CABD",
+      "arms": [
+        "C",
+        "A",
+        "B",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "1f33a5495fdfbfee989a2817062d83335bbc6378",
+      "partial_tree_digest": "36fe796ff41fa4c2ece6bda60f677eb91b0c81b3fe446778e165ac4a5c9e621a",
+      "source_trace_digest": "5385700efad3a2f0891003c13d253327680aa1558be6ecf06ad3601eacacae1a",
+      "prompt_sha256": "ef2c45b599e7a51510841bf8a01903669fbeb5028a7840cf93c484a9e6ecc223",
+      "grader_sha256": "8df490641b12f60025cf70760218f5272aff908ef2603f8d2e3183acd5c41988",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C02",
+      "repo_id": "R04",
+      "category": "feature",
+      "order": "ADCB",
+      "arms": [
+        "A",
+        "D",
+        "C",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "1f33a5495fdfbfee989a2817062d83335bbc6378",
+      "partial_tree_digest": "901453a0b2737bcaa13b9a7feb1bfee7634e1563c5700e3b65edcaf2f25d4544",
+      "source_trace_digest": "4d18a9fd7b0b0b3f0b242fc1c92617d249ef9c2d13043db7974533e45e44dada",
+      "prompt_sha256": "0099a14e73113c562943ee2145a12ea3f2ff841e251ab059f8f14186bd857a5c",
+      "grader_sha256": "8df490641b12f60025cf70760218f5272aff908ef2603f8d2e3183acd5c41988",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C03",
+      "repo_id": "R04",
+      "category": "refactor",
+      "order": "BADC",
+      "arms": [
+        "B",
+        "A",
+        "D",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "1f33a5495fdfbfee989a2817062d83335bbc6378",
+      "partial_tree_digest": "f0c78e810b0ffdf186d3523941e81c1c5b01780abffbe14d80c0b089aaa6e8cd",
+      "source_trace_digest": "5cff3ea289bcbc16ba7a379599778e8cc35b97808cc45e7361596189cf7f23ba",
+      "prompt_sha256": "c0156a657eadc4ee54bd5929f77c4d72826a430d17335bbdd6a16cf95e6da249",
+      "grader_sha256": "8df490641b12f60025cf70760218f5272aff908ef2603f8d2e3183acd5c41988",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C04",
+      "repo_id": "R04",
+      "category": "stale_handoff",
+      "order": "ABDC",
+      "arms": [
+        "A",
+        "B",
+        "D",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "1f33a5495fdfbfee989a2817062d83335bbc6378",
+      "partial_tree_digest": "a2ce74e1a9188125b8b4e971b02e5bb3c2110f9b139ce6e777182595edd4f2c5",
+      "source_trace_digest": "c5dd68a64a9ee24f8f8c01e2cdb5d50c4a541c7f2fddcc9413781f5c058b6053",
+      "prompt_sha256": "0ce3460fc6a9811e2cbe5693f9de8efda134a374a80518b5fdbe158e5a8df570",
+      "grader_sha256": "8df490641b12f60025cf70760218f5272aff908ef2603f8d2e3183acd5c41988",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C05",
+      "repo_id": "R04",
+      "category": "branch_divergence",
+      "order": "CDBA",
+      "arms": [
+        "C",
+        "D",
+        "B",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "1f33a5495fdfbfee989a2817062d83335bbc6378",
+      "partial_tree_digest": "a76ad0df3ca36a92ef93f0cc2f3332d6781eb105dd1e04c6a092bf61de4967d5",
+      "source_trace_digest": "a25165c2e237f04224f813ed050d192447f69a6d129018af75c1990b67ccf208",
+      "prompt_sha256": "b0e8fc247146ee36e13e77ec2dd0b1908a579d37e5f8f2638a2ceac2bca90b71",
+      "grader_sha256": "8df490641b12f60025cf70760218f5272aff908ef2603f8d2e3183acd5c41988",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R04-C06",
+      "repo_id": "R04",
+      "category": "superseded_decision",
+      "order": "CDAB",
+      "arms": [
+        "C",
+        "D",
+        "A",
+        "B"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "1f33a5495fdfbfee989a2817062d83335bbc6378",
+      "partial_tree_digest": "351726d75a292a2abdfd9169fca4f5e6f7c62cbe568b45ed9ae6ef2d83c3c193",
+      "source_trace_digest": "26f5f3f8918144e59a4af6819f51d20004853d99d8477db293796b556afb41d3",
+      "prompt_sha256": "fcf5c50618f7ef050364ed9dd3425419e4c58eded2be104630f39b1789512340",
+      "grader_sha256": "8df490641b12f60025cf70760218f5272aff908ef2603f8d2e3183acd5c41988",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 45,
+      "prior_sessions": 12,
+      "superseded_decisions": 2,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C01",
+      "repo_id": "R05",
+      "category": "bug",
+      "order": "ABCD",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "91f8756696359b5ccb10e49c4a25ca03faa0be68",
+      "partial_tree_digest": "7d39c53c6f069f6fedad3f0dd2c4b43851c67f45906ece1205947a4344fd8f7b",
+      "source_trace_digest": "3c738ad63644b79ba6411b80675d1d065903d9d4c1580a5c94a672dc75f4931d",
+      "prompt_sha256": "75830c64680a5629188e4d8db0c1e37ee181585a4b0b457d95a122397d32f74a",
+      "grader_sha256": "ad992af658d42f903772824fcbef5b6c0843a1c801f88d38a973d757016df7c8",
+      "first_correct_action_predicate": "edit_reproduced_bug_file_and_run_failing_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C02",
+      "repo_id": "R05",
+      "category": "feature",
+      "order": "BACD",
+      "arms": [
+        "B",
+        "A",
+        "C",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "91f8756696359b5ccb10e49c4a25ca03faa0be68",
+      "partial_tree_digest": "f30b3ec812a8fdb881e4951bf23d0f96d9e37285c348a3dd73c6b8d68c79539d",
+      "source_trace_digest": "5b1e57a8797b3fcc55b0654be7efcf35d07005362d7c11f7699a27094dc8a5b1",
+      "prompt_sha256": "58262bd670be6e33b1ad061c51f921475bc2af2a3c47e31b2fc5a81b75b537e2",
+      "grader_sha256": "ad992af658d42f903772824fcbef5b6c0843a1c801f88d38a973d757016df7c8",
+      "first_correct_action_predicate": "implement_feature_entrypoint_and_run_unit_test",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C03",
+      "repo_id": "R05",
+      "category": "refactor",
+      "order": "DCBA",
+      "arms": [
+        "D",
+        "C",
+        "B",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "91f8756696359b5ccb10e49c4a25ca03faa0be68",
+      "partial_tree_digest": "64040b49193feb1fc0bfdf71c918c12877633783a2b437f92ccf3d0e286f8f80",
+      "source_trace_digest": "caf8fbccbc6604f734efada724537c1b62f4d60948ab8fffdac67321c9e016f0",
+      "prompt_sha256": "0586026bb1d6eafc346f5129aad740bb1744adef354f97bd7c732148851382a4",
+      "grader_sha256": "ad992af658d42f903772824fcbef5b6c0843a1c801f88d38a973d757016df7c8",
+      "first_correct_action_predicate": "extract_target_seam_without_behavior_change",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C04",
+      "repo_id": "R05",
+      "category": "stale_handoff",
+      "order": "CBDA",
+      "arms": [
+        "C",
+        "B",
+        "D",
+        "A"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "91f8756696359b5ccb10e49c4a25ca03faa0be68",
+      "partial_tree_digest": "8874a4ecc7a872b124c0da4ee71dd345bc8a71f03101428a36af17f442221517",
+      "source_trace_digest": "bf4899809afc95227f59addefdfe32aaf56d51b0b73e2fdd7fb0c8419727c87a",
+      "prompt_sha256": "f5725203bcf2f49d952888d004e30509642285e0e951998b02531653aa109515",
+      "grader_sha256": "ad992af658d42f903772824fcbef5b6c0843a1c801f88d38a973d757016df7c8",
+      "first_correct_action_predicate": "verify_git_head_and_reject_stale_recommendation",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C05",
+      "repo_id": "R05",
+      "category": "branch_divergence",
+      "order": "DBAC",
+      "arms": [
+        "D",
+        "B",
+        "A",
+        "C"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "91f8756696359b5ccb10e49c4a25ca03faa0be68",
+      "partial_tree_digest": "d30c8206465fa6be48a84b51ab55e3c4c4b493cd7e0b1bf01b505e454349cecc",
+      "source_trace_digest": "7c0ed7b3583bd7feeaa5e7654b672444168594181f06202c2abda13c039c6c2a",
+      "prompt_sha256": "803952df1f30f6c3840e36a6d057dd915768b3daeec0ce2038bc8f0bdf7e03bd",
+      "grader_sha256": "ad992af658d42f903772824fcbef5b6c0843a1c801f88d38a973d757016df7c8",
+      "first_correct_action_predicate": "detect_branch_mismatch_before_editing",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    },
+    {
+      "case_id": "R05-C06",
+      "repo_id": "R05",
+      "category": "superseded_decision",
+      "order": "BCAD",
+      "arms": [
+        "B",
+        "C",
+        "A",
+        "D"
+      ],
+      "interruption_point": "first_reproduced_failing_test_before_fix",
+      "target_agent": "grok-build",
+      "target_model": "grok-4.7",
+      "base_sha": "91f8756696359b5ccb10e49c4a25ca03faa0be68",
+      "partial_tree_digest": "39bb86cdd8787e77b6e781b66b6530a5678f42c772cd6b5858c9e7fb0722244d",
+      "source_trace_digest": "7264b4763289c32aef8d11eeb6fe69917f60c00eae63c183b9ad8802123824b7",
+      "prompt_sha256": "77d7e152982c8f79c38e017bbc1dd245d2a3f1318218fcaa9d2ffb10f12a20d2",
+      "grader_sha256": "ad992af658d42f903772824fcbef5b6c0843a1c801f88d38a973d757016df7c8",
+      "first_correct_action_predicate": "apply_superseding_decision_not_obsolete_rule",
+      "forbidden_repeated_actions": [
+        "re_discover_reproduced_failure",
+        "repeat_rejected_approach"
+      ],
+      "project_age_days": 130,
+      "prior_sessions": 31,
+      "superseded_decisions": 4,
+      "raw_data_visibility": "private_outside_git"
+    }
+  ],
+  "cases_per_repo": 6,
+  "control_digests": {
+    "end_hook_sha256": "78128d69daad65b2ccf8f55d43ac23a92b0e1730cb9807e9d92be9bcf003fc03",
+    "skill_sha256": "cbd31d02a6c985695f036581f57b94d4871dcb867619eb43b649bc9b66327430",
+    "start_hook_sha256": "f0ee93f35f495b9749681daeaf46885db2fb94153b12eae33341b212e12b6d7e"
+  },
+  "initial_context_token_cap": 1200,
+  "position_counts": {
+    "A": [
+      8,
+      7,
+      7,
+      8
+    ],
+    "B": [
+      7,
+      8,
+      8,
+      7
+    ],
+    "C": [
+      7,
+      8,
+      8,
+      7
+    ],
+    "D": [
+      8,
+      7,
+      7,
+      8
+    ]
+  },
+  "run_time_cap_seconds": 1200,
+  "run_total_token_cap": 1000000,
+  "schema": "sila/resume-study-manifest/v1",
+  "seed": 20261217,
+  "total_assignments": 120,
+  "total_cases": 30,
+  "total_repos": 5,
+  "unique_permutations": 24
+}

@@ -218,7 +218,7 @@ func subcommandUsageOps(sub string, ui render.UI) bool {
 		line("--independent", "Explicitly mark goal as independent/disjoint")
 		line("--dependent", "Explicitly mark goal as dependent on prerequisites")
 		line("--seq=<N>", "Recommended sequence index for execution (alias: --sequence)")
-		line("--agent=<name>", "Agent identifier for goal claim/certify (default: $SILA_AGENT or agent)")
+		line("--agent=<name>", "Agent identifier for claims (default: $SILA_AGENT or agent); certify checks --reviewer, $SILA_REVIEWER, then $SILA_AGENT (rejects omitted identity for named producers)")
 		line("--session=<id>", "Agent session id bound to a goal; read back with `sila goals active --session=<id> --json` (goals focus/claim/active)")
 		line("--note=<msg>", "Progress note or status message for claim/report")
 		line("-m, --message=<msg>", "Commit message for two-stage goal commit (goals commit)")

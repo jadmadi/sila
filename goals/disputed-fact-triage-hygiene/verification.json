@@ -1,0 +1,61 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "disputed-fact-triage-hygiene",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "ce450b734af0fd349f1786ddb67dc68e20131cee73526c5b2e148e310fa616f5",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "13eae5ba89b5db3586f5554ee81b90455fe468545366323e12771d40effa0a5e",
+    "paths": [
+      {
+        "path": "cmd/sila/memo.go",
+        "kind": "file",
+        "hash": "2461c1a7222f8f57e4fa1fa268183e603de5010f407c522d5568970ce64fc779"
+      },
+      {
+        "path": "cmd/sila/prime.go",
+        "kind": "file",
+        "hash": "d227744128edb17cd179dbc49009040a926d402680cdd849e2fc3e3e462545be"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/store/facts_filter.go",
+        "kind": "file",
+        "hash": "df74780d582ceed84f7e8a206e324165cafcaed9d09df0a71057c8ebbe605c76"
+      },
+      {
+        "path": "internal/store/facts_verify.go",
+        "kind": "file",
+        "hash": "255c106ee82919ec898c3be61d0e2ad9ec47c63354ac33c7e5df51497c3eca33"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+afe610d-dirty"
+  },
+  "verified_at": "2026-12-18T14:39:38Z"
+}

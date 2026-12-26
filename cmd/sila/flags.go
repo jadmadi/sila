@@ -109,6 +109,7 @@ type rootFlags struct {
 	readyFlag              *bool
 	blockedFlag            *bool
 	allGoalsFlag           *bool
+	handoffAllProjectsFlag *bool
 	allCleanFlag           *bool
 	allChangelogFlag       *bool
 	allAgentsFlag          *bool
@@ -439,6 +440,7 @@ func newRootFlags(fs *flag.FlagSet, sub string) *rootFlags {
 	} else {
 		rf.allGoalsFlag = fs.Bool("all", false, "show full uncapped history of implemented goals (goals)")
 	}
+	rf.handoffAllProjectsFlag = fs.Bool("all-projects", false, "list handoffs across all projects (handoff list)")
 	rf.implementedFlag = fs.Bool("implemented", false, "only list implemented goals (goals)")
 	fs.BoolVar(rf.implementedFlag, "done", false, "alias for --implemented (goals)")
 	rf.independentFlag = fs.Bool("independent", false, "mark goal as independent/disjoint (goals create/update)")

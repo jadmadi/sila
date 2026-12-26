@@ -65,7 +65,7 @@ Options
   --independent            Explicitly mark goal as independent/disjoint
   --dependent              Explicitly mark goal as dependent on prerequisites
   --seq=<N>                Recommended sequence index for execution (alias: --sequence)
-  --agent=<name>           Agent identifier for goal claim/certify (default: $SILA_AGENT or agent)
+  --agent=<name>           Agent identifier for claims (default: $SILA_AGENT or agent); certify checks --reviewer, $SILA_REVIEWER, then $SILA_AGENT (rejects omitted identity for named producers)
   --session=<id>           Agent session id bound to a goal; read back with `sila goals active --session=<id> --json` (goals focus/claim/active)
   --note=<msg>             Progress note or status message for claim/report
   -m, --message=<msg>      Commit message for two-stage goal commit (goals commit)

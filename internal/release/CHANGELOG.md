@@ -8,13 +8,79 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
-- Document the cross-agent resumption program and how to verify the canonical repository before contributing.
-- `goals create` preview & sub-verb help (`#37`, `#39`): add `--dry-run` planning (`--json`), dedicated `sila goals create|certify --help`, and explicit `--reviewer` / `--self-certify --reason` flags (`internal/goals/create_plan.go`, `cmd/sila/usage_goals_sub.go`, `cmd/sila/goals_ops.go`).
+- Bulk handoff lifecycle cleanup: `sila handoff list --all-projects`, `sila handoff resolve --all [--project=] [--branch=] [--stale] [--dry-run]`, and `sila handoff prune [--project=] [--branch=] [--dry-run]`, with expired pending handoffs auto-pruned as `superseded` on each daemon sync tick (`cmd/sila/handoff.go`, `cmd/sila/daemon.go`, `internal/store/handoffs.go`).
 
 ### Fixed
-- Stale context & readiness parity (`#43`): hide stale/off-branch handoffs from `sila prime` and session-start briefs by default (`--stale` to inspect), add a fresh-workspace hint, unify `prime` readiness with `goals.ReadyCount` (skip >24h card next actions), use heartbeat liveness for CLI/session claims, separate active vs. archived/off-branch refs in `sila facts verify` (`--verbose` lists paths), and demote stale hits in `sila recall` (`internal/dream/`, `internal/goals/claim.go`, `internal/store/facts_integrity.go`, `cmd/sila/facts.go`, `cmd/sila/prime.go`).
-- Goal create/certify guards (`#37`, `#38`, `#42`): document `--files`/`--touch` in goals help, report normalized slugs (`requested_slug`/`slug_normalized`), and enforce producer independence when `--agent` is omitted or generic (`internal/goals/`, `cmd/sila/usage_ops.go`).
-- CI race flake: tag document-frequency query timeout for `-race` builds (20ms prod, 5s race) and raise race `EvaluateOOD` budget to 60s (`internal/store/idf.go`, `internal/dream/ood_budget_race.go`).
+- Branch-scoped gate freshness: `sila gate` now fails only on a pending handoff recorded on the current branch instead of falling back to stale handoffs from unrelated branches (`cmd/sila/gate.go`, `internal/store/handoffs.go`).
+
+## [1.2.8] - 2026-12-21
+
+### Fixed
+- Switch `sila upgrade` default from stale R2 mirror to GitHub Releases (`github.com/jadmadi/sila/releases`) with pinned tag metadata/checksum verification, fix ahead-of-latest output, and make `install.sh` POSIX `sh`-compatible + binary-first (`internal/version/update.go`, `install.sh`).
+
+## [1.2.7] - 2026-12-21
+
+### Added
+- `gates -> prime` cross-session feedback & real-binary head-to-head resume benchmark: surface failing `.sila/gate/last-run.log` receipts directly in `sila prime` (`last_gate` JSON field + markdown summary, zero noise when clean, symlink-safe) and add a 5-scenario real-binary benchmark comparing `sila` vs static `HANDOFF.md` (`internal/dream/gate_signal.go`, `internal/dream/prime.go`, `internal/eval/resume_head2head_test.go`).
+- 14-day outcome-gated resume sprint & evidence dossiers (`resume-focus-window`, `resume-switch-proof`, `resume-developer-pilot`, `resume-paired-trial`, `resume-investment-decision`): sprint tracker, scope charter, live 3-agent switch scorecard, frozen developer pilot consent/results guides, four-arm trial ledger, 15-component investment decision dossier (fail-closed `inconclusive` pending live gates), and SHA-256 integrity tests (`docs/resume-{sprint,window,switch-results,pilot-guide,pilot-results,trial,decision}.*`, `internal/eval/resume_evidence_docs_test.go`).
+
+### Changed
+- Resume study manifest refreeze (`resume-paired-trial`): replace the 30 placeholder case digests in `evals/resume-cases.json` with the owner-approved private-corpus hashes and refresh the cascading SHA-256 pins in `docs/resume-trial.md`, `docs/resume-trial.json`, and `docs/resume-decision.json`.
+- Fast CI-driven releases & 2-core test hardening: validate annotated SemVer tags and `main` ancestry in `.github/workflows/release.yml` with idempotent `gh release create`, add `--tag-only` and `--skip-tests` -> `--no-tests` passthrough in `scripts/release.sh` / `build.sh`, and harden `TestCommitResolverPerformance` and `TestStressContendingForceTakeover` on 2-vCPU hosts.
+
+### Fixed
+- Stream live `stderr` step progress and 10s heartbeats in `sila gate`, time `pre-push` checks, move `prime-canary` to `--full`, and add `CI=true` + `SILA_GATE_TEST_TIMEOUT` (`cmd/sila/gate*.go`).
+- Enforce `--max-tokens` on markdown `sila prime` (pruning `Codebase Map`, preserving `Last Gate Failed`), strip runbook `#` comments, and add `--files` to `salam`/`onboard` hints.
+- Add BM25-ranked FTS5 OR fallback in `SearchFactsFTS` when multi-word AND queries match zero rows (`internal/store/facts_query.go`).
+
+## [1.2.6] - 2026-12-19
+
+### Added
+- Component producer-consumer map & controlled omission replay (`resume-component-map`, `resume-component-replay`): 15-component inventory flagging the absent gate cross-session feedback edge plus a 540-run fixture-boundary ablation and 2x2 `recall x outcome` replay harness (`evals/resume-components.json`, `docs/resume-components.md`, `docs/resume-component-results.md`, `internal/eval/resume_components_test.go`).
+- Four-arm resume study protocol & offline runner (`resume-study-protocol`, `resume-study-runner`): frozen 30-case/120-assignment manifest, rubric, isolated `RunResume`/`ScoreResume`, opt-in spend-capped driver, and POSIX Arm C controls (`docs/resume-protocol.md`, `docs/resume-rubric.md`, `docs/resume-runbook.md`, `evals/resume-cases.json`, `evals/resume-skill.md`, `evals/resume-{start,end}.sh`, `internal/eval/resume_*.go`).
+- Verification receipt replay & test-only shadow planner (`resume-receipt-cost`, `resume-receipt-reuse`): 7-scenario invalidation replay report and fail-closed SHA-256 shadow reuse tests (`docs/resume-receipts.md`, `docs/resume-receipts.json`, `docs/resume-shadow.md`, `internal/release/resume_replay_test.go`).
+- Session-start latency benchmark (`resume-latency-baseline`): deterministic 0/25/600-goal harness and baseline report (`internal/dream/resume_latency_test.go`, `docs/resume-latency.md`).
+- Cross-agent resume contract (`resume-switch-contract`): Claude → Codex → OpenCode handoff spec, round-trip tests, and automatic `EnsureProject` registration on `handoff` / `save_handoff` (`docs/resume-switch.md`, `evals/resume-switch.json`, `cmd/sila/handoff.go`, `internal/mcp/handlers_project.go`).
+
+### Changed
+- Adoption eval evidence labels (`resume-adoption-labels`): add `evidence_kind` (`scripted_contract`, `live_observation`, `dry_run`) to JSON and human output while preserving schema/TOON columns (`internal/adoption/eval.go`, `cmd/sila/adoption.go`, `evals/adoption/README.md`).
+- Progressive-discovery quickstart (`resume-first-five-minutes`): open `README.md` with `"Switch coding agents without losing your place."`, route `sila sources` → simulated `sila demo` → separate `sila connect demo` before optional `sila sync`, and add clean-`HOME`/`XDG` tests (`README.md`, `cmd/sila/resume_quickstart_test.go`).
+- Single-scan `GoalSnapshot` & `O(N)` goal audit (`resume-single-scan`): share one request-local snapshot across `prime` and `prime_context`, finalize budgets with `StateBlock`, and hoist `ClaimsDir` + `*InDir` readers (600-goal CLI p95: ~4.4s/8.4s → 493ms warm / 871ms fresh; `internal/dream/`, `internal/goals/`, `cmd/sila/prime.go`, `internal/mcp/handlers_project.go`).
+- Parallel sharded CI pipeline: fan out `-race` jobs (`test-lint`, `test-goals`, `test-store`, 3-way `test-cmd`, 3-way `test-packages`), cross-compile macOS/Windows on Linux (`CGO_ENABLED=0`), and skip duplicate PR tests in `build preflight` (`.github/workflows/ci.yml`, `build.sh`, `tools/citargets/`).
+
+### Fixed
+- Allow numeric `--max-tokens` on `sila prime` without CCLI false positives while keeping secret-like values rejected and redacted (`internal/ccli/secrets.go`).
+- Convergent serialized prime token budget (`resume-bounded-payload`): 8-pass budget convergence with UTF-8-safe truncation matching `SerializedTotalTokens` (`internal/dream/prime.go`, `internal/dream/resume_budget_test.go`).
+- Ancestor-safe lineage root fixtures (`resume-root-fixtures`): initialize sibling repos with `git init -b main` and verify owner-only lineage isolation (`internal/store/assertions_test.go`, `internal/store/resume_roots_test.go`).
+- Multi-switch handoff freshness (`resume-switch-freshness`) and `no-project` scope isolation: session-scoped `BuildAutoHandoff` retries, unique IDs, and uncollapsed `$HOME/sila/no-project` (`internal/dream/autohandoff.go`, `internal/ingest/ingest.go`).
+
+## [1.2.5] - 2026-12-18
+
+### Added
+- Recall provenance & superseded-decision matrix: emit `current_branch`, `current_head`, `other_branch`, and `historical` match reasons, render `*(why: ...)*` in `prime` recall packs, exclude archived/superseded facts from default reads, and separate historical context from active next actions (`internal/dream/`, `internal/store/memory_lifecycle.go`, `cmd/sila/recall.go`).
+- Disputed-fact triage: suppress stale/other-branch disputes in `prime`, refine branch/claim conflict checks, and add `sila memo conflicts [--all] [--auto-supersede-stale] [--dry-run] [--json]` (`internal/store/facts_dispute.go`, `cmd/sila/memo.go`, `cmd/sila/prime.go`).
+- `archive_goal` MCP tool (`#40`): expose `archive_goal` (`slugs`/`slug`, `dry_run`, `force`, `project`) for goal-lifecycle parity, bumping `PublicToolCount` to `91` while keeping the 10-tool `continuity` profile unchanged (`internal/mcp/`, `docs/mcp.md`).
+- Conflict-free `goals/README.md` sync (`#49`): support `goals_index_mode` (`default-branch`|`never`|`always`) in `.sila/config.json`, `--no-sync` on `certify`, and `sila goals sync --resolve` (`internal/goals/readme_policy.go`, `cmd/sila/goals_*.go`).
+- Project-scoped sync preview & onboarding: add per-project preview counts to `sila sources`/`sila sync --dry-run --project=<dir>` (working before `sila.db` exists) and strict canonical path/subdir filtering (`cmd/sila/sources.go`, `cmd/sila/sync.go`, `internal/ingest/ingest.go`).
+
+### Changed
+- Verification level badges (`#50`): expose `verification_level` (`L1`/`L2`/`L3`), render `reviewed 📜 (L1)` / `verified ✅ (L2)` / `audited 🛡️ (L3)` in `goals/README.md` and terminal output, hint `--auto-run`, and omit L1 fact counts (`internal/goals/`, `cmd/sila/goals_ops.go`).
+- Faster store bootstrap & golden harness: atomic schema bootstrap + in-process snapshot cache, parallel `outputaudit` groups, and preserved `GOCACHE` (`internal/store/`, `tools/outputaudit/`, `cmd/sila/testmain_test.go`).
+
+### Fixed
+- Deterministic `goals/README.md` claims (`#48`): render fixed UTC timestamps (`YYYY-MM-DD HH:MMZ`) and static stale markers in `goals/README.md`, keeping relative `ago` in terminal output (`internal/goals/goals.go`).
+- `FindGoalsRoot` source-directory guard: ignore source/build trees (`internal/`, `pkg/`, `src/`, etc.) so `sila goals create` never writes into code packages (`internal/goals/goals.go`).
+
+## [1.2.4] - 2026-12-18
+
+### Added
+- `goals create` preview & sub-verb help (`#37`, `#39`): add `--dry-run` planning (`--json`), `sila goals create|certify --help`, and explicit `--reviewer` / `--self-certify --reason` flags (`internal/goals/create_plan.go`, `cmd/sila/usage_goals_sub.go`, `cmd/sila/goals_ops.go`).
+
+### Fixed
+- Pre-commit gate timings & caching (`#44`): record real millisecond `duration_ms` and `slowest_checks` on every gate check/receipt/compact summary, move `prime-canary` out of `--pre-commit` (stays in `--full`/pre-push), cache `just check`/`just lint` via green receipts (skipping docs-only/no-source diffs), exclude `.sila/gate/` logs from tree hashes, and refresh README/help (`cmd/sila/gate.go`, `cmd/sila/gate_compact.go`, `cmd/sila/gate_receipt.go`, `README.md`).
+- Stale context & readiness parity (`#43`): hide stale/off-branch handoffs from `sila prime` and session briefs by default (`--stale` to inspect), add a fresh-workspace hint, unify `prime` readiness with `goals.ReadyCount` (skip >24h cards), use heartbeat liveness for CLI/session claims, separate active vs. archived refs in `sila facts verify` (`--verbose` lists paths), and demote stale hits in `sila recall` (`internal/dream/`, `internal/goals/claim.go`, `internal/store/facts_integrity.go`, `cmd/sila/facts.go`).
+- Goal create/certify guards (`#37`, `#38`, `#42`): document `--files`/`--touch` in help, report normalized slugs (`requested_slug`/`slug_normalized`), and enforce producer independence when `--agent` is omitted/generic (`internal/goals/`, `cmd/sila/usage_ops.go`).
+- CI race flake: tag IDF timeout for `-race` builds (20ms prod, 5s race) and raise race `EvaluateOOD` budget to 60s (`internal/store/idf.go`, `internal/dream/ood_budget_race.go`).
 
 ## [1.2.3] - 2026-12-14
 

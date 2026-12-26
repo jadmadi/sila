@@ -1,9 +1,10 @@
 sila · gate (pre-commit)
-  ✔ PASS tests
+  ✔ PASS tests (1.2s)
     go test ./cmd/sila passed in 1.2s
-  ✖ FAIL gate
+  ✖ FAIL gate (30ms)
     one blocker
   ✖ gate: one blocker
     boom: assertion failed
     fix: fix the assertion
+  slowest: tests 1.2s, gate 30ms
 ✖ 1 blocking check(s) — resolve before committing.

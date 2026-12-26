@@ -142,12 +142,16 @@ func parseBriefingSections(raw string) []briefingSection {
 			startSection("contract", line)
 		case strings.HasPrefix(trimmed, "**Active Session Handoff"):
 			startSection("handoff", line)
+		case strings.HasPrefix(trimmed, "**Last Gate Failed"):
+			startSection("last_gate", line)
 		case strings.HasPrefix(trimmed, "**Active Goal"):
 			startSection("active_goal", line)
 		case strings.HasPrefix(trimmed, "**Completed Roadmap Goals") || strings.HasPrefix(trimmed, "**Completed Goals"):
 			startSection("completed_goals", line)
 		case strings.HasPrefix(trimmed, "**Discovered Repo Runbook"):
 			startSection("runbook", line)
+		case strings.HasPrefix(trimmed, "**Codebase Map"):
+			startSection("codebase_map", line)
 		case strings.HasPrefix(trimmed, "**Key Architectural Facts"):
 			startSection("memos", line)
 		case strings.HasPrefix(trimmed, "**File-Referenced Claims"):
@@ -197,13 +201,17 @@ func applyPressureDegradation(raw string, pressure WindowPressure) (string, []st
 
 	for _, sec := range sections {
 		switch sec.sectionType {
-		case "title", "contract", "active_goal", "handoff":
+		case "title", "contract", "active_goal", "handoff", "last_gate":
 			// Tier 1 Inviolable: NEVER DROPPED under any pressure level.
 			outputParts = append(outputParts, renderSection(sec))
 
 		case "completed_goals":
 			// Tier 2 (WATCH): Omit completed roadmap goals
 			markPruned("completed_roadmap_goals")
+
+		case "codebase_map":
+			// Tier 2 (WATCH+): Omit bulky symbol directory map under context pressure
+			markPruned("codebase_map")
 
 		case "lessons":
 			if pressure == PressureCritical {

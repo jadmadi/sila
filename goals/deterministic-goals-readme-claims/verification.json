@@ -1,0 +1,51 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "deterministic-goals-readme-claims",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "78a7e48b7fccc1c3b906eca5af54a244d9084541f8cfd8d9f25e7ed94ca53d85",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "a0f05d8b6aaa44d2ad0555717b9d3f0362650282ce3e11ea3ea0de0a6b0a4aee",
+    "paths": [
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/goals/goals.go",
+        "kind": "file",
+        "hash": "44e84f679bb4d3cd822af633eb034ce8dbcb918ca280b54f38140623ffc02ced"
+      },
+      {
+        "path": "internal/goals/readme_claims_test.go",
+        "kind": "file",
+        "hash": "357191baa2d12c2086bbcec2e92257bfbf1e7140c8ca48b061e82235e011bf8a"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+b7400cd"
+  },
+  "verified_at": "2026-12-18T13:13:12Z"
+}

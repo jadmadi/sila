@@ -73,6 +73,7 @@ type Goal struct {
 	Certification      *CertificationRecord `json:"certification,omitempty"`
 	VerificationStatus string               `json:"verification_status,omitempty"`
 	VerificationLabel  string               `json:"verification_label,omitempty"`
+	VerificationLevel  string               `json:"verification_level,omitempty"`
 	StaleReason        string               `json:"stale_reason,omitempty"`
 	PendingReason      string               `json:"pending_reason,omitempty"`
 	PreFlight          *PreFlightReport     `json:"preflight,omitempty"`
@@ -1009,6 +1010,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 	}
 
 	gitCommits, skippedCommits, nearMissCommits, carriedForwardCommits, _, resolvedReopens := scanGitCommitsWithOpts(rootDir, goalSlugs, readOnly)
+	sharedClaimsDir := ClaimsDir(rootDir)
 
 	var rawList []Goal
 	statusMap := make(map[string]string)
@@ -1056,12 +1058,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 			}
 		}
 
-		var claim *GoalClaim
-		if readOnly {
-			claim, _ = LoadEffectiveClaimReadOnly(rootDir, slug)
-		} else {
-			claim, _ = LoadEffectiveClaim(rootDir, slug)
-		}
+		claim, _ := loadEffectiveClaimWithClaimsDir(rootDir, slug, sharedClaimsDir, readOnly)
 		if claim != nil {
 			if len(claim.FilesToTouch) > 0 {
 				filesToTouch = claim.FilesToTouch
@@ -1070,7 +1067,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 			}
 		}
 
-		reopenRec, _ := GetActiveReopen(rootDir, slug)
+		reopenRec, _ := getActiveReopenInDir(dir)
 		reopenEpoch := 0
 		if reopenRec != nil {
 			reopenEpoch = reopenRec.ReopenEpoch
@@ -1084,10 +1081,10 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 			reopenReason = reopenRec.Reason
 		}
 
-		certRec, _ := GetActiveCertification(rootDir, slug)
-		auditReceipt, _ := GetActiveAuditReceipt(rootDir, slug)
-		supersedeRec, _ := GetActiveSupersede(rootDir, slug)
-		retroRec, _ := GetActiveRetrospective(rootDir, slug)
+		certRec, _ := getActiveCertificationInDir(dir)
+		auditReceipt, _ := getActiveAuditReceiptInDir(dir)
+		supersedeRec, _ := getActiveSupersedeInDir(dir)
+		retroRec, _ := getActiveRetrospectiveInDir(dir, slug)
 
 		tasksMet := 0
 		tasksTotal := 0
@@ -1280,9 +1277,11 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 		statusMap[slug] = status
 
 		contentState := ""
+		verificationLevel := ""
 		var contentChanged []string
 		if status == "implemented" {
-			if vrec, verr := LoadVerification(rootDir, slug); verr == nil && vrec != nil {
+			if vrec, verr := loadVerificationInDir(dir); verr == nil && vrec != nil {
+				verificationLevel = vrec.Level
 				if st, changed, serr := ComputeVerificationState(rootDir, slug, vrec); serr == nil {
 					contentState = st
 					contentChanged = changed
@@ -1394,6 +1393,7 @@ func scanGoals(rootDir string, readOnly bool) (*AuditResult, error) {
 			Certification:      certRec,
 			VerificationStatus: verificationStatus,
 			VerificationLabel:  verificationLabel,
+			VerificationLevel:  verificationLevel,
 			StaleReason:        staleReason,
 			PendingReason:      pendingReason,
 			State:              state,
@@ -2860,6 +2860,7 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 
 	var originalClaimedAt time.Time
 	existingSession := ""
+	existingHeartbeat := false
 	if existing, err := LoadEffectiveClaim(rootDir, slug); err == nil && existing != nil {
 		existingSession = existing.SessionID
 		existingAgent := strings.TrimPrefix(existing.ClaimedBy, "@")
@@ -2872,6 +2873,9 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 			// Cleanly reclaim stale claim, or refresh active claim idempotently for the holding agent
 			if isSameAgent && !existing.ClaimedAt.IsZero() {
 				originalClaimedAt = existing.ClaimedAt
+			}
+			if isSameAgent && existing.LivenessMode == "heartbeat" {
+				existingHeartbeat = true
 			}
 		} else if !force {
 			dur := "recently"
@@ -2896,7 +2900,10 @@ func claimGoal(rootDir, slug, agent, note, session string, force bool, opts ...C
 	}
 
 	claimPID, livenessMode := claimOwnerPID()
-	if sessionID != "" && livenessMode == "" {
+	if existingHeartbeat {
+		claimPID = 0
+		livenessMode = "heartbeat"
+	} else if sessionID != "" && livenessMode == "" {
 		livenessMode = "heartbeat"
 	}
 	claim := &GoalClaim{
@@ -3867,6 +3874,11 @@ type SyncReadmeOptions struct {
 	ExtraPaths []string
 	// CheckOnly verifies that goals/README.md matches expected state without writing to disk.
 	CheckOnly bool
+	// Force bypasses goals_index_mode branch restrictions and writes goals/README.md.
+	Force bool
+	// Resolve ignores any Git conflict markers in goals/README.md, regenerates it
+	// from goal folders, and bypasses branch restrictions.
+	Resolve bool
 }
 
 // ClearClosedClaims removes claim records left on goals that have closed
@@ -4038,7 +4050,7 @@ func extractReadmePreamble(readmePath string) string {
 		return ""
 	}
 	preamble := strings.TrimSpace(content[:idx])
-	if preamble == "" {
+	if preamble == "" || hasConflictMarkers(preamble) {
 		return ""
 	}
 	return preamble + "\n\n"
@@ -4054,6 +4066,9 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 	rootDir = resolveGoalsRootDir(rootDir)
 	goalsDir := filepath.Join(rootDir, "goals")
 	if _, err := os.Stat(goalsDir); os.IsNotExist(err) {
+		return nil
+	}
+	if skip, _ := ShouldSkipReadmeSync(rootDir, opts); skip {
 		return nil
 	}
 
@@ -4150,7 +4165,7 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 		for _, g := range claimed {
 			agentStr := "@agent"
 			noteStr := "in progress"
-			durStr := "recently"
+			durStr := "-"
 			modeStr := "⚡ Indep"
 			if !g.Independent {
 				modeStr = "🔗 Dep"
@@ -4183,10 +4198,13 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 					noteStr = strings.TrimSpace(statusPrefix)
 				}
 				if g.Claim.Stale {
-					noteStr += " ⚠️ (stale: " + g.Claim.StaleReason + ")"
+					// Keep committed index deterministic: avoid embedding ticking
+					// elapsed durations from StaleReason (terminal output shows them).
+					noteStr += " ⚠️ (stale)"
 				}
 				if !g.Claim.ClaimedAt.IsZero() {
-					durStr = time.Since(g.Claim.ClaimedAt).Round(time.Minute).String() + " ago"
+					// Fixed UTC timestamp keeps goals/README.md byte-identical across runs.
+					durStr = g.Claim.ClaimedAt.UTC().Format("2006-01-02 15:04Z")
 				}
 			} else if g.Reopened {
 				noteStr = "[REOPENED]"
@@ -4295,17 +4313,7 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 			if g.Shape == "scout" {
 				shapeStr = "🔭 SCOUT"
 			}
-			verStr := "unverified"
-			switch g.VerificationStatus {
-			case "verified":
-				verStr = "verified 📜"
-			case StateStale, StateStaleSpec:
-				verStr = "stale ⚠️"
-			case "unbound":
-				verStr = "unbound ○"
-			case "reopened":
-				verStr = "reopened 🔁"
-			}
+			verStr := verificationBadgeLabel(g.VerificationStatus, g.VerificationLevel)
 			fmt.Fprintf(&b, "| [`%s`](%s/goal.md) | `%s` | %s | %s | %s | `%s` |\n", g.Slug, g.Slug, modeStr, shapeStr, verStr, t, c)
 		}
 		b.WriteString("\n")
@@ -4342,6 +4350,32 @@ func SyncReadmeWithOpts(rootDir string, res *AuditResult, opts SyncReadmeOptions
 		_ = cmd.Run()
 	}
 	return nil
+}
+
+// verificationBadgeLabel formats a goal's verification status and level (L1/L2/L3)
+// so readers can distinguish L1 review documents from L2/L3 executed checks.
+func verificationBadgeLabel(status, level string) string {
+	switch status {
+	case "verified":
+		switch level {
+		case LevelL1:
+			return "reviewed 📜 (L1)"
+		case LevelL2:
+			return "verified ✅ (L2)"
+		case LevelL3:
+			return "audited 🛡️ (L3)"
+		default:
+			return "verified 📜"
+		}
+	case StateStale, StateStaleSpec:
+		return "stale ⚠️"
+	case "unbound":
+		return "unbound ○"
+	case "reopened":
+		return "reopened 🔁"
+	default:
+		return "unverified"
+	}
 }
 
 // CheckReadmeSync verifies that goals/README.md matches the current roadmap state
@@ -4496,7 +4530,12 @@ func PrintAuditTable(ui render.UI, res *AuditResult, filterMode string, showAll 
 			vBadge := ""
 			switch g.VerificationStatus {
 			case "verified":
-				vBadge = " " + ui.Green("[verified 📜]")
+				label := "[" + verificationBadgeLabel(g.VerificationStatus, g.VerificationLevel) + "]"
+				if g.VerificationLevel == LevelL1 {
+					vBadge = " " + ui.Cyan(label)
+				} else {
+					vBadge = " " + ui.Green(label)
+				}
 			case StateStale, StateStaleSpec:
 				vBadge = " " + ui.Yellow("[stale ⚠️]")
 			case "unbound":
@@ -6855,15 +6894,64 @@ func FormatGlobalGoalsTelemetry(ui render.UI, st *store.Store) (*GoalTelemetrySu
 	return sum, sum.SummaryLine
 }
 
+// isSourceOrBuildDir reports whether an immediate subdirectory name is a
+// language source, test, or build tree that should never be treated as a
+// workspace child repository during downward goals discovery.
+func isSourceOrBuildDir(name string) bool {
+	switch strings.ToLower(name) {
+	case "internal", "cmd", "pkg", "src", "lib",
+		"test", "tests", "testdata",
+		"vendor", "node_modules", "third_party",
+		"dist", "bin", "build", "out", "target",
+		"tools", "scripts", "examples":
+		return true
+	default:
+		return false
+	}
+}
+
+// isValidGoalsDir reports whether goalsDir exists as a directory and does not
+// look like a source-code package or project manifest directory (e.g. Go's
+// internal/goals/ package).
+func isValidGoalsDir(goalsDir string) bool {
+	fi, err := os.Stat(goalsDir)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(goalsDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(e.Name())
+		switch lower {
+		case "go.mod", "go.sum", "package.json", "cargo.toml",
+			"pyproject.toml", "setup.py", "pom.xml", "build.gradle",
+			"cmakelists.txt", "makefile":
+			return false
+		}
+		switch strings.ToLower(filepath.Ext(lower)) {
+		case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+			".py", ".rs", ".java", ".kt", ".c", ".cc", ".cpp", ".h", ".hpp",
+			".rb", ".php", ".cs", ".swift", ".scala", ".zig", ".ex", ".exs":
+			return false
+		}
+	}
+	return true
+}
+
 // ResolveGoalsRootDir resolves the project root containing "goals/".
-// If rootDir already contains a "goals/" directory, it is returned directly.
+// If rootDir already contains a valid "goals/" directory, it is returned directly.
 // Otherwise, it attempts bidirectional discovery via FindGoalsRoot.
 func ResolveGoalsRootDir(rootDir string) string {
 	if rootDir == "" {
 		rootDir = "."
 	}
 	clean := filepath.Clean(rootDir)
-	if fi, err := os.Stat(filepath.Join(clean, "goals")); err == nil && fi.IsDir() {
+	if isValidGoalsDir(filepath.Join(clean, "goals")) {
 		return clean
 	}
 	if found := FindGoalsRoot(clean); found != "" {
@@ -6876,13 +6964,14 @@ func resolveGoalsRootDir(rootDir string) string {
 	return ResolveGoalsRootDir(rootDir)
 }
 
-// FindGoalsRoot discovers a project directory containing "goals/" when rootDir does not have one directly.
+// FindGoalsRoot discovers a project directory containing a valid "goals/" directory when rootDir does not have one directly.
 // It searches in two directions:
-//  1. Upward traversal: climbs parent directories to find an enclosing project root with "goals/".
-//     This allows commands executed in subdirectories (e.g. cmd/sila/ or internal/store/) to find the project root.
-//  2. Downward workspace discovery: checks immediate subdirectories in multi-repo / monorepo workspaces.
-//     If exactly one child directory contains "goals/" (e.g. cli/goals), it returns that child.
+//  1. Downward workspace discovery: checks immediate subdirectories in multi-repo / monorepo workspaces,
+//     ignoring source/build trees (e.g. internal/, pkg/, src/) and any goals/ directory containing source code.
+//     If exactly one child directory contains a valid "goals/" (e.g. cli/goals), it returns that child.
 //     If multiple child directories contain "goals/", it prefers standard primary folders ("cli", "core", "engine", "main", "app").
+//  2. Upward traversal: climbs parent directories (stopping at the repository .git boundary) to find an enclosing project root with a valid "goals/".
+//     This allows commands executed in subdirectories (e.g. cmd/sila/ or internal/goals/) to find the project root.
 func FindGoalsRoot(rootDir string) string {
 	if rootDir == "" {
 		rootDir = "."
@@ -6892,8 +6981,8 @@ func FindGoalsRoot(rootDir string) string {
 		abs = rootDir
 	}
 
-	// 0. Direct check: root itself has goals/
-	if fi, err := os.Stat(filepath.Join(abs, "goals")); err == nil && fi.IsDir() {
+	// 0. Direct check: root itself has a valid goals/
+	if isValidGoalsDir(filepath.Join(abs, "goals")) {
 		return abs
 	}
 
@@ -6902,9 +6991,9 @@ func FindGoalsRoot(rootDir string) string {
 	if err == nil {
 		var candidates []string
 		for _, e := range entries {
-			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != "node_modules" && e.Name() != "dist" && e.Name() != "vendor" {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !isSourceOrBuildDir(e.Name()) {
 				subGoals := filepath.Join(abs, e.Name(), "goals")
-				if fi, err := os.Stat(subGoals); err == nil && fi.IsDir() {
+				if isValidGoalsDir(subGoals) {
 					candidates = append(candidates, filepath.Join(abs, e.Name()))
 				}
 			}
@@ -6931,7 +7020,7 @@ func FindGoalsRoot(rootDir string) string {
 	prev := ""
 	for dir := filepath.Dir(abs); dir != "" && dir != "." && dir != prev; dir = filepath.Dir(dir) {
 		prev = dir
-		if fi, err := os.Stat(filepath.Join(dir, "goals")); err == nil && fi.IsDir() {
+		if isValidGoalsDir(filepath.Join(dir, "goals")) {
 			return dir
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
@@ -7004,7 +7093,7 @@ func ResolveProjectDir(st *store.Store, target string) (string, error) {
 
 	// Defensive fallback for a store-free caller; the resolver normally
 	// returns an active directory for every path.
-	if fi, err := os.Stat(filepath.Join(cwd, "goals")); err == nil && fi.IsDir() {
+	if isValidGoalsDir(filepath.Join(cwd, "goals")) {
 		return cwd, nil
 	}
 	if found := FindGoalsRoot(cwd); found != "" {

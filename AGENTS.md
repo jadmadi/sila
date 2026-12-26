@@ -6,43 +6,6 @@ directly on feature branches via pull requests to `main` (there is no separate
 private mirror or `public-export` step). Keep contributions self-contained,
 offline-first, and buildable with `go build ./...`.
 
-## Check the destination first
-
-Before editing, run `git rev-parse --show-toplevel`, `git status -sb`,
-`git remote get-url origin` and `git remote get-url --push --all origin`.
-Verify the owner and repository on both URLs. Use `jadmadi/sila` for Sila
-development and goals. A directory name, old handoff or remote named
-`origin` alone cannot identify the project. If the destination differs,
-locate the canonical checkout and preserve any local work.
-
-Fetch the requested base before branching. For the
-[agent resumption program](goals/resume-program.md), branch from the
-current `origin/dev` when preparing the plans. For implementation, start
-from the assigned revision containing the goal package. While the plans
-are pending merge, branch from `origin/docs/resume-program` or its
-assigned descendant so the cloud checkout includes the task cards.
-Preserve divergent local branches. Before pushing,
-verify the branch, destination and complete diff against the chosen base.
-Push only the intended feature branch. Never push directly to `dev` or
-`main`. Follow the pull request policy below.
-
-## Goal workflow
-
-- Keep public plans in [goals/](goals/README.md). Use repository-relative
-  paths, public source references and synthetic examples. Keep raw sessions,
-  local paths and confidential research out of every tracked artifact.
-- For the [resumption program](goals/resume-program.md), follow the
-  [full cloud assignment](goals/resume-cloud.md). Start with goal 581.
-  Continue through eligible work and keep blocked goals visible.
-  Run `SILA_GOALS_ROOT="$(git rev-parse --show-toplevel)" sila goals ready --json`
-  from the intended checkout. Verify that `goals_root` is its top-level
-  `goals/` directory. A linked worktree can otherwise read the primary
-  checkout's board. Check prerequisite evidence before dispatch.
-  Packet readiness alone does not establish that a goal is unblocked.
-- Run `sila goals` to refresh the board, then `sila goals validate --json`.
-  Inspect changed tasks with `sila goals packet <slug> <task-id> --json`.
-  Planning and fixture results cannot certify a live handoff.
-
 ## Repository layout
 
 - `cmd/sila/` — CLI entrypoint and subcommand dispatch.
@@ -52,9 +15,8 @@ Push only the intended feature branch. Never push directly to `dev` or
 - `scripts/` — release, installer, and evaluation tooling.
 - `testdata/`, `test/` — fixtures and end-to-end tests.
 
-The 90-tool Model Context Protocol server lives in `internal/mcp`.
-The default continuity profile exposes 10 tools.
-Check the active profile before relying on a tool. Tier-0 orientation tools are `salam`,
+The 91-tool Model Context Protocol server lives in `internal/mcp`; the default
+continuity profile exposes 36 tools. Tier-0 orientation tools are `salam`,
 `prime_context`, `list_goals`, and `run_gate_pipeline`. Use `sila goals` to
 inspect goal status before starting a structured change.
 

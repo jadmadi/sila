@@ -1,0 +1,24 @@
+{
+  "goal_slug": "recall-provenance-and-superseded-matrix",
+  "certified_at": "2026-12-18T14:39:39.380198096Z",
+  "certified_by": "self",
+  "self_certified": true,
+  "self_certify_reason": "Single-agent session; verified via go vet, go test -race, golden contracts, and dev build",
+  "evidence_file": "goals/recall-provenance-and-superseded-matrix/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "afe610d8f7552cc1170c814df71d901df2c74994",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

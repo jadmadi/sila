@@ -63,6 +63,7 @@ ${BOLD}OPTIONS & TARGETS:${RESET}
                         Outputs release assets and dist/checksums.txt.
   ${BOLD}--release-artifact${RESET}    Require HEAD to be an annotated vMAJOR.MINOR.PATCH tag; runs full-repo coverage sweep.
   ${BOLD}--check${RESET}               Run Go Report Card, compile all packages/tests, and test touched packages (scoped fast preflight)
+  ${BOLD}--no-tests${RESET}            With --check or --release-artifact (non-full), skip local tests when CI runs them separately
   ${BOLD}--full${RESET}                With --check, run the full-repo coverage sweep across all packages instead of scoped packages
   ${BOLD}--base=<ref>${RESET}          Git base ref for --check scoped package selection (default: origin/main or working tree)
   ${BOLD}--install[=<dir>]${RESET}     Copy the native single build into a bin dir (default: ~/.local/bin).
@@ -89,6 +90,7 @@ BUILD_ALL=false
 RELEASE_ARTIFACT=false
 CHECK=false
 FULL_CHECK=false
+NO_TESTS_CHECK=false
 CHECK_BASE=""
 PUBLIC_CHECK=false
 if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
@@ -117,6 +119,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --check)
             CHECK=true
+            shift
+            ;;
+        --no-tests)
+            NO_TESTS_CHECK=true
             shift
             ;;
         --full)
@@ -260,8 +266,21 @@ build_single() {
     echo -e "${GREEN}✔ Built successfully:${RESET} ${BOLD}${out_path}${RESET} (${CYAN}${file_size}${RESET})"
 }
 
+if [[ "$NO_TESTS_CHECK" == "true" ]]; then
+    if [[ "$CHECK" != "true" && "$RELEASE_ARTIFACT" != "true" ]]; then
+        echo -e "${RED}Error: --no-tests requires --check or --release-artifact.${RESET}" >&2
+        exit 2
+    fi
+    if [[ "$FULL_CHECK" == "true" ]]; then
+        echo -e "${RED}Error: --no-tests cannot be combined with --full.${RESET}" >&2
+        exit 2
+    fi
+fi
+
 if [[ "$RELEASE_ARTIFACT" == "true" || "$CHECK" == "true" ]]; then
-    if [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
+    if [[ "$NO_TESTS_CHECK" == "true" ]]; then
+        echo -e "${BOLD}Running compile & lint quality preflight (Go Report Card & compile-all; tests owned by CI)...${RESET}"
+    elif [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
         echo -e "${BOLD}Running full quality preflight (Go Report Card & full-repo Test Coverage)...${RESET}"
     else
         echo -e "${BOLD}Running scoped quality preflight (Go Report Card, compile-all, touched packages)...${RESET}"
@@ -285,7 +304,7 @@ if [[ "$RELEASE_ARTIFACT" == "true" || "$CHECK" == "true" ]]; then
     fi
     TEST_PARALLEL="${SILA_TEST_PARALLEL:-2}"
 
-    if [[ "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ]]; then
+    if [[ "$NO_TESTS_CHECK" != "true" && ( "$RELEASE_ARTIFACT" == "true" || "$FULL_CHECK" == "true" ) ]]; then
         if ! go test -p="$TEST_PARALLEL" -coverprofile="$COVER_TMP" "${GO_TEST_SKIP[@]+"${GO_TEST_SKIP[@]}"}" ./cmd/... ./internal/... >"$TEST_LOG" 2>&1; then
             echo -e "${RED}Error: Test suite failed during release quality preflight.${RESET}" >&2
             cat "$TEST_LOG" >&2
@@ -309,34 +328,38 @@ if [[ "$RELEASE_ARTIFACT" == "true" || "$CHECK" == "true" ]]; then
             exit 1
         fi
 
-        CITARGETS_ARGS=(--direct --include-dirty)
-        if [[ -n "$CHECK_BASE" ]]; then
-            CITARGETS_ARGS+=(--base="$CHECK_BASE")
-        elif git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
-            CITARGETS_ARGS+=(--base=origin/main)
-        elif git rev-parse --verify --quiet main >/dev/null 2>&1; then
-            CITARGETS_ARGS+=(--base=main)
-        fi
-
-        RAW_TARGETS="$(go run ./tools/citargets "${CITARGETS_ARGS[@]}")"
-        SCOPED_PKGS=()
-        if [[ -n "$RAW_TARGETS" ]]; then
-            while IFS= read -r pkg; do
-                if [[ -n "$pkg" ]]; then
-                    SCOPED_PKGS+=("$pkg")
-                fi
-            done <<< "$RAW_TARGETS"
-        fi
-
-        if [[ "${#SCOPED_PKGS[@]}" -gt 0 ]]; then
-            echo -e "${CYAN}Testing ${#SCOPED_PKGS[@]} scoped package(s) (-p=${TEST_PARALLEL})...${RESET}"
-            if ! go test -p="$TEST_PARALLEL" "${GO_TEST_SKIP[@]+"${GO_TEST_SKIP[@]}"}" "${SCOPED_PKGS[@]}" >"$TEST_LOG" 2>&1; then
-                echo -e "${RED}Error: Scoped test suite failed during quality preflight.${RESET}" >&2
-                cat "$TEST_LOG" >&2
-                exit 1
-            fi
+        if [[ "$NO_TESTS_CHECK" == "true" ]]; then
+            echo -e "${CYAN}Skipping duplicate go test pass (--no-tests); report-card and compile-all clean.${RESET}"
         else
-            echo -e "${CYAN}No changed Go packages vs base (compile-all + report-card clean); pass --full for whole-repo coverage sweep.${RESET}"
+            CITARGETS_ARGS=(--direct --include-dirty)
+            if [[ -n "$CHECK_BASE" ]]; then
+                CITARGETS_ARGS+=(--base="$CHECK_BASE")
+            elif git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+                CITARGETS_ARGS+=(--base=origin/main)
+            elif git rev-parse --verify --quiet main >/dev/null 2>&1; then
+                CITARGETS_ARGS+=(--base=main)
+            fi
+
+            RAW_TARGETS="$(go run ./tools/citargets "${CITARGETS_ARGS[@]}")"
+            SCOPED_PKGS=()
+            if [[ -n "$RAW_TARGETS" ]]; then
+                while IFS= read -r pkg; do
+                    if [[ -n "$pkg" ]]; then
+                        SCOPED_PKGS+=("$pkg")
+                    fi
+                done <<< "$RAW_TARGETS"
+            fi
+
+            if [[ "${#SCOPED_PKGS[@]}" -gt 0 ]]; then
+                echo -e "${CYAN}Testing ${#SCOPED_PKGS[@]} scoped package(s) (-p=${TEST_PARALLEL})...${RESET}"
+                if ! go test -p="$TEST_PARALLEL" "${GO_TEST_SKIP[@]+"${GO_TEST_SKIP[@]}"}" "${SCOPED_PKGS[@]}" >"$TEST_LOG" 2>&1; then
+                    echo -e "${RED}Error: Scoped test suite failed during quality preflight.${RESET}" >&2
+                    cat "$TEST_LOG" >&2
+                    exit 1
+                fi
+            else
+                echo -e "${CYAN}No changed Go packages vs base (compile-all + report-card clean); pass --full for whole-repo coverage sweep.${RESET}"
+            fi
         fi
         rm -f "$TEST_LOG"
     fi

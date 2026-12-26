@@ -199,6 +199,29 @@ func TestShrinkBriefingHeavyTier3(t *testing.T) {
 	}
 }
 
+func TestShrinkBriefingCodebaseMapAndLastGate(t *testing.T) {
+	raw := strings.Join([]string{
+		"### 🧠 Project Memory (sila · project: demo)",
+		"",
+		"**Last Gate Failed** (tier: pre-commit, exit: 1):",
+		"• `tests`: TestAuth failed",
+		"",
+		"**Codebase Map (Key symbols by directory; reuse before you build)**:",
+		"• `internal/a/`: Foo, Bar, Baz",
+		"• `internal/b/`: Qux, Quux",
+		"",
+		"**Disk Grounding**: 1/1 claims verified.",
+	}, "\n")
+
+	res := ShrinkBriefing(context.Background(), 0, raw, PressureWatch)
+	if strings.Contains(res.Payload, "**Codebase Map") {
+		t.Fatalf("expected WATCH pressure to prune Codebase Map, got:\n%s", res.Payload)
+	}
+	if !strings.Contains(res.Payload, "**Last Gate Failed**") || !strings.Contains(res.Payload, "TestAuth failed") {
+		t.Fatalf("expected WATCH pressure to retain Last Gate Failed, got:\n%s", res.Payload)
+	}
+}
+
 func TestShrinkBriefingMonotonicTokenReduction(t *testing.T) {
 	raw := sampleBriefingText()
 	ctx := context.Background()

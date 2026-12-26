@@ -481,11 +481,11 @@ func TestDoctorSkillsProfileAware(t *testing.T) {
 	}
 
 	active := run(false)
-	if active.Profile != "continuity" || active.ActiveProfileDormant != 10 || active.CatalogDormant != 90 {
+	if active.Profile != "continuity" || active.ActiveProfileDormant != 10 || active.CatalogDormant != 91 {
 		t.Fatalf("continuity audit = profile %q active %d catalog %d", active.Profile, active.ActiveProfileDormant, active.CatalogDormant)
 	}
 	full := run(true)
-	if full.Profile != "full" || full.ActiveProfileDormant != 90 || full.CatalogDormant != 90 {
+	if full.Profile != "full" || full.ActiveProfileDormant != 91 || full.CatalogDormant != 91 {
 		t.Fatalf("full audit = profile %q active %d catalog %d", full.Profile, full.ActiveProfileDormant, full.CatalogDormant)
 	}
 }

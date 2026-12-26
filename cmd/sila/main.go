@@ -84,10 +84,8 @@ loop:
 					os.Exit(2)
 				}
 				ui := render.New(os.Stdout, true)
-				if len(rest) > i+2 && !strings.HasPrefix(rest[i+2], "-") {
-					if subcommandActionUsageTo(sub, rest[i+2], ui, os.Stdout) {
-						return
-					}
+				if len(rest) > i+2 && printSubcommandActionHelpFromTokens(sub, rest[i+2:], ui, os.Stdout) {
+					return
 				}
 				subcommandUsageTo(sub, ui, os.Stdout)
 				return
@@ -140,20 +138,16 @@ loop:
 	for _, a := range rest {
 		if a == "--help" || a == "-h" {
 			helpUI := render.New(os.Stdout, true)
-			for _, tok := range rest {
-				if strings.HasPrefix(tok, "-") {
-					continue
-				}
-				if subcommandActionUsageTo(sub, tok, helpUI, os.Stdout) {
-					return
-				}
-				break
+			if printSubcommandActionHelpFromTokens(sub, rest, helpUI, os.Stdout) {
+				return
 			}
 			subcommandUsageTo(sub, helpUI, os.Stdout)
 			return
 		}
 	}
-	defer version.MaybeCheckForUpdate(isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd()), globalNoColor, sub)
+	if !isDryRunPreviewInvocation(sub, rest) {
+		defer version.MaybeCheckForUpdate(isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd()), globalNoColor, sub)
+	}
 
 	fs := flag.NewFlagSet(sub, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

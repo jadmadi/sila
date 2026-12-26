@@ -238,6 +238,55 @@ func TestSearchFactsFTSProjectCaseInsensitiveAndPartial(t *testing.T) {
 	}
 }
 
+func TestSearchFactsFTSMultiWordOrFallback(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "k.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if _, err := s.EnsureProject("/tmp/alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnsureProject("/tmp/beta"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []Fact{
+		{
+			ID: "f_old", ProjectID: "alpha", Claim: "Use 30-second HTTP polling loop for status sync",
+			Confidence: "high", Verified: true, RepoFiles: []string{"main.go"}, Tools: []string{"manual"},
+			SessionRef: "s1", FirstSeen: "2026-08-01T00:00:00Z", PromotedAt: "2026-08-01T00:00:00Z",
+		},
+		{
+			ID: "f_new", ProjectID: "alpha", Claim: "Use event-driven webhook push instead of 30-second HTTP polling",
+			Confidence: "high", Verified: true, RepoFiles: []string{"main.go"}, Tools: []string{"manual"},
+			SessionRef: "s2", FirstSeen: "2026-08-02T00:00:00Z", PromotedAt: "2026-08-02T00:00:00Z",
+		},
+		{
+			ID: "f_other_proj", ProjectID: "beta", Claim: "Beta webhook polling status sync secret",
+			Confidence: "high", Verified: true, RepoFiles: []string{"main.go"}, Tools: []string{"manual"},
+			SessionRef: "s3", FirstSeen: "2026-08-03T00:00:00Z", PromotedAt: "2026-08-03T00:00:00Z",
+		},
+	} {
+		if err := s.UpsertFact(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := s.SearchFactsFTS("webhook polling status sync", "alpha", false, 10)
+	if err != nil {
+		t.Fatalf("SearchFactsFTS OR fallback failed: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 alpha facts via OR fallback, got %d: %+v", len(got), got)
+	}
+	for _, f := range got {
+		if f.ProjectID != "alpha" {
+			t.Fatalf("OR fallback leaked cross-project fact: %+v", f)
+		}
+	}
+}
+
 func TestReconcileFactDrift(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "k.db")

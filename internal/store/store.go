@@ -1106,6 +1106,48 @@ func migrate(db *sql.DB) error {
 	ordered := append([]migration(nil), migrations...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].version < ordered[j].version })
 
+	// Fresh empty database (v0): apply the entire schema atomically in a single
+	// transaction (and single Smoke A/B validation when enabled) instead of
+	// committing and running PRAGMA quick_check once per historical migration.
+	if currentVersion == 0 && len(ordered) > 0 {
+		targetVersion := ordered[len(ordered)-1].version
+		applyAll := func(tx *sql.Tx) error {
+			for _, m := range ordered {
+				if err := m.up(tx); err != nil {
+					return fmt.Errorf("execute migration %d (%s): %w", m.version, m.name, err)
+				}
+			}
+			if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", targetVersion)); err != nil {
+				return fmt.Errorf("set user_version to %d: %w", targetVersion, err)
+			}
+			if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_near ON messages(project_id, role, ts)`); err != nil {
+				return fmt.Errorf("ensure idx_messages_near: %w", err)
+			}
+			return nil
+		}
+		if skipSmoke {
+			tx, err := db.Begin()
+			if err != nil {
+				return fmt.Errorf("begin bootstrap migration v0->v%d: %w", targetVersion, err)
+			}
+			if err := applyAll(tx); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit bootstrap migration v0->v%d: %w", targetVersion, err)
+			}
+			return nil
+		}
+		opName := fmt.Sprintf("store:migrate:bootstrap:v0-v%d", targetVersion)
+		// NewSmokeSandbox already registers InvariantQuickCheck by default.
+		sandbox := andon.NewSmokeSandbox(db, opName)
+		if err := sandbox.Execute(applyAll); err != nil {
+			return fmt.Errorf("bootstrap migration v0->v%d failed smoke A/B validation: %w", targetVersion, err)
+		}
+		return nil
+	}
+
 	for _, m := range ordered {
 		if m.version <= currentVersion {
 			continue
@@ -1131,9 +1173,8 @@ func migrate(db *sql.DB) error {
 		}
 
 		opName := fmt.Sprintf("store:migrate:v%d(%s)", m.version, m.name)
-		sandbox := andon.NewSmokeSandbox(db, opName).WithInvariants(
-			andon.InvariantQuickCheck,
-		)
+		// NewSmokeSandbox already registers InvariantQuickCheck by default.
+		sandbox := andon.NewSmokeSandbox(db, opName)
 
 		err := sandbox.Execute(func(tx *sql.Tx) error {
 			if err := m.up(tx); err != nil {
@@ -1148,8 +1189,12 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("migration %d (%s) failed smoke A/B validation: %w", m.version, m.name, err)
 		}
 	}
-	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_near ON messages(project_id, role, ts)`); err != nil {
-		return fmt.Errorf("ensure idx_messages_near: %w", err)
+
+	var hasIdx int
+	if err := db.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_messages_near'`).Scan(&hasIdx); err != nil {
+		if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_near ON messages(project_id, role, ts)`); err != nil {
+			return fmt.Errorf("ensure idx_messages_near: %w", err)
+		}
 	}
 	return nil
 }
@@ -1281,6 +1326,8 @@ func openDirect(path string) (*Store, error) {
 				return nil, fmt.Errorf("copy test db template: %w", err)
 			}
 		}
+	} else {
+		maybeSeedFreshDB(path)
 	}
 
 	if f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
@@ -1645,6 +1692,39 @@ func (s *Store) EnsureProject(path string) (Project, error) {
 		return p, err
 	}
 	return Project{Path: path, ID: id}, nil
+}
+
+// EnsureProjectWithID registers path if neither path nor an enclosing project
+// is already registered, preferring preferredID when unused so collision
+// disambiguation chosen by ResolveScope is preserved.
+func (s *Store) EnsureProjectWithID(path, preferredID string) (Project, error) {
+	norm := config.NormalizePath(CanonicalProjectPath(path))
+	if existing, ok, err := s.ProjectForDir(norm); err == nil && ok {
+		return existing, nil
+	}
+	preferredID = strings.TrimSpace(preferredID)
+	if preferredID == "" {
+		return s.EnsureProject(norm)
+	}
+	var owner string
+	err := s.DB.QueryRow(`SELECT path FROM projects WHERE id=?`, preferredID).Scan(&owner)
+	if err == nil {
+		if samePath(owner, norm) {
+			return Project{Path: owner, ID: preferredID}, nil
+		}
+		return s.EnsureProject(norm)
+	}
+	if err != sql.ErrNoRows {
+		return Project{}, err
+	}
+	err = WithRetry(context.Background(), func() error {
+		_, execErr := s.DB.Exec(`INSERT INTO projects(path,id,created_at) VALUES(?,?,?)`, norm, preferredID, time.Now().UTC().Format(time.RFC3339))
+		return execErr
+	})
+	if err != nil {
+		return s.EnsureProject(norm)
+	}
+	return Project{Path: norm, ID: preferredID}, nil
 }
 
 // WriteRun upserts records. A record whose (project_id, content_hash) already

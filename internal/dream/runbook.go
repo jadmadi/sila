@@ -261,8 +261,8 @@ func parseRunbookFromMarkdown(content string, targetDir ...string) []RunbookEntr
 	var blockLines []string
 
 	processCommand := func(cmd string) {
-		cmd = strings.TrimSpace(cmd)
-		if cmd == "" || strings.HasPrefix(cmd, "#") {
+		cmd = stripShellComment(cmd)
+		if cmd == "" {
 			return
 		}
 		if m := cdPyRegex.FindStringSubmatch(cmd); len(m) == 5 {
@@ -372,6 +372,53 @@ func negatedConnector(connector string) bool {
 		connector = connector[idx+1:]
 	}
 	return negationRegex.MatchString(connector)
+}
+
+// stripShellComment trims a leading/trailing unquoted shell comment (# ...).
+// Commands containing command substitutions ($(...)) are preserved intact to
+// avoid mis-parsing nested quotation contexts.
+func stripShellComment(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" || strings.HasPrefix(cmd, "#") {
+		return ""
+	}
+	if strings.Contains(cmd, "$(") {
+		return cmd
+	}
+	var quote byte
+	inWord := false
+	for i := 0; i < len(cmd); i++ {
+		ch := cmd[i]
+		if quote != 0 {
+			if ch == '\\' && quote == '"' && i+1 < len(cmd) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\\' && i+1 < len(cmd) {
+			inWord = true
+			i++
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			inWord = true
+			quote = ch
+			continue
+		}
+		if ch == ' ' || ch == '\t' {
+			inWord = false
+			continue
+		}
+		if ch == '#' && !inWord {
+			return strings.TrimSpace(cmd[:i])
+		}
+		inWord = true
+	}
+	return cmd
 }
 
 func classifyCommand(cmd string) (string, string) {

@@ -569,9 +569,35 @@ func isHistoricalFactStatus(status string) bool {
 	}
 }
 
+// parseArchivedGoalLogSlugs reads archived goal slugs recorded in goals/GOALS_LOG.md
+// (lines formatted as `* <slug>: ...`).
+func parseArchivedGoalLogSlugs(projDir string) map[string]bool {
+	data, err := os.ReadFile(filepath.Join(projDir, "goals", "GOALS_LOG.md"))
+	if err != nil {
+		return nil
+	}
+	slugs := make(map[string]bool)
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "* ") {
+			continue
+		}
+		rest := strings.TrimPrefix(line, "* ")
+		idx := strings.IndexByte(rest, ':')
+		if idx <= 0 {
+			continue
+		}
+		slug := strings.TrimSpace(rest[:idx])
+		if slug != "" && !strings.ContainsAny(slug, " /\\") {
+			slugs[slug] = true
+		}
+	}
+	return slugs
+}
+
 // isArchivedGoalRefPath reports whether a missing goals/<slug>/... path points
-// to a goal that was moved under goals/.archive/<slug>.
-func isArchivedGoalRefPath(projDir, rf string) bool {
+// to a goal archived in goals/GOALS_LOG.md or legacy goals/.archive/<slug>,
+// unless goals/<slug> currently exists as an active goal directory.
+func isArchivedGoalRefPath(projDir, rf string, archivedLogSlugs map[string]bool) bool {
 	norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rf)), "./")
 	if !strings.HasPrefix(norm, "goals/") || strings.HasPrefix(norm, "goals/.archive/") {
 		return false
@@ -583,6 +609,12 @@ func isArchivedGoalRefPath(projDir, rf string) bool {
 	}
 	if slug == "" || slug == "." || slug == ".." {
 		return false
+	}
+	if fi, err := os.Stat(filepath.Join(projDir, "goals", slug)); err == nil && fi.IsDir() {
+		return false
+	}
+	if archivedLogSlugs[slug] {
+		return true
 	}
 	archivedDir := filepath.Join(projDir, "goals", ".archive", slug)
 	if fi, err := os.Stat(archivedDir); err == nil && fi.IsDir() {
@@ -620,6 +652,7 @@ func (s *Store) AuditFileGrounding(projectSel, fallbackDir string) *FileGroundin
 	}
 	nonCurrent, _ := s.NonCurrentMemoryFactIDs()
 	_, currentBranch := DetectGitHeadBranch(projDir)
+	archivedLogSlugs := parseArchivedGoalLogSlugs(projDir)
 
 	summary := &FileGroundingSummary{
 		ProjectID:  projID,
@@ -648,7 +681,7 @@ func (s *Store) AuditFileGrounding(projectSel, fallbackDir string) *FileGroundin
 				seenMissing[rf] = true
 				summary.MissingFiles = append(summary.MissingFiles, rf)
 			}
-			if archivedFact || isArchivedGoalRefPath(projDir, rf) {
+			if archivedFact || isArchivedGoalRefPath(projDir, rf, archivedLogSlugs) {
 				archivedRefCount++
 				if !seenArchivedMissing[rf] {
 					seenArchivedMissing[rf] = true
@@ -674,7 +707,8 @@ func (s *Store) AuditFileGrounding(projectSel, fallbackDir string) *FileGroundin
 			summary.ArchivedFactsWithFiles++
 		} else {
 			summary.ActiveFactsWithFiles++
-			if activeMissingForFact == 0 || isGrounded {
+			activeTotal := existCount + activeMissingForFact
+			if activeTotal == 0 || float64(existCount)/float64(activeTotal) >= 0.5 {
 				summary.ActiveGroundedFacts++
 			}
 		}

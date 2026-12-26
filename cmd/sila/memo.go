@@ -11,24 +11,28 @@ import (
 	"time"
 
 	"github.com/jadmadi/sila/internal/ast"
+	"github.com/jadmadi/sila/internal/dream"
 	"github.com/jadmadi/sila/internal/goals"
 	"github.com/jadmadi/sila/internal/render"
 	"github.com/jadmadi/sila/internal/store"
 )
 
 type memoOptions struct {
-	text             string
-	since            string
-	claim            string
-	limit            int
-	jsonOut          bool
-	toonOut          bool
-	supersedes       string
-	validFrom        string
-	validUntil       string
-	visibility       string
-	expectedRevision string
-	ttlSeconds       int64
+	text               string
+	since              string
+	claim              string
+	limit              int
+	jsonOut            bool
+	toonOut            bool
+	supersedes         string
+	validFrom          string
+	validUntil         string
+	visibility         string
+	expectedRevision   string
+	ttlSeconds         int64
+	autoSupersedeStale bool
+	dryRun             bool
+	showAll            bool
 }
 
 type memoListEntry struct {
@@ -42,6 +46,8 @@ func memoUsage() {
 	fmt.Fprintln(os.Stderr, "       sila memo --text=\"<decision>\"")
 	fmt.Fprintln(os.Stderr, "       sila memo list [--since=<duration|RFC3339>] [--limit=N] [--claim=<text>] [--json|--toon]")
 	fmt.Fprintln(os.Stderr, "       sila memo show <fact-id> [--json]")
+	fmt.Fprintln(os.Stderr, "       sila memo conflicts [--all] [--auto-supersede-stale] [--dry-run] [--json]")
+	fmt.Fprintln(os.Stderr, "       sila memo resolve <winner-id> --supersede=<loser-id>")
 }
 
 func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts memoOptions, args []string) {
@@ -117,6 +123,12 @@ func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts 
 			opts.jsonOut = true
 		case a == "--toon":
 			opts.toonOut = true
+		case a == "--auto-supersede-stale":
+			opts.autoSupersedeStale = true
+		case a == "--dry-run" || a == "-n":
+			opts.dryRun = true
+		case a == "--all":
+			opts.showAll = true
 		default:
 			if strings.HasPrefix(a, "-") {
 				fmt.Fprintf(os.Stderr, "sila memo: unknown flag %q\n", a)
@@ -139,6 +151,9 @@ func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts 
 		case "show", "get":
 			action = "show"
 			rest = positional[1:]
+		case "conflicts":
+			action = "conflicts"
+			rest = positional[1:]
 		case "resolve":
 			action = "resolve"
 			rest = positional[1:]
@@ -159,7 +174,7 @@ func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts 
 		os.Exit(2)
 	}
 
-	readOnly := action == "list" || action == "show"
+	readOnly := action == "list" || action == "show" || (action == "conflicts" && (!opts.autoSupersedeStale || opts.dryRun))
 	var st *store.Store
 	var err error
 	if readOnly {
@@ -222,6 +237,59 @@ func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts 
 			}
 			project = p.ID
 		}
+	}
+
+	if action == "conflicts" {
+		curBranch := dream.DetectGitContext(effectiveDir).Branch
+		if opts.autoSupersedeStale {
+			res, rerr := st.AutoSupersedeStaleDisputes(project, curBranch, time.Now().UTC(), opts.dryRun)
+			if rerr != nil {
+				fmt.Fprintf(os.Stderr, "sila memo conflicts: %v\n", rerr)
+				os.Exit(1)
+			}
+			if opts.jsonOut {
+				emitJSON(res)
+				return
+			}
+			verb := "Resolved"
+			if opts.dryRun {
+				verb = "Would resolve"
+			}
+			fmt.Fprintf(os.Stdout, "%s %d stale/other-branch dispute(s) (%d active remaining)\n", verb, res.ResolvedCount, res.RemainingActive)
+			for _, act := range res.Actions {
+				if act.Action == "clear_orphan" {
+					fmt.Fprintf(os.Stdout, "  - clear orphan %s (%s)\n", act.Winner, act.Reason)
+				} else {
+					fmt.Fprintf(os.Stdout, "  - keep %s, archive %s (%s)\n", act.Winner, act.Loser, act.Reason)
+				}
+			}
+			return
+		}
+		summary, serr := st.ListDisputedFacts(project, curBranch, time.Now().UTC())
+		if serr != nil {
+			fmt.Fprintf(os.Stderr, "sila memo conflicts: %v\n", serr)
+			os.Exit(1)
+		}
+		if opts.jsonOut {
+			emitJSON(summary)
+			return
+		}
+		if summary.ActiveCount == 0 && summary.StaleCount == 0 {
+			fmt.Fprintln(os.Stdout, "No disputed memos found.")
+			return
+		}
+		fmt.Fprintf(os.Stdout, "Disputed memos (%s): %d active, %d stale/other-branch\n", project, summary.ActiveCount, summary.StaleCount)
+		for _, rec := range summary.Active {
+			fmt.Fprintf(os.Stdout, "  [active] %s <-> %s: %s\n", rec.ID, rec.DisputedBy, strings.ReplaceAll(rec.Claim, "\n", " "))
+		}
+		if opts.showAll {
+			for _, rec := range summary.Stale {
+				fmt.Fprintf(os.Stdout, "  [stale:%s] %s <-> %s: %s\n", rec.Reason, rec.ID, rec.DisputedBy, strings.ReplaceAll(rec.Claim, "\n", " "))
+			}
+		} else if summary.StaleCount > 0 {
+			fmt.Fprintf(os.Stdout, "  (%d stale/other-branch conflict(s) hidden; pass --all to view or --auto-supersede-stale to clean)\n", summary.StaleCount)
+		}
+		return
 	}
 
 	if action == "resolve" {
@@ -420,10 +488,16 @@ func runMemo(ui render.UI, dbPath, project, agent, files, decision string, opts 
 					fmt.Fprintf(os.Stderr, "sila memo: supersede: %v\n", resolveErr)
 					os.Exit(1)
 				}
-			} else if conflict, conflictErr := st.FindMemoConflict(project, scopeKey, fact.ID, time.Now().UTC()); conflictErr == nil && conflict != "" {
-				if markErr := st.MarkDisputed(fact.ID, conflict); markErr == nil {
-					fact.DisputedBy = conflict
-					fmt.Fprintf(os.Stderr, "sila memo: possible conflict with %s; resolve with sila memo resolve %s --supersede=%s\n", conflict, fact.ID, conflict)
+			} else {
+				conflictBranch := strings.TrimSpace(fact.Branch)
+				if conflictBranch == "" {
+					conflictBranch = dream.DetectGitContext(effectiveDir).Branch
+				}
+				if conflict, conflictErr := st.FindMemoConflictForBranch(project, scopeKey, fact.ID, conflictBranch, content, time.Now().UTC()); conflictErr == nil && conflict != "" {
+					if markErr := st.MarkDisputed(fact.ID, conflict); markErr == nil {
+						fact.DisputedBy = conflict
+						fmt.Fprintf(os.Stderr, "sila memo: possible conflict with %s; resolve with sila memo resolve %s --supersede=%s\n", conflict, fact.ID, conflict)
+					}
 				}
 			}
 		}

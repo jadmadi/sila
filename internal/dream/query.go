@@ -182,18 +182,16 @@ func QueryStoreFactsPaged(st *store.Store, terms []string, projectID, tool strin
 // QueryStoreFactsPagedIncludingArchived is QueryStoreFactsPaged with an
 // explicit opt-in for archived and superseded memories.
 func QueryStoreFactsPagedIncludingArchived(st *store.Store, terms []string, projectID, tool string, refsExistOnly, staleOnly, factsOnly bool, limit, offset int, includeArchived bool) ([]store.Fact, error) {
-	facts, err := queryStoreFactsPaged(st, terms, projectID, tool, refsExistOnly, staleOnly, factsOnly, limit, offset)
-	if err != nil || includeArchived {
-		return facts, err
+	var excluded map[string]bool
+	if !includeArchived {
+		if blocked, blockErr := st.NonCurrentMemoryFactIDs(); blockErr == nil {
+			excluded = blocked
+		}
 	}
-	excluded, blockErr := st.NonCurrentMemoryFactIDs()
-	if blockErr != nil {
-		return facts, nil
-	}
-	return store.FilterNonCurrentFacts(facts, excluded), nil
+	return queryStoreFactsPaged(st, terms, projectID, tool, refsExistOnly, staleOnly, factsOnly, limit, offset, excluded)
 }
 
-func queryStoreFactsPaged(st *store.Store, terms []string, projectID, tool string, refsExistOnly, staleOnly, factsOnly bool, limit, offset int) ([]store.Fact, error) {
+func queryStoreFactsPaged(st *store.Store, terms []string, projectID, tool string, refsExistOnly, staleOnly, factsOnly bool, limit, offset int, excluded map[string]bool) ([]store.Fact, error) {
 	if staleOnly {
 		refsExistOnly = false
 	}
@@ -208,6 +206,7 @@ func queryStoreFactsPaged(st *store.Store, terms []string, projectID, tool strin
 		if err != nil {
 			return nil, err
 		}
+		facts = store.FilterNonCurrentFacts(facts, excluded)
 		if tool != "" {
 			facts = filterByTool(facts, tool)
 		}
@@ -240,6 +239,7 @@ func queryStoreFactsPaged(st *store.Store, terms []string, projectID, tool strin
 	queryStr := strings.Join(terms, " ")
 	ftsFacts, err := st.SearchFactsFTS(queryStr, projectID, refsExistOnly, 0)
 	if err == nil && len(ftsFacts) > 0 {
+		ftsFacts = store.FilterNonCurrentFacts(ftsFacts, excluded)
 		if tool != "" {
 			ftsFacts = filterByTool(ftsFacts, tool)
 		}
@@ -278,6 +278,7 @@ func queryStoreFactsPaged(st *store.Store, terms []string, projectID, tool strin
 	if err != nil {
 		return nil, err
 	}
+	allFacts = store.FilterNonCurrentFacts(allFacts, excluded)
 	if tool != "" {
 		allFacts = filterByTool(allFacts, tool)
 	}

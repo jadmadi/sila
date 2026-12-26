@@ -56,6 +56,20 @@ func TestLineageProjectScopeAndStaleReconciliation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	gitIn := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git fixture (%s): %v: %s", dir, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	for _, dir := range []string{root, otherRoot} {
+		gitIn(dir, "init", "-b", "main")
+		gitIn(dir, "config", "user.name", "Sila Fixture")
+		gitIn(dir, "config", "user.email", "fixture@example.invalid")
+		gitIn(dir, "config", "commit.gpgsign", "false")
+	}
 	st, err := Open(filepath.Join(base, "lineage.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +82,9 @@ func TestLineageProjectScopeAndStaleReconciliation(t *testing.T) {
 	other, err := st.EnsureProject(otherRoot)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if p.Path == other.Path || p.ID == other.ID {
+		t.Fatalf("expected distinct sibling projects before seeding records, got p=%+v other=%+v", p, other)
 	}
 	file := filepath.Join(root, "evidence.go")
 	if err := os.WriteFile(file, []byte("package evidence\n"), 0600); err != nil {
@@ -82,15 +99,8 @@ func TestLineageProjectScopeAndStaleReconciliation(t *testing.T) {
 	}
 	git := func(args ...string) string {
 		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git fixture: %v: %s", err, out)
-		}
-		return strings.TrimSpace(string(out))
+		return gitIn(root, args...)
 	}
-	git("init", "-b", "main")
-	git("config", "user.name", "Sila Fixture")
-	git("config", "user.email", "fixture@example.invalid")
 	git("add", "evidence.go")
 	git("commit", "-m", "fixture evidence")
 	sha := git("rev-parse", "HEAD")

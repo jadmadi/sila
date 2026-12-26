@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 #
 # release.sh creates a verified, tag-derived Sila release: it tags HEAD, builds
-# every platform asset from that tag, and verifies them. It never contacts the
-# network unless --push or --publish is explicitly given. There is no CI release
-# workflow; this script is the sole publisher.
+# every platform asset from that tag (unless --tag-only is passed for CI-driven
+# releases via .github/workflows/release.yml), and verifies them. It never
+# contacts the network unless --push or --publish is explicitly given.
 #
 # The workflow is re-enterable, so preparing and publishing can be separate
 # commands over the same immutable tag:
 #
-#   scripts/release.sh v0.6.0            # tag + build + verify (no network)
+#   scripts/release.sh v0.6.0 --tag-only --push  # tag + push; GitHub Actions builds & publishes
+#   scripts/release.sh v0.6.0                    # local tag + build + verify (no network)
 #   <inspect dist/>
-#   scripts/release.sh v0.6.0 --push     # publish the inspected artifacts
+#   scripts/release.sh v0.6.0 --push             # publish the inspected artifacts
 #
 # Rehearsal hooks (used by internal/release/rehearsal_test.go; not for normal
 # releases): SILA_RELEASE_ROOT overrides the repository root, SILA_RELEASE_DIST
@@ -32,12 +33,16 @@ DIST="${SILA_RELEASE_DIST:-dist}"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/release.sh vMAJOR.MINOR.PATCH[-prerelease] [--dry-run] [--verify-only] [--push] [--publish]
+Usage: scripts/release.sh vMAJOR.MINOR.PATCH[-prerelease] [--dry-run] [--verify-only] [--skip-tests] [--tag-only] [--push] [--publish]
 
-Creates an annotated local tag, runs the complete release preflight, builds all
-platform assets uncompressed (startup latency over download size — the numbers
-are in docs/releases.md), and writes dist/checksums.txt,
-dist/mcp-contract.json, and dist/release-metadata.json.
+Creates an annotated local tag, runs release preflight, builds all platform
+assets uncompressed (startup latency over download size — the numbers are in
+docs/releases.md), and writes dist/checksums.txt, dist/mcp-contract.json, and
+dist/release-metadata.json.
+
+With --tag-only --push, validates identity, clean worktree, and CHANGELOG.md,
+creates the annotated tag, and pushes it so .github/workflows/release.yml
+cross-compiles, attests provenance, and publishes the GitHub Release in CI.
 
 Re-running the same command with --push (or --publish) on an existing tag
 publishes the already-built artifacts instead of tagging or rebuilding, so the
@@ -46,8 +51,9 @@ documented "prepare, inspect, publish" sequence completes.
 Options:
   --dry-run      Validate version, changelog, clean tree, and tests; do not tag or build.
   --verify-only  Validate the release identity and report the plan; no tag, no build.
-  --skip-tests   Skip the full test suite when tests were already verified prior to release.
-  --push         Push the validated annotated tag to origin after assets are built.
+  --skip-tests   Skip local test/coverage sweeps when CI already verified the commit.
+  --tag-only     Create (and with --push, push) the annotated tag without local cross-builds.
+  --push         Push the validated annotated tag to origin.
   --publish      Push the tag and create a GitHub Release with gh. Implies --push.
 
 The script does not commit working-tree changes. Commit and review the release
@@ -69,11 +75,13 @@ VERIFY_ONLY=false
 PUSH=false
 PUBLISH=false
 SKIP_TESTS=false
+TAG_ONLY=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=true ;;
     --verify-only) VERIFY_ONLY=true ;;
     --skip-tests|--no-tests) SKIP_TESTS=true ;;
+    --tag-only) TAG_ONLY=true ;;
     --push) PUSH=true ;;
     --publish) PUSH=true; PUBLISH=true ;;
     -h|--help) usage; exit 0 ;;
@@ -82,15 +90,20 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+if [[ "$TAG_ONLY" == true && "$PUBLISH" == true ]]; then
+  echo "Error: --tag-only cannot be combined with --publish (pushing the tag triggers .github/workflows/release.yml)." >&2
+  exit 2
+fi
+
 # --- Release identity -------------------------------------------------------
 # A release identity is an exact SemVer tag. Prereleases are accepted and
 # labeled; Go pseudo-versions are rejected: they identify a source build, not a
 # published release, so treating one as a release would invent a version.
-if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$ ]]; then
   echo "Version must be an exact SemVer tag, for example v0.6.0." >&2
   exit 2
 fi
-if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{14}-[0-9a-f]{7,}$ ]]; then
+if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-.*[0-9]{14}-[0-9a-f]{7,}$ ]]; then
   echo "$VERSION looks like a Go pseudo-version (a source build), not a release." >&2
   echo "Publish a real tag such as v0.6.0, or a prerelease such as v0.6.0-rc.1." >&2
   exit 2
@@ -142,6 +155,13 @@ HOST_ASSET="$DIST/sila-$(go env GOOS)-$(go env GOARCH)"
 
 # --- Prepare (tag + build + verify) ----------------------------------------
 prepare_release() {
+  if [[ "$TAG_ONLY" == true ]]; then
+    echo "==> Creating annotated tag $VERSION (--tag-only; CI release.yml will build and publish)"
+    git tag -a "$VERSION" -m "Release $VERSION"
+    created_tag=true
+    return 0
+  fi
+
   if [[ "$SKIP_TESTS" == true || "${SILA_RELEASE_SKIP_TESTS:-0}" == "1" ]]; then
     echo "==> Skipping full test check for $VERSION (--skip-tests)"
   else
@@ -157,7 +177,11 @@ prepare_release() {
     echo "==> Reusing existing $DIST/ assets (SILA_RELEASE_SKIP_BUILD=1)"
   else
     echo "==> Building release assets"
-    ./build.sh --all --release-artifact --no-install
+    BUILD_ARGS=(--all --release-artifact --no-install)
+    if [[ "$SKIP_TESTS" == true || "${SILA_RELEASE_SKIP_TESTS:-0}" == "1" ]]; then
+      BUILD_ARGS+=(--no-tests)
+    fi
+    ./build.sh "${BUILD_ARGS[@]}"
   fi
 
   # Verification runs the host's own executable: a foreign-platform binary
@@ -188,7 +212,18 @@ publish_release() {
   if [[ "$PUSH" != true ]]; then
     return 0
   fi
-  if git ls-remote --tags origin "refs/tags/$VERSION" 2>/dev/null | grep -q "refs/tags/$VERSION"; then
+  remote_lines="$(git ls-remote --tags origin "refs/tags/$VERSION" "refs/tags/$VERSION^{}" 2>/dev/null || true)"
+  if [[ -n "$remote_lines" ]]; then
+    remote_commit="$(printf '%s\n' "$remote_lines" | awk -v ref="refs/tags/$VERSION^{}" '$2 == ref { print $1; exit }')"
+    if [[ -z "$remote_commit" ]]; then
+      echo "Remote tag $VERSION is lightweight (not annotated); refusing to treat as a published release." >&2
+      exit 1
+    fi
+    local_commit="$(git rev-parse "$VERSION^{commit}")"
+    if [[ "$remote_commit" != "$local_commit" ]]; then
+      echo "Remote tag $VERSION points at $remote_commit, not local $local_commit; refusing to publish conflicting identity." >&2
+      exit 1
+    fi
     echo "==> Tag $VERSION already published; not pushing again"
   else
     echo "==> Pushing annotated tag $VERSION"
@@ -207,8 +242,8 @@ publish_release() {
 }
 
 if [[ "$DRY_RUN" == true ]]; then
-  if [[ "$SKIP_TESTS" == true || "${SILA_RELEASE_SKIP_TESTS:-0}" == "1" ]]; then
-    echo "==> Skipping full test check for $VERSION (--skip-tests)"
+  if [[ "$TAG_ONLY" == true || "$SKIP_TESTS" == true || "${SILA_RELEASE_SKIP_TESTS:-0}" == "1" ]]; then
+    echo "==> Skipping full test check for $VERSION ($([[ "$TAG_ONLY" == true ]] && echo --tag-only || echo --skip-tests))"
   else
     echo "==> Testing $VERSION"
     go test -race ./...
@@ -237,10 +272,14 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ "$TAG_EXISTS" == true ]]; then
-  echo "==> Tag $VERSION is already prepared; publishing the existing artifacts"
-  if [[ ! -d "$DIST" ]]; then
-    echo "$DIST/ is missing; re-run without --push to rebuild the release assets." >&2
-    exit 1
+  if [[ "$TAG_ONLY" == true ]]; then
+    echo "==> Tag $VERSION is already prepared (--tag-only)"
+  else
+    echo "==> Tag $VERSION is already prepared; publishing the existing artifacts"
+    if [[ ! -d "$DIST" ]]; then
+      echo "$DIST/ is missing; re-run without --push to rebuild the release assets." >&2
+      exit 1
+    fi
   fi
 else
   prepare_release

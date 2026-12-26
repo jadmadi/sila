@@ -8,6 +8,61 @@ import (
 	"github.com/jadmadi/sila/internal/render"
 )
 
+// printSubcommandActionHelpFromTokens scans tokens after a subcommand, skipping
+// known value-taking flags (such as -p <dir>, --project <dir>, --db <path>) and
+// positional project operands until a recognized action verb is found.
+func printSubcommandActionHelpFromTokens(sub string, tokens []string, ui render.UI, o io.Writer) bool {
+	valueFlag := func(flagName string) bool {
+		switch flagName {
+		case "-p", "--p", "-project", "--project", "-db", "--db", "-agent", "--agent",
+			"-reviewer", "--reviewer", "-files", "--files", "-touch", "--touch",
+			"-title", "--title", "-desc", "--desc", "-description", "--description",
+			"-depends-on", "--depends-on", "-deps", "--deps", "-seq", "--seq",
+			"-sequence", "--sequence", "-shape", "--shape", "-status", "--status",
+			"-commit", "--commit", "-evidence", "--evidence", "-reason", "--reason",
+			"-note", "--note", "-session", "--session", "-format", "--format":
+			return true
+		default:
+			return false
+		}
+	}
+	for i := 0; i < len(tokens); i++ {
+		tok := strings.TrimSpace(tokens[i])
+		if tok == "" || tok == "--" {
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			if !strings.Contains(tok, "=") && valueFlag(tok) && i+1 < len(tokens) {
+				i++
+			}
+			continue
+		}
+		if subcommandActionUsageTo(sub, tok, ui, o) {
+			return true
+		}
+	}
+	return false
+}
+
+// isDryRunPreviewInvocation reports whether argv invokes `sila goals create --dry-run`.
+func isDryRunPreviewInvocation(sub string, rest []string) bool {
+	s := strings.ToLower(strings.TrimSpace(sub))
+	if s != "goals" && s != "goal" {
+		return false
+	}
+	hasCreate, hasDryRun := false, false
+	for _, tok := range rest {
+		t := strings.ToLower(strings.TrimSpace(tok))
+		if t == "create" || t == "new" || t == "add" {
+			hasCreate = true
+		}
+		if t == "--dry-run" || t == "-dry-run" || t == "--dry-run=true" || t == "-dry-run=true" {
+			hasDryRun = true
+		}
+	}
+	return hasCreate && hasDryRun
+}
+
 // subcommandActionUsageTo prints command-specific help for nested subcommand
 // verbs (such as `sila goals create --help` or `sila goals certify --help`).
 // Returns true when dedicated help was written.
