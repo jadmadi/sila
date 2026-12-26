@@ -718,7 +718,7 @@ func repairWorktreeProjects(tx *sql.Tx) error {
 		}
 
 		if targetID != p.id {
-			if mergeErr := mergeProjectData(tx, p.id, targetID); mergeErr != nil {
+			if _, mergeErr := mergeProjectData(tx, p.id, targetID); mergeErr != nil {
 				return fmt.Errorf("merge project %s into %s: %w", p.id, targetID, mergeErr)
 			}
 		}
@@ -758,7 +758,7 @@ func resolveProjectCanonicalPath(path string, allProjects []projectEntry) string
 	return path
 }
 
-func mergeProjectData(tx *sql.Tx, srcID, dstID string) error {
+func mergeProjectData(tx *sql.Tx, srcID, dstID string) (int, error) {
 	// 1. Messages: Handle potential (dstID, content_hash) collisions
 	type msgEntry struct {
 		id          int64
@@ -766,20 +766,20 @@ func mergeProjectData(tx *sql.Tx, srcID, dstID string) error {
 	}
 	msgRows, err := tx.Query(`SELECT id, content_hash FROM messages WHERE project_id = ?`, srcID)
 	if err != nil {
-		return fmt.Errorf("query messages for merge: %w", err)
+		return 0, fmt.Errorf("query messages for merge: %w", err)
 	}
 	var msgs []msgEntry
 	for msgRows.Next() {
 		var m msgEntry
 		if err := msgRows.Scan(&m.id, &m.contentHash); err != nil {
 			msgRows.Close()
-			return err
+			return 0, err
 		}
 		msgs = append(msgs, m)
 	}
 	msgRows.Close()
 	if err := msgRows.Err(); err != nil {
-		return err
+		return 0, err
 	}
 
 	for _, m := range msgs {
@@ -788,65 +788,115 @@ func mergeProjectData(tx *sql.Tx, srcID, dstID string) error {
 		if err == nil {
 			// Move occurrences to targetMsgID
 			if _, err := tx.Exec(`UPDATE source_occurrences SET message_id = ? WHERE message_id = ?`, targetMsgID, m.id); err != nil {
-				return fmt.Errorf("repoint occurrences: %w", err)
+				return 0, fmt.Errorf("repoint occurrences: %w", err)
 			}
 			tools, _ := messageTools(tx, targetMsgID)
 			_ = appendSourceTools(tx, targetMsgID, tools)
 			_, _ = tx.Exec(`DELETE FROM messages_fts WHERE rowid = ?`, m.id)
 			if _, err := tx.Exec(`DELETE FROM messages WHERE id = ?`, m.id); err != nil {
-				return fmt.Errorf("delete merged message %d: %w", m.id, err)
+				return 0, fmt.Errorf("delete merged message %d: %w", m.id, err)
 			}
 		} else if err == sql.ErrNoRows {
 			// Repoint message
 			if _, err := tx.Exec(`UPDATE messages SET project_id = ? WHERE id = ?`, dstID, m.id); err != nil {
-				return fmt.Errorf("repoint message %d: %w", m.id, err)
+				return 0, fmt.Errorf("repoint message %d: %w", m.id, err)
 			}
 			_, _ = tx.Exec(`DELETE FROM messages_fts WHERE rowid = ?`, m.id)
 			_, _ = tx.Exec(`INSERT INTO messages_fts(rowid, project_id, role, content) SELECT id, project_id, role, content FROM messages WHERE id = ?`, m.id)
 		} else {
-			return err
+			return 0, err
 		}
 	}
 
-	// 2. Facts: Handle potential (dstID, claim) collisions
-	type factEntry struct {
-		id    string
-		claim string
-	}
-	factRows, err := tx.Query(`SELECT id, claim FROM facts WHERE project_id = ?`, srcID)
+	// 2. Facts: when hash columns exist (schema >= v19), fail closed before
+	// mutating if srcID owns hashed facts and the global ledger already has
+	// integrity violations, so tampering evidence is never deleted or obscured.
+	// Pre-hash schemas (migration 18) skip hash queries cleanly.
+	hasHashCols, err := factsHasHashColumnsTx(tx)
 	if err != nil {
-		return fmt.Errorf("query facts for merge: %w", err)
+		return 0, err
 	}
-	var facts []factEntry
-	for factRows.Next() {
-		var f factEntry
-		if err := factRows.Scan(&f.id, &f.claim); err != nil {
-			factRows.Close()
-			return err
+	var srcHashed int
+	if hasHashCols {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM facts WHERE project_id = ? AND fact_hash != ''`, srcID).Scan(&srcHashed); err != nil {
+			return 0, fmt.Errorf("count hashed facts for merge %s: %w", srcID, err)
 		}
-		facts = append(facts, f)
-	}
-	factRows.Close()
-	if err := factRows.Err(); err != nil {
-		return err
+		if srcHashed > 0 {
+			intact, err := chainIntactTx(tx)
+			if err != nil {
+				return 0, err
+			}
+			if !intact {
+				return 0, fmt.Errorf("refusing to merge %d hashed fact(s) from %s into %s: %w (in this or another project); run `sila facts verify` to inspect before deciding whether to authorize `sila facts rebaseline`", srcHashed, srcID, dstID, ErrMergeBlockedByLedger)
+			}
+		}
 	}
 
+	// Handle potential (dstID, claim) collisions while capturing deleted hashed
+	// duplicates so durable merge provenance is recorded for every removed block.
+	var facts []Fact
+	if hasHashCols {
+		factRows, err := tx.Query(`SELECT id, claim, COALESCE(fact_hash, ''), COALESCE(prev_hash, '') FROM facts WHERE project_id = ?`, srcID)
+		if err != nil {
+			return 0, fmt.Errorf("query facts for merge: %w", err)
+		}
+		for factRows.Next() {
+			var f Fact
+			if err := factRows.Scan(&f.ID, &f.Claim, &f.FactHash, &f.PrevHash); err != nil {
+				factRows.Close()
+				return 0, err
+			}
+			facts = append(facts, f)
+		}
+		factRows.Close()
+		if err := factRows.Err(); err != nil {
+			return 0, err
+		}
+	} else {
+		factRows, err := tx.Query(`SELECT id, claim FROM facts WHERE project_id = ?`, srcID)
+		if err != nil {
+			return 0, fmt.Errorf("query facts for merge: %w", err)
+		}
+		for factRows.Next() {
+			var f Fact
+			if err := factRows.Scan(&f.ID, &f.Claim); err != nil {
+				factRows.Close()
+				return 0, err
+			}
+			facts = append(facts, f)
+		}
+		factRows.Close()
+		if err := factRows.Err(); err != nil {
+			return 0, err
+		}
+	}
+
+	var deletedHashed []Fact
 	for _, f := range facts {
 		var targetFactID string
-		err := tx.QueryRow(`SELECT id FROM facts WHERE project_id = ? AND claim = ?`, dstID, f.claim).Scan(&targetFactID)
+		err := tx.QueryRow(`SELECT id FROM facts WHERE project_id = ? AND claim = ?`, dstID, f.Claim).Scan(&targetFactID)
 		if err == nil {
-			_, _ = tx.Exec(`DELETE FROM facts_fts WHERE id = ?`, f.id)
-			if _, err := tx.Exec(`DELETE FROM facts WHERE id = ?`, f.id); err != nil {
-				return fmt.Errorf("delete merged fact %s: %w", f.id, err)
+			if f.FactHash != "" {
+				deletedHashed = append(deletedHashed, f)
+			}
+			_, _ = tx.Exec(`DELETE FROM facts_fts WHERE id = ?`, f.ID)
+			if _, err := tx.Exec(`DELETE FROM facts WHERE id = ?`, f.ID); err != nil {
+				return 0, fmt.Errorf("delete merged fact %s: %w", f.ID, err)
 			}
 		} else if err == sql.ErrNoRows {
-			if _, err := tx.Exec(`UPDATE facts SET project_id = ? WHERE id = ?`, dstID, f.id); err != nil {
-				return fmt.Errorf("repoint fact %s: %w", f.id, err)
+			if _, err := tx.Exec(`UPDATE facts SET project_id = ? WHERE id = ?`, dstID, f.ID); err != nil {
+				return 0, fmt.Errorf("repoint fact %s: %w", f.ID, err)
 			}
-			_, _ = tx.Exec(`DELETE FROM facts_fts WHERE id = ?`, f.id)
-			_, _ = tx.Exec(`INSERT INTO facts_fts(id, project_id, claim, repo_files, tools) SELECT id, project_id, claim, repo_files, tools FROM facts WHERE id = ?`, f.id)
+			_, _ = tx.Exec(`DELETE FROM facts_fts WHERE id = ?`, f.ID)
+			_, _ = tx.Exec(`INSERT INTO facts_fts(id, project_id, claim, repo_files, tools) SELECT id, project_id, claim, repo_files, tools FROM facts WHERE id = ?`, f.ID)
 		} else {
-			return err
+			return 0, err
+		}
+	}
+
+	if srcHashed > 0 {
+		if _, err := resealFactsAfterMergeTx(tx, srcID, dstID, deletedHashed); err != nil {
+			return 0, fmt.Errorf("reseal fact ledger after merge %s into %s: %w", srcID, dstID, err)
 		}
 	}
 
@@ -864,7 +914,7 @@ func mergeProjectData(tx *sql.Tx, srcID, dstID string) error {
 		srcID, dstID, srcID, srcID, srcID)
 	_, _ = tx.Exec(`DELETE FROM state WHERE key = ? OR substr(key, -length(?) - 1) = ':' || ?`, srcID, srcID, srcID)
 
-	return nil
+	return srcHashed, nil
 }
 
 // realDirectoryKey resolves a path to its real directory for identity checks.
@@ -963,32 +1013,43 @@ func (s *Store) AliasDuplicatePairs() ([]ProjectMergePair, error) {
 // registration. Callers verify that the two paths name the same real directory
 // (see AliasDuplicatePairs) or make the move an explicit decision.
 func (s *Store) MergeProjects(keepID, dropID string) error {
+	_, err := s.MergeProjectsCount(keepID, dropID)
+	return err
+}
+
+// MergeProjectsCount merges dropID into keepID in a single transaction and
+// returns the exact number of hashed source facts handled inside that transaction.
+func (s *Store) MergeProjectsCount(keepID, dropID string) (int, error) {
 	if keepID == "" || dropID == "" {
-		return fmt.Errorf("keep and drop project ids are required")
+		return 0, fmt.Errorf("keep and drop project ids are required")
 	}
 	if keepID == dropID {
-		return nil
+		return 0, nil
 	}
 	tx, err := s.DB.Begin()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	var count int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM projects WHERE id IN (?,?)`, keepID, dropID).Scan(&count); err != nil {
-		return err
+		return 0, err
 	}
 	if count != 2 {
-		return fmt.Errorf("both project ids must exist (need %s and %s)", keepID, dropID)
+		return 0, fmt.Errorf("both project ids must exist (need %s and %s)", keepID, dropID)
 	}
-	if err := mergeProjectData(tx, dropID, keepID); err != nil {
-		return fmt.Errorf("merge project %s into %s: %w", dropID, keepID, err)
+	hashed, err := mergeProjectData(tx, dropID, keepID)
+	if err != nil {
+		return 0, fmt.Errorf("merge project %s into %s: %w", dropID, keepID, err)
 	}
 	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, dropID); err != nil {
-		return fmt.Errorf("delete merged project %s: %w", dropID, err)
+		return 0, fmt.Errorf("delete merged project %s: %w", dropID, err)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return hashed, nil
 }
 
 // MergeAliasDuplicates merges every pair that resolves to the same real

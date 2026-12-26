@@ -551,6 +551,7 @@ func subcommandUsageOps(sub string, ui render.UI) bool {
 		fmt.Fprintln(o)
 		head("Usage")
 		fmt.Fprintln(o, "  sila facts verify [<project>] [--all] [options]")
+		fmt.Fprintln(o, "  sila facts rebaseline --reason=\"<explanation>\" --yes [--dry-run]")
 		fmt.Fprintln(o, "  sila facts quarantine --project=<id> [--dry-run] [--json]")
 		fmt.Fprintln(o, "  sila facts show <id> [options]")
 		fmt.Fprintln(o, "  sila facts list [<project>] [options]")
