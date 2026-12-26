@@ -3892,9 +3892,9 @@ dependencies. Graphs record their source snapshot and head; read results report
 skips a build that is already current. A content-addressed cache
 (`.sila/graph-cache.json`) reuses the graph when the source digest and store
 fingerprint match, so a warm build skips parsing; touching mtimes or changing
-non-source files does not invalidate it, while source, deletion, and memory
-changes do. A one-file source edit still rebuilds fully. A code-only build omits
-memory nodes;
+most non-source files does not invalidate it, while source files, `go.mod`,
+`go.sum`, `goals/*/goal.md`, deletions, and memory changes do. A one-file source
+edit still rebuilds fully. A code-only build omits memory nodes;
 `--force` permits replacing a memory-rich graph with a code-only one. The graph
 cap defaults to 50 MiB and follows `SILA_GRAPH_MAX_BYTES`; MCP builds time out
 after 30 seconds and only accept the server's working directory unless

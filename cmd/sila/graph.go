@@ -56,7 +56,14 @@ func runGraph(ui render.UI, dbPath, project string, jsonOut, dryRun, force, ifSt
 					sha, shaErr := graph.FileSHA256(graphPath)
 					if shaErr == nil && sha != "" && sha == cache.GraphSHA {
 						existing, loadErr := graph.LoadGraph(graphPath)
-						if loadErr == nil && existing != nil {
+						if loadErr == nil && existing != nil && existing.IndexVersion >= graph.CurrentIndexVersion {
+							if graph.RefreshFreshnessMetadata(existing, cwd) {
+								if saveErr := graph.SaveGraph(graphPath, existing, graph.BuildOptions{CodeOnly: codeOnly, AllowShrink: true}); saveErr == nil {
+									if newSHA, newSHAErr := graph.FileSHA256(graphPath); newSHAErr == nil && newSHA != "" {
+										_ = graph.SaveBuildCache(cachePath, graph.BuildCache{Version: 1, Digest: digest, CodeOnly: codeOnly, Memory: memoryPrint, GraphSHA: newSHA})
+									}
+								}
+							}
 							g = existing
 							cached = true
 						}

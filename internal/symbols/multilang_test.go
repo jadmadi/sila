@@ -143,21 +143,21 @@ end
 	}
 
 	wantKinds := map[string]silaast.SymbolKind{
-		"src/greet.ts::Greeter":        silaast.KindInterface,
-		"src/greet.ts::ConsoleGreeter": silaast.KindType,
-		"src/greet.ts::Greeting":       silaast.KindType,
-		"src/greet.ts::greet":          silaast.KindFunc,
-		"src/greet.ts::formatGreeting": silaast.KindFunc,
-		"src/utils/index.ts::helper":   silaast.KindFunc,
-		"src/app.ts::runApp":           silaast.KindFunc,
-		"py/service.py::AuthService":   silaast.KindType,
-		"py/service.py::verify_token":  silaast.KindFunc,
-		"rs/lib.rs::Store":             silaast.KindInterface,
-		"rs/lib.rs::MemoryStore":       silaast.KindType,
-		"rs/lib.rs::connect":           silaast.KindFunc,
-		"rb/user.rb::Accounts":         silaast.KindType,
-		"rb/user.rb::User":             silaast.KindType,
-		"rb/user.rb::display_name":     silaast.KindFunc,
+		"src/greet.ts::Greeter":                   silaast.KindInterface,
+		"src/greet.ts::ConsoleGreeter":            silaast.KindType,
+		"src/greet.ts::Greeting":                  silaast.KindType,
+		"src/greet.ts::greet":                     silaast.KindFunc,
+		"src/greet.ts::formatGreeting":            silaast.KindFunc,
+		"src/utils/index.ts::helper":              silaast.KindFunc,
+		"src/app.ts::runApp":                      silaast.KindFunc,
+		"py/service.py::AuthService":              silaast.KindType,
+		"py/service.py::verify_token":             silaast.KindFunc,
+		"rs/lib.rs::Store":                        silaast.KindInterface,
+		"rs/lib.rs::MemoryStore":                  silaast.KindType,
+		"rs/lib.rs::connect":                      silaast.KindFunc,
+		"rb/user.rb::Accounts":                    silaast.KindType,
+		"rb/user.rb::Accounts::User":              silaast.KindType,
+		"rb/user.rb::Accounts::User.display_name": silaast.KindMethod,
 	}
 	for id, wantKind := range wantKinds {
 		sym, ok := syms[id]
@@ -193,5 +193,100 @@ end
 	}
 	if !hasEdge("file:src/app.ts", "file:src/utils/index.ts") {
 		t.Errorf("missing index import edge src/app.ts -> src/utils/index.ts; edges=%+v", edges)
+	}
+}
+
+func TestMultilangImportsDefaultReexportAndRubyScopes(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string, body []byte) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("src/mod.ts", []byte(`export function namedOnly() { return 1; }
+export default function realDefault() { return 2; }
+`))
+	write("src/barrel.ts", []byte(`export * from "./mod";
+export * as modNS from "./mod";
+`))
+	write("src/consumer.ts", []byte(`import namedOnly, {
+  namedOnly as aliased,
+} from "./mod";
+
+export function use() { return [namedOnly, aliased]; }
+`))
+	write("src/binary.js", []byte("export function bad() {}\x00binary"))
+	write("rb/classes.rb", []byte(`class Alpha
+  def run
+    1
+  end
+
+  def self.run
+    2
+  end
+end
+
+class Beta
+  def run
+    3
+  end
+end
+`))
+
+	files, err := ScanRepositoryNonGoFiles(root)
+	if err != nil {
+		t.Fatalf("ScanRepositoryNonGoFiles: %v", err)
+	}
+	for _, f := range files {
+		if f.RelPath == "src/binary.js" {
+			t.Fatalf("NUL-containing binary.js should have been skipped")
+		}
+	}
+
+	syms := map[string]silaast.SymbolInfo{}
+	for _, f := range files {
+		for _, s := range f.Symbols {
+			syms[s.CanonicalID] = s
+		}
+	}
+	for _, want := range []string{
+		"src/barrel.ts::modNS",
+		"rb/classes.rb::Alpha",
+		"rb/classes.rb::Alpha.run",
+		"rb/classes.rb::Alpha.self.run",
+		"rb/classes.rb::Beta",
+		"rb/classes.rb::Beta.run",
+	} {
+		if _, ok := syms[want]; !ok {
+			t.Errorf("missing symbol %q; got keys=%v", want, syms)
+		}
+	}
+
+	edges := ResolveNonGoImportEdges(files)
+	hasEdge := func(src, dst string, line int) bool {
+		for _, e := range edges {
+			if e.Source == src && e.Target == dst && e.Relation == "imports" && (line == 0 || e.Line == line) {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasEdge("file:src/barrel.ts", "file:src/mod.ts", 1) {
+		t.Errorf("missing wildcard re-export edge from src/barrel.ts -> src/mod.ts; edges=%+v", edges)
+	}
+	if !hasEdge("file:src/consumer.ts", "file:src/mod.ts", 1) {
+		t.Errorf("missing multiline import file edge at start line 1; edges=%+v", edges)
+	}
+	if !hasEdge("file:src/consumer.ts", "src/mod.ts::realDefault", 1) {
+		t.Errorf("default import did not resolve to target default export realDefault; edges=%+v", edges)
+	}
+	if !hasEdge("file:src/consumer.ts", "src/mod.ts::namedOnly", 1) {
+		t.Errorf("aliased named import did not resolve to original export namedOnly; edges=%+v", edges)
 	}
 }

@@ -124,7 +124,11 @@ func Build(ctx context.Context, repoRoot string, st *store.Store, opts BuildOpti
 	buildTests(repoRoot, addNode, addEdge)
 
 	if !opts.CodeOnly && st != nil {
-		if err := buildMemory(ctx, repoRoot, st, syms, addNode, addEdge); err != nil {
+		codeFiles := codeFileSet(repoRoot)
+		for _, nf := range nonGoFiles {
+			codeFiles[nf.RelPath] = true
+		}
+		if err := buildMemory(ctx, repoRoot, st, syms, codeFiles, addNode, addEdge); err != nil {
 			return nil, err
 		}
 	}
@@ -132,6 +136,7 @@ func Build(ctx context.Context, repoRoot string, st *store.Store, opts BuildOpti
 	for _, node := range nodes {
 		g.Nodes = append(g.Nodes, node)
 	}
+	g.IndexVersion = CurrentIndexVersion
 	g.Edges = FoldEdge(edges)
 	g.Head = gitHead(repoRoot)
 	g.RepoRoot = repoRoot
@@ -183,9 +188,8 @@ func buildTests(repoRoot string, addNode func(Node), addEdge func(string, string
 	}
 }
 
-func buildMemory(ctx context.Context, repoRoot string, st *store.Store, syms []silaast.SymbolInfo, addNode func(Node), addEdge func(string, string, string, ConfidenceTier, float64, string, string)) error {
+func buildMemory(ctx context.Context, repoRoot string, st *store.Store, syms []silaast.SymbolInfo, codeFiles map[string]bool, addNode func(Node), addEdge func(string, string, string, ConfidenceTier, float64, string, string)) error {
 	projectID := store.ProjectID(repoRoot)
-	codeFiles := codeFileSet(repoRoot)
 	symbolNames := symbolNamesFromSyms(syms)
 	fileList := sortedKeys(codeFiles)
 
@@ -326,7 +330,7 @@ func codeFileSet(repoRoot string) map[string]bool {
 			return nil
 		}
 		relSlash := filepath.ToSlash(rel)
-		if (strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")) || symbols.IsNonGoSourceFile(relSlash) {
+		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
 			out[relSlash] = true
 		}
 		return nil

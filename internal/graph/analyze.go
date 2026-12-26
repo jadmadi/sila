@@ -394,7 +394,7 @@ func countRepoSourceFiles(repoRoot string) int {
 			return nil
 		}
 		relSlash := filepath.ToSlash(rel)
-		if strings.HasSuffix(d.Name(), ".go") || symbols.IsNonGoSourceFile(relSlash) {
+		if strings.HasSuffix(d.Name(), ".go") || symbols.IsNonGoTextSourceFile(path, relSlash) {
 			count++
 		}
 		return nil

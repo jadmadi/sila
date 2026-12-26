@@ -188,3 +188,60 @@ func TestBuildMixedGoAndMultiLanguageRepoWithMemory(t *testing.T) {
 		t.Fatalf("fact node was not linked to TypeScript file web/client.tsx")
 	}
 }
+
+func TestLegacyGraphStaleOnTypeScriptAndBinaryExcluded(t *testing.T) {
+	root := t.TempDir()
+	tsPath := filepath.Join(root, "src", "greet.ts")
+	binPath := filepath.Join(root, "src", "blob.js")
+	if err := os.MkdirAll(filepath.Dir(tsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tsPath, []byte("export function greet() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binPath, []byte("export function nope() {}\x00raw"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// A pre-multilang graph (IndexVersion 0) whose BuiltAt is newer than greet.ts must still report stale.
+	legacy := &Graph{
+		Version:     1,
+		BuiltAt:     time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano),
+		SourceMtime: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano),
+	}
+	if fresh := CheckFreshness(legacy, root); !fresh.Stale {
+		t.Fatalf("legacy pre-multilang graph should be stale on TS repo: %+v", fresh)
+	}
+
+	// Build produces IndexVersion == CurrentIndexVersion and excludes NUL binary from RepoFiles denominator.
+	g, err := Build(context.Background(), root, nil, BuildOptions{CodeOnly: true})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if g.IndexVersion != CurrentIndexVersion {
+		t.Fatalf("IndexVersion = %d, want %d", g.IndexVersion, CurrentIndexVersion)
+	}
+	graphPath := filepath.Join(root, GraphPath)
+	if err := SaveGraph(graphPath, g, BuildOptions{CodeOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	stats := ComputeStats(g, root, graphPath)
+	if stats.Files != 1 || stats.RepoFiles != 1 {
+		t.Fatalf("stats files=%d/%d, want 1/1 (binary.js excluded)", stats.Files, stats.RepoFiles)
+	}
+
+	// Touching mtime without content change makes graph stale until RefreshFreshnessMetadata reconciles it.
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(tsPath, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if fresh := CheckFreshness(g, root); !fresh.Stale {
+		t.Fatalf("expected stale after mtime touch")
+	}
+	if !RefreshFreshnessMetadata(g, root) {
+		t.Fatalf("expected RefreshFreshnessMetadata to report change")
+	}
+	if fresh := CheckFreshness(g, root); fresh.Stale {
+		t.Fatalf("expected fresh after RefreshFreshnessMetadata: %+v", fresh)
+	}
+}

@@ -17,17 +17,19 @@ const maxNonGoFileBytes = 256 * 1024
 
 // NonGoImport captures a relative module import in a non-Go source file.
 type NonGoImport struct {
-	Specifier string
-	Names     []string
-	Line      int
+	Specifier     string
+	Names         []string
+	DefaultImport bool
+	Line          int
 }
 
 // NonGoParsedFile holds extracted symbols and imports for one non-Go source file.
 type NonGoParsedFile struct {
-	RelPath     string
-	PackagePath string
-	Symbols     []silaast.SymbolInfo
-	Imports     []NonGoImport
+	RelPath       string
+	PackagePath   string
+	DefaultExport string
+	Symbols       []silaast.SymbolInfo
+	Imports       []NonGoImport
 }
 
 // NonGoImportEdge represents a resolved import dependency between graph nodes.
@@ -46,16 +48,18 @@ var (
 	nonGoSkipFileRe = regexp.MustCompile(`(^|/)(test_[^/]*|[^/]*(_test|\.test|\.spec|\.gen|\.min)\.[a-z]+|[^/]*\.d\.(ts|mts|cts))$`)
 
 	// JS/TS declaration regexes (line-based for accurate line numbers).
-	jsFuncDeclRe      = regexp.MustCompile(`^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][\w$]*)`)
-	jsClassDeclRe     = regexp.MustCompile(`^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)`)
-	jsInterfaceDeclRe = regexp.MustCompile(`^(?:export\s+(?:default\s+)?)?(?:declare\s+)?interface\s+([A-Za-z_$][\w$]*)`)
-	jsTypeDeclRe      = regexp.MustCompile(`^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:type|enum)\s+([A-Za-z_$][\w$]*)`)
-	jsExportVarDeclRe = regexp.MustCompile(`^export\s+(?:default\s+)?(?:declare\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)`)
-	jsArrowVarDeclRe  = regexp.MustCompile(`^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>`)
-	jsFuncExprVarRe   = regexp.MustCompile(`^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?function\b`)
-	jsLineExportBrace = regexp.MustCompile(`^export\s+(?:type\s+)?\{([^}]*)\}(?:\s*from\s*['"]([^'"]+)['"])?`)
+	jsFuncDeclRe       = regexp.MustCompile(`^(export\s+default\s+|export\s+)?(?:declare\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][\w$]*)`)
+	jsClassDeclRe      = regexp.MustCompile(`^(export\s+default\s+|export\s+)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)`)
+	jsInterfaceDeclRe  = regexp.MustCompile(`^(export\s+default\s+|export\s+)?(?:declare\s+)?interface\s+([A-Za-z_$][\w$]*)`)
+	jsTypeDeclRe       = regexp.MustCompile(`^(export\s+default\s+|export\s+)?(?:declare\s+)?(?:type|enum)\s+([A-Za-z_$][\w$]*)`)
+	jsExportVarDeclRe  = regexp.MustCompile(`^(export\s+default\s+|export\s+)(?:declare\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)`)
+	jsExportDefaultRef = regexp.MustCompile(`^export\s+default\s+([A-Za-z_$][\w$]*)\s*;?$`)
+	jsArrowVarDeclRe   = regexp.MustCompile(`^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>`)
+	jsFuncExprVarRe    = regexp.MustCompile(`^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?function\b`)
+	jsLineExportBrace  = regexp.MustCompile(`^export\s+(?:type\s+)?\{([^}]*)\}(?:\s*from\s*['"]([^'"]+)['"])?`)
+	jsExportStarRe     = regexp.MustCompile(`^export\s+(?:type\s+)?\*(?:\s+as\s+([A-Za-z_$][\w$]*))?\s+from\s+['"]([^'"]+)['"]`)
 
-	// JS/TS relative import regexes.
+	// JS/TS relative import regexes (matched against normalized single/multiline statements).
 	jsImportFromRe = regexp.MustCompile(`^import\s+(?:type\s+)?(.+?)\s+from\s+['"]([^'"]+)['"]`)
 	jsBareImportRe = regexp.MustCompile(`^import\s+['"]([^'"]+)['"]`)
 	jsRequireRe    = regexp.MustCompile(`require\(\s*['"]([^'"]+)['"]\s*\)`)
@@ -68,8 +72,9 @@ var (
 	rsTypeDeclRe  = regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|type)\s+([A-Za-z_]\w*)`)
 	rsTraitDeclRe = regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?trait\s+([A-Za-z_]\w*)`)
 
-	rbFuncDeclRe = regexp.MustCompile(`^\s*def\s+(?:self\.)?([A-Za-z_][\w?!]*)`)
-	rbTypeDeclRe = regexp.MustCompile(`^\s*(?:class|module)\s+([A-Za-z][\w:]*)`)
+	rbFuncDeclRe = regexp.MustCompile(`^(\s*)def\s+(self\.)?([A-Za-z_][\w?!]*)`)
+	rbTypeDeclRe = regexp.MustCompile(`^(\s*)(?:class|module)\s+([A-Za-z][\w:]*)`)
+	rbEndLineRe  = regexp.MustCompile(`^(\s*)end(?:\s|$|#)`)
 )
 
 // IsNonGoSourceFile reports whether a repository-relative slash path is a
@@ -88,6 +93,39 @@ func IsNonGoSourceFile(relSlash string) bool {
 		}
 	}
 	return true
+}
+
+// readNonGoTextFile reads up to maxNonGoFileBytes and rejects unreadable or
+// NUL-containing binary files so scanner, stats, and cache share one rule.
+func readNonGoTextFile(absPath string) ([]byte, bool) {
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	buf := make([]byte, maxNonGoFileBytes)
+	n, err := f.Read(buf)
+	if err != nil && n == 0 {
+		if err.Error() == "EOF" {
+			return []byte{}, true
+		}
+		return nil, false
+	}
+	content := buf[:n]
+	if bytes.IndexByte(content, 0) >= 0 {
+		return nil, false
+	}
+	return content, true
+}
+
+// IsNonGoTextSourceFile reports whether relSlash is an eligible non-Go source
+// file on disk and not a NUL-containing binary file.
+func IsNonGoTextSourceFile(absPath, relSlash string) bool {
+	if !IsNonGoSourceFile(relSlash) {
+		return false
+	}
+	_, ok := readNonGoTextFile(absPath)
+	return ok
 }
 
 // ScanRepositoryNonGoFiles walks repoRoot and extracts symbols and relative
@@ -131,15 +169,8 @@ func ScanRepositoryNonGoFiles(repoRoot string) ([]*NonGoParsedFile, error) {
 	out := make([]*NonGoParsedFile, 0, len(relPaths))
 	for _, rel := range relPaths {
 		absPath := filepath.Join(absRoot, filepath.FromSlash(rel))
-		content, readErr := os.ReadFile(absPath)
-		if readErr != nil {
-			continue
-		}
-		if len(content) > maxNonGoFileBytes {
-			content = content[:maxNonGoFileBytes]
-		}
-		// Skip files containing NUL bytes (binary assets misnamed with source ext).
-		if bytes.IndexByte(content, 0) >= 0 {
+		content, ok := readNonGoTextFile(absPath)
+		if !ok {
 			continue
 		}
 		dir := filepath.ToSlash(filepath.Dir(rel))
@@ -150,60 +181,78 @@ func ScanRepositoryNonGoFiles(repoRoot string) ([]*NonGoParsedFile, error) {
 		if dir == "." {
 			pkgName = filepath.Base(absRoot)
 		}
-		syms, imports := extractNonGoFileData(rel, dir, pkgName, content)
+		syms, imports, defaultExport := extractNonGoFileData(rel, dir, pkgName, content)
 		out = append(out, &NonGoParsedFile{
-			RelPath:     rel,
-			PackagePath: dir,
-			Symbols:     syms,
-			Imports:     imports,
+			RelPath:       rel,
+			PackagePath:   dir,
+			DefaultExport: defaultExport,
+			Symbols:       syms,
+			Imports:       imports,
 		})
 	}
 	return out, nil
 }
 
-func extractNonGoFileData(relPath, pkgPath, pkgName string, content []byte) ([]silaast.SymbolInfo, []NonGoImport) {
+func extractNonGoFileData(relPath, pkgPath, pkgName string, content []byte) ([]silaast.SymbolInfo, []NonGoImport, string) {
 	ext := strings.ToLower(filepath.Ext(relPath))
 	switch ext {
 	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs":
 		return extractJSTSSymbolsAndImports(relPath, pkgPath, pkgName, content)
 	case ".py":
-		return extractPythonFileSymbols(relPath, pkgPath, pkgName, content), nil
+		return extractPythonFileSymbols(relPath, pkgPath, pkgName, content), nil, ""
 	case ".rs":
-		return extractRustFileSymbols(relPath, pkgPath, pkgName, content), nil
+		return extractRustFileSymbols(relPath, pkgPath, pkgName, content), nil, ""
 	case ".rb":
-		return extractRubyFileSymbols(relPath, pkgPath, pkgName, content), nil
+		return extractRubyFileSymbols(relPath, pkgPath, pkgName, content), nil, ""
 	default:
-		return nil, nil
+		return nil, nil, ""
 	}
 }
 
-func makeNonGoSymbol(relPath, pkgPath, pkgName, name string, kind silaast.SymbolKind, line int) silaast.SymbolInfo {
+func makeNonGoSymbol(relPath, pkgPath, pkgName, receiver, name string, kind silaast.SymbolKind, line int) silaast.SymbolInfo {
 	return silaast.SymbolInfo{
-		CanonicalID: silaast.BuildCanonicalID(relPath, "", name),
+		CanonicalID: silaast.BuildCanonicalID(relPath, receiver, name),
 		PackagePath: pkgPath,
 		PackageName: pkgName,
 		SymbolName:  name,
 		SymbolKind:  kind,
+		Receiver:    receiver,
 		FilePath:    relPath,
 		StartLine:   line,
 		EndLine:     line,
 	}
 }
 
-func extractJSTSSymbolsAndImports(relPath, pkgPath, pkgName string, content []byte) ([]silaast.SymbolInfo, []NonGoImport) {
+func isExportDefaultPrefix(prefix string) bool {
+	fields := strings.Fields(prefix)
+	return len(fields) >= 2 && fields[0] == "export" && fields[1] == "default"
+}
+
+func extractJSTSSymbolsAndImports(relPath, pkgPath, pkgName string, content []byte) ([]silaast.SymbolInfo, []NonGoImport, string) {
 	lines := strings.Split(string(content), "\n")
 	seen := map[string]bool{}
 	var syms []silaast.SymbolInfo
 	var imports []NonGoImport
+	defaultExport := ""
 
-	addSym := func(name string, kind silaast.SymbolKind, line int) {
+	addSym := func(name string, kind silaast.SymbolKind, line int, isDefault bool) {
+		if isDefault && name != "" && defaultExport == "" {
+			defaultExport = name
+		}
 		if name == "" || seen[name] {
 			return
 		}
 		seen[name] = true
-		syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, name, kind, line))
+		syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, "", name, kind, line))
 	}
 
+	// Collect clean lines (stripping comments) paired with original 1-based line numbers.
+	type cleanLine struct {
+		raw     string
+		trimmed string
+		lineNum int
+	}
+	cleaned := make([]cleanLine, 0, len(lines))
 	inBlockComment := false
 	for idx, raw := range lines {
 		lineNum := idx + 1
@@ -227,76 +276,78 @@ func extractJSTSSymbolsAndImports(relPath, pkgPath, pkgName string, content []by
 		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
 			continue
 		}
+		cleaned = append(cleaned, cleanLine{raw: raw, trimmed: trimmed, lineNum: lineNum})
+	}
 
-		// Relative imports.
-		if m := jsImportFromRe.FindStringSubmatch(trimmed); len(m) == 3 {
-			spec := strings.TrimSpace(m[2])
-			if strings.HasPrefix(spec, ".") {
-				imports = append(imports, NonGoImport{
-					Specifier: spec,
-					Names:     parseJSImportClause(m[1]),
-					Line:      lineNum,
-				})
-			}
-			continue
-		}
-		if m := jsBareImportRe.FindStringSubmatch(trimmed); len(m) == 2 {
-			spec := strings.TrimSpace(m[1])
-			if strings.HasPrefix(spec, ".") {
-				imports = append(imports, NonGoImport{Specifier: spec, Line: lineNum})
-			}
-			continue
-		}
-		if m := jsRequireRe.FindStringSubmatch(trimmed); len(m) == 2 {
-			spec := strings.TrimSpace(m[1])
-			if strings.HasPrefix(spec, ".") {
-				imports = append(imports, NonGoImport{Specifier: spec, Line: lineNum})
-			}
-		}
+	for i := 0; i < len(cleaned); i++ {
+		cl := cleaned[i]
+		trimmed := cl.trimmed
+		lineNum := cl.lineNum
 
-		// Only match top-level (unindented) declarations to avoid local variables/methods noise.
-		if len(raw) > 0 && (raw[0] == ' ' || raw[0] == '\t') {
-			continue
-		}
-
-		switch {
-		case jsFuncDeclRe.MatchString(trimmed):
-			if m := jsFuncDeclRe.FindStringSubmatch(trimmed); len(m) > 1 {
-				addSym(m[1], silaast.KindFunc, lineNum)
-			}
-		case jsClassDeclRe.MatchString(trimmed):
-			if m := jsClassDeclRe.FindStringSubmatch(trimmed); len(m) > 1 {
-				addSym(m[1], silaast.KindType, lineNum)
-			}
-		case jsInterfaceDeclRe.MatchString(trimmed):
-			if m := jsInterfaceDeclRe.FindStringSubmatch(trimmed); len(m) > 1 {
-				addSym(m[1], silaast.KindInterface, lineNum)
-			}
-		case jsTypeDeclRe.MatchString(trimmed):
-			if m := jsTypeDeclRe.FindStringSubmatch(trimmed); len(m) > 1 {
-				addSym(m[1], silaast.KindType, lineNum)
-			}
-		case jsExportVarDeclRe.MatchString(trimmed):
-			if m := jsExportVarDeclRe.FindStringSubmatch(trimmed); len(m) > 1 {
-				kind := silaast.KindType
-				if strings.Contains(trimmed, "=>") || strings.Contains(trimmed, "function") {
-					kind = silaast.KindFunc
+		// Handle single-line and multiline import statements.
+		if strings.HasPrefix(trimmed, "import ") || strings.HasPrefix(trimmed, "import{") || strings.HasPrefix(trimmed, "import'") || strings.HasPrefix(trimmed, `import"`) {
+			stmt := trimmed
+			if !jsImportFromRe.MatchString(stmt) && !jsBareImportRe.MatchString(stmt) {
+				var b strings.Builder
+				b.WriteString(stmt)
+				for j := i + 1; j < len(cleaned) && j <= i+30; j++ {
+					b.WriteByte(' ')
+					b.WriteString(cleaned[j].trimmed)
+					cand := b.String()
+					if jsImportFromRe.MatchString(cand) || jsBareImportRe.MatchString(cand) {
+						stmt = cand
+						i = j
+						break
+					}
+					if strings.HasSuffix(cleaned[j].trimmed, ";") {
+						stmt = cand
+						i = j
+						break
+					}
 				}
-				addSym(m[1], kind, lineNum)
 			}
-		case jsArrowVarDeclRe.MatchString(trimmed):
-			if m := jsArrowVarDeclRe.FindStringSubmatch(trimmed); len(m) > 1 {
-				addSym(m[1], silaast.KindFunc, lineNum)
+			if m := jsImportFromRe.FindStringSubmatch(stmt); len(m) == 3 {
+				spec := strings.TrimSpace(m[2])
+				if strings.HasPrefix(spec, ".") {
+					names, hasDefault := parseJSImportClause(m[1])
+					imports = append(imports, NonGoImport{
+						Specifier:     spec,
+						Names:         names,
+						DefaultImport: hasDefault,
+						Line:          lineNum,
+					})
+				}
+				continue
 			}
-		case jsFuncExprVarRe.MatchString(trimmed):
-			if m := jsFuncExprVarRe.FindStringSubmatch(trimmed); len(m) > 1 {
-				addSym(m[1], silaast.KindFunc, lineNum)
+			if m := jsBareImportRe.FindStringSubmatch(stmt); len(m) == 2 {
+				spec := strings.TrimSpace(m[1])
+				if strings.HasPrefix(spec, ".") {
+					imports = append(imports, NonGoImport{Specifier: spec, Line: lineNum})
+				}
+				continue
 			}
-		case jsLineExportBrace.MatchString(trimmed):
-			if m := jsLineExportBrace.FindStringSubmatch(trimmed); len(m) > 1 {
-				names := parseJSBraceNames(m[1], false)
-				for _, name := range names {
-					addSym(name, silaast.KindFunc, lineNum)
+		}
+
+		// Handle multiline brace export / re-export statements.
+		if strings.HasPrefix(trimmed, "export {") || strings.HasPrefix(trimmed, "export{") || strings.HasPrefix(trimmed, "export type {") {
+			stmt := trimmed
+			if !strings.Contains(stmt, "}") {
+				var b strings.Builder
+				b.WriteString(stmt)
+				for j := i + 1; j < len(cleaned) && j <= i+30; j++ {
+					b.WriteByte(' ')
+					b.WriteString(cleaned[j].trimmed)
+					cand := b.String()
+					if strings.Contains(cand, "}") {
+						stmt = cand
+						i = j
+						break
+					}
+				}
+			}
+			if m := jsLineExportBrace.FindStringSubmatch(stmt); len(m) > 1 {
+				for _, name := range parseJSBraceNames(m[1], false) {
+					addSym(name, silaast.KindFunc, lineNum, false)
 				}
 				if len(m) > 2 && strings.HasPrefix(strings.TrimSpace(m[2]), ".") {
 					imports = append(imports, NonGoImport{
@@ -305,13 +356,79 @@ func extractJSTSSymbolsAndImports(relPath, pkgPath, pkgName string, content []by
 						Line:      lineNum,
 					})
 				}
+				continue
+			}
+		}
+
+		// Wildcard re-exports: export * from "./mod" and export * as ns from "./mod".
+		if m := jsExportStarRe.FindStringSubmatch(trimmed); len(m) == 3 {
+			if m[1] != "" {
+				addSym(m[1], silaast.KindType, lineNum, false)
+			}
+			spec := strings.TrimSpace(m[2])
+			if strings.HasPrefix(spec, ".") {
+				imports = append(imports, NonGoImport{Specifier: spec, Line: lineNum})
+			}
+			continue
+		}
+
+		if m := jsRequireRe.FindStringSubmatch(trimmed); len(m) == 2 {
+			spec := strings.TrimSpace(m[1])
+			if strings.HasPrefix(spec, ".") {
+				imports = append(imports, NonGoImport{Specifier: spec, Line: lineNum})
+			}
+		}
+
+		// Only match top-level (unindented) declarations to avoid local variables/methods noise.
+		if len(cl.raw) > 0 && (cl.raw[0] == ' ' || cl.raw[0] == '\t') {
+			continue
+		}
+
+		switch {
+		case jsFuncDeclRe.MatchString(trimmed):
+			if m := jsFuncDeclRe.FindStringSubmatch(trimmed); len(m) > 2 {
+				addSym(m[2], silaast.KindFunc, lineNum, isExportDefaultPrefix(m[1]))
+			}
+		case jsClassDeclRe.MatchString(trimmed):
+			if m := jsClassDeclRe.FindStringSubmatch(trimmed); len(m) > 2 {
+				addSym(m[2], silaast.KindType, lineNum, isExportDefaultPrefix(m[1]))
+			}
+		case jsInterfaceDeclRe.MatchString(trimmed):
+			if m := jsInterfaceDeclRe.FindStringSubmatch(trimmed); len(m) > 2 {
+				addSym(m[2], silaast.KindInterface, lineNum, isExportDefaultPrefix(m[1]))
+			}
+		case jsTypeDeclRe.MatchString(trimmed):
+			if m := jsTypeDeclRe.FindStringSubmatch(trimmed); len(m) > 2 {
+				addSym(m[2], silaast.KindType, lineNum, isExportDefaultPrefix(m[1]))
+			}
+		case jsExportVarDeclRe.MatchString(trimmed):
+			if m := jsExportVarDeclRe.FindStringSubmatch(trimmed); len(m) > 2 {
+				kind := silaast.KindType
+				if strings.Contains(trimmed, "=>") || strings.Contains(trimmed, "function") {
+					kind = silaast.KindFunc
+				}
+				addSym(m[2], kind, lineNum, isExportDefaultPrefix(m[1]))
+			}
+		case jsExportDefaultRef.MatchString(trimmed):
+			if m := jsExportDefaultRef.FindStringSubmatch(trimmed); len(m) > 1 {
+				if defaultExport == "" {
+					defaultExport = m[1]
+				}
+			}
+		case jsArrowVarDeclRe.MatchString(trimmed):
+			if m := jsArrowVarDeclRe.FindStringSubmatch(trimmed); len(m) > 1 {
+				addSym(m[1], silaast.KindFunc, lineNum, false)
+			}
+		case jsFuncExprVarRe.MatchString(trimmed):
+			if m := jsFuncExprVarRe.FindStringSubmatch(trimmed); len(m) > 1 {
+				addSym(m[1], silaast.KindFunc, lineNum, false)
 			}
 		}
 	}
-	return syms, imports
+	return syms, imports, defaultExport
 }
 
-func parseJSImportClause(clause string) []string {
+func parseJSImportClause(clause string) ([]string, bool) {
 	var names []string
 	if start := strings.IndexByte(clause, '{'); start >= 0 {
 		if end := strings.IndexByte(clause[start+1:], '}'); end >= 0 {
@@ -324,10 +441,8 @@ func parseJSImportClause(clause string) []string {
 		head = head[:idx]
 	}
 	head = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(head), ","))
-	if head != "" && !strings.HasPrefix(head, "*") && !strings.ContainsAny(head, " \t") {
-		names = append(names, head)
-	}
-	return names
+	hasDefault := head != "" && !strings.HasPrefix(head, "*") && !strings.ContainsAny(head, " \t")
+	return names, hasDefault
 }
 
 func parseJSBraceNames(inner string, originalName bool) []string {
@@ -364,12 +479,12 @@ func extractPythonFileSymbols(relPath, pkgPath, pkgName string, content []byte) 
 		}
 		if m := pyFuncDeclRe.FindStringSubmatch(raw); len(m) > 1 && !seen[m[1]] {
 			seen[m[1]] = true
-			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, m[1], silaast.KindFunc, lineNum))
+			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, "", m[1], silaast.KindFunc, lineNum))
 			continue
 		}
 		if m := pyClassDeclRe.FindStringSubmatch(raw); len(m) > 1 && !seen[m[1]] {
 			seen[m[1]] = true
-			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, m[1], silaast.KindType, lineNum))
+			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, "", m[1], silaast.KindType, lineNum))
 		}
 	}
 	return syms
@@ -386,40 +501,104 @@ func extractRustFileSymbols(relPath, pkgPath, pkgName string, content []byte) []
 		}
 		if m := rsFuncDeclRe.FindStringSubmatch(raw); len(m) > 1 && !seen[m[1]] {
 			seen[m[1]] = true
-			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, m[1], silaast.KindFunc, lineNum))
+			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, "", m[1], silaast.KindFunc, lineNum))
 			continue
 		}
 		if m := rsTraitDeclRe.FindStringSubmatch(raw); len(m) > 1 && !seen[m[1]] {
 			seen[m[1]] = true
-			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, m[1], silaast.KindInterface, lineNum))
+			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, "", m[1], silaast.KindInterface, lineNum))
 			continue
 		}
 		if m := rsTypeDeclRe.FindStringSubmatch(raw); len(m) > 1 && !seen[m[1]] {
 			seen[m[1]] = true
-			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, m[1], silaast.KindType, lineNum))
+			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, "", m[1], silaast.KindType, lineNum))
 		}
 	}
 	return syms
 }
 
 func extractRubyFileSymbols(relPath, pkgPath, pkgName string, content []byte) []silaast.SymbolInfo {
+	type rbScope struct {
+		indent int
+		name   string
+	}
+	indentWidth := func(ws string) int {
+		n := 0
+		for _, r := range ws {
+			if r == '\t' {
+				n += 2
+			} else {
+				n++
+			}
+		}
+		return n
+	}
+
 	lines := strings.Split(string(content), "\n")
 	seen := map[string]bool{}
+	var scopes []rbScope
 	var syms []silaast.SymbolInfo
+
 	for idx, raw := range lines {
 		lineNum := idx + 1
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if m := rbTypeDeclRe.FindStringSubmatch(raw); len(m) > 1 && !seen[m[1]] {
-			seen[m[1]] = true
-			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, m[1], silaast.KindType, lineNum))
+		if m := rbEndLineRe.FindStringSubmatch(raw); len(m) > 1 {
+			ind := indentWidth(m[1])
+			for len(scopes) > 0 && scopes[len(scopes)-1].indent >= ind {
+				scopes = scopes[:len(scopes)-1]
+			}
 			continue
 		}
-		if m := rbFuncDeclRe.FindStringSubmatch(raw); len(m) > 1 && !seen[m[1]] {
-			seen[m[1]] = true
-			syms = append(syms, makeNonGoSymbol(relPath, pkgPath, pkgName, m[1], silaast.KindFunc, lineNum))
+		if m := rbTypeDeclRe.FindStringSubmatch(raw); len(m) > 2 {
+			ind := indentWidth(m[1])
+			for len(scopes) > 0 && scopes[len(scopes)-1].indent >= ind {
+				scopes = scopes[:len(scopes)-1]
+			}
+			name := m[2]
+			qualified := name
+			if len(scopes) > 0 && !strings.Contains(name, "::") {
+				qualified = scopes[len(scopes)-1].name + "::" + name
+			}
+			sym := makeNonGoSymbol(relPath, pkgPath, pkgName, "", qualified, silaast.KindType, lineNum)
+			if !seen[sym.CanonicalID] {
+				seen[sym.CanonicalID] = true
+				syms = append(syms, sym)
+			}
+			scopes = append(scopes, rbScope{indent: ind, name: qualified})
+			continue
+		}
+		if m := rbFuncDeclRe.FindStringSubmatch(raw); len(m) > 3 {
+			ind := indentWidth(m[1])
+			for len(scopes) > 0 && scopes[len(scopes)-1].indent >= ind {
+				scopes = scopes[:len(scopes)-1]
+			}
+			isSingleton := m[2] != ""
+			name := m[3]
+			owner := ""
+			if len(scopes) > 0 {
+				owner = scopes[len(scopes)-1].name
+			}
+			receiver := owner
+			kind := silaast.KindFunc
+			if owner != "" {
+				kind = silaast.KindMethod
+			}
+			if isSingleton {
+				if receiver != "" {
+					receiver += ".self"
+				} else {
+					receiver = "self"
+				}
+				kind = silaast.KindMethod
+			}
+			sym := makeNonGoSymbol(relPath, pkgPath, pkgName, receiver, name, kind, lineNum)
+			if !seen[sym.CanonicalID] {
+				seen[sym.CanonicalID] = true
+				syms = append(syms, sym)
+			}
 		}
 	}
 	return syms
@@ -462,6 +641,20 @@ func ResolveNonGoImportEdges(files []*NonGoParsedFile) []NonGoImportEdge {
 				Line:       imp.Line,
 			})
 			targetSyms := symByFile[target]
+			if imp.DefaultImport {
+				if defName := byPath[target].DefaultExport; defName != "" {
+					if symID, ok := targetSyms[defName]; ok {
+						edges = append(edges, NonGoImportEdge{
+							Source:     "file:" + f.RelPath,
+							Target:     symID,
+							Relation:   "imports",
+							Inferred:   true,
+							SourceFile: f.RelPath,
+							Line:       imp.Line,
+						})
+					}
+				}
+			}
 			for _, name := range imp.Names {
 				if symID, ok := targetSyms[name]; ok {
 					edges = append(edges, NonGoImportEdge{
