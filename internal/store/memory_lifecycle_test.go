@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -568,5 +569,126 @@ func TestLifecycleForeignKeysNotRequired(t *testing.T) {
 	}
 	if _, err := st.DB.Exec(`SELECT COUNT(*) FROM memory_lifecycle`); err != nil {
 		t.Fatalf("lifecycle table unreadable: %v", err)
+	}
+}
+
+func TestLifecycleHashChainImmuneToClockSkewAndSubsecondFormatting(t *testing.T) {
+	st := openMemoryStore(t)
+	rec := seedLifecycleMemory(t, st, "proj", "Clock skew", "Clock skew summary")
+	ctx := context.Background()
+
+	// Whole-second RFC3339Nano ("...20Z") previously sorted lexicographically
+	// after a later fractional timestamp in the same second ("...20.123456789Z").
+	wholeSec := time.Date(2026, 11, 4, 10, 0, 20, 0, time.UTC)
+	fracSec := time.Date(2026, 11, 4, 10, 0, 20, 123456789, time.UTC)
+	later := time.Date(2026, 11, 4, 10, 0, 21, 0, time.UTC)
+	pastSkew := time.Date(2026, 11, 4, 9, 59, 0, 0, time.UTC)
+
+	if _, err := st.archiveMemoryAt(ctx, "proj", rec.ID, ArchiveAuthorityAgentVerified, ArchiveReasonWrong, "", "agent", "", wholeSec); err != nil {
+		t.Fatalf("archive at whole second: %v", err)
+	}
+	if _, err := st.RestoreMemory(ctx, "proj", rec.ID, "user", ArchiveAuthorityUserRequest, fracSec); err != nil {
+		t.Fatalf("restore at fractional second: %v", err)
+	}
+	if history, err := st.VerifyMemoryHistory(ctx, "proj", rec.ID); err != nil || !history.Verified || len(history.Events) != 2 {
+		t.Fatalf("verify after subsecond restore: history=%+v err=%v", history, err)
+	}
+
+	// Archive at later time, then restore with an earlier caller clock (skew).
+	if _, err := st.archiveMemoryAt(ctx, "proj", rec.ID, ArchiveAuthorityUserRequest, ArchiveReasonOutdated, "", "user", "", later); err != nil {
+		t.Fatalf("re-archive: %v", err)
+	}
+	if _, err := st.RestoreMemory(ctx, "proj", rec.ID, "user", ArchiveAuthorityUserRequest, pastSkew); err != nil {
+		t.Fatalf("restore with past clock: %v", err)
+	}
+	history, err := st.VerifyMemoryHistory(ctx, "proj", rec.ID)
+	if err != nil || !history.Verified || len(history.Events) != 4 {
+		t.Fatalf("verify after skewed restore: history=%+v err=%v", history, err)
+	}
+	diags, err := st.MemoryDiagnostics()
+	if err != nil || diags.BrokenLifecycleChains != 0 {
+		t.Fatalf("diagnostics broken chains = %d err=%v", diags.BrokenLifecycleChains, err)
+	}
+
+	// Re-archive as sensitive with an earlier timestamp than the prior user_request
+	// archive; latestArchiveEventTx must enforce the latest appended archive's authority.
+	if _, err := st.archiveMemoryAt(ctx, "proj", rec.ID, ArchiveAuthoritySensitive, ArchiveReasonSensitive, "secret", "agent", "", pastSkew); err != nil {
+		t.Fatalf("sensitive re-archive with past clock: %v", err)
+	}
+	if _, err := st.RestoreMemory(ctx, "proj", rec.ID, "agent", ArchiveAuthorityAgentVerified, later); MemoryCode(err) != MemoryCodeSensitiveRestore {
+		t.Fatalf("expected sensitive restore refusal, got code=%q err=%v", MemoryCode(err), err)
+	}
+	if history, err := st.VerifyMemoryHistory(ctx, "proj", rec.ID); err != nil || !history.Verified || len(history.Events) != 5 {
+		t.Fatalf("verify final chain: history=%+v err=%v", history, err)
+	}
+}
+
+func TestSupersedeCycleMultiEdge(t *testing.T) {
+	st := openMemoryStore(t)
+	ctx := context.Background()
+	oldRec := seedLifecycleMemory(t, st, "proj", "Multi old", "Multi old summary")
+	dummyRec := seedLifecycleMemory(t, st, "proj", "Multi dummy", "Multi dummy summary")
+	midRec := seedLifecycleMemory(t, st, "proj", "Multi mid", "Multi mid summary")
+	newRec := seedSupersedingMemory(t, st, "proj", "Multi new", "Multi new summary", oldRec.ID)
+
+	// oldRec has two outgoing supersedes edges: the first leads to a dead end (dummy),
+	// while the second forms a cycle oldRec -> midRec -> newRec -> oldRec.
+	if _, err := st.DB.Exec(`INSERT INTO memory_relations(memory_id, relation_type, target_memory_id, evidence_json)
+		VALUES(?, 'supersedes', ?, '[]'), (?, 'supersedes', ?, '[]'), (?, 'supersedes', ?, '[]')`,
+		oldRec.ID, dummyRec.ID,
+		oldRec.ID, midRec.ID,
+		midRec.ID, newRec.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	_, err := st.SupersedeMemory(ctx, "proj", oldRec.ID, newRec.ID, "agent")
+	if MemoryCode(err) != MemoryCodeRelationCycle {
+		t.Fatalf("multi-edge cycle code = %q, want %q (err=%v)", MemoryCode(err), MemoryCodeRelationCycle, err)
+	}
+}
+
+func TestSupersedeMemoryRechecksNewRecordStateUnderRace(t *testing.T) {
+	st := openMemoryStore(t)
+	ctx := context.Background()
+
+	for i := 0; i < 20; i++ {
+		oldRec := seedLifecycleMemory(t, st, "proj", fmt.Sprintf("Race old %d", i), fmt.Sprintf("Race old summary %d", i))
+		newRec := seedSupersedingMemory(t, st, "proj", fmt.Sprintf("Race new %d", i), fmt.Sprintf("Race new summary %d", i), oldRec.ID)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var archiveErr, supersedeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, archiveErr = st.ArchiveMemory(ctx, "proj", newRec.ID, ArchiveAuthorityUserRequest, ArchiveReasonOutdated, "", "user", "")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, supersedeErr = st.SupersedeMemory(ctx, "proj", oldRec.ID, newRec.ID, "agent")
+		}()
+		close(start)
+		wg.Wait()
+
+		if archiveErr != nil {
+			t.Fatalf("iter %d: ArchiveMemory(new) unexpected error: %v", i, archiveErr)
+		}
+		if supersedeErr == nil {
+			// If both succeeded, SupersedeMemory MUST have committed before ArchiveMemory(new).
+			var supRowID, archRowID int64
+			if err := st.DB.QueryRow(`SELECT rowid FROM memory_lifecycle WHERE memory_id = ? AND action = 'supersede'`, oldRec.ID).Scan(&supRowID); err != nil {
+				t.Fatalf("iter %d: scan supersede rowid: %v", i, err)
+			}
+			if err := st.DB.QueryRow(`SELECT rowid FROM memory_lifecycle WHERE memory_id = ? AND action = 'archive'`, newRec.ID).Scan(&archRowID); err != nil {
+				t.Fatalf("iter %d: scan archive rowid: %v", i, err)
+			}
+			if supRowID > archRowID {
+				t.Fatalf("iter %d: SupersedeMemory committed (rowid %d) AFTER replacement was archived (rowid %d)", i, supRowID, archRowID)
+			}
+		} else if code := MemoryCode(supersedeErr); code != MemoryCodeStateConflict && code != MemoryCodeStateInvalid {
+			t.Fatalf("iter %d: unexpected supersede error code %q: %v", i, code, supersedeErr)
+		}
 	}
 }

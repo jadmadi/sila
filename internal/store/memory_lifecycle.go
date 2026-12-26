@@ -530,6 +530,18 @@ func (s *Store) SupersedeMemory(ctx context.Context, project, oldID, newID, acto
 	}
 	defer tx.Rollback()
 
+	var newState string
+	if err := tx.QueryRowContext(ctx, `SELECT state FROM memory_records WHERE id = ? AND project_id = ?`,
+		newID, oldRec.ProjectID).Scan(&newState); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, memoryErr(MemoryCodeBound, "memory_id", "memory %q not found", newID)
+		}
+		return nil, err
+	}
+	if MemoryState(newState) != MemoryStateCurrent {
+		return nil, memoryErr(MemoryCodeStateConflict, "state", "superseding memory %q changed state while superseding; retry", newID)
+	}
+
 	var relation int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_relations WHERE memory_id = ? AND relation_type = ? AND target_memory_id = ?`,
 		newID, MemoryRelationSupersedes, oldID).Scan(&relation); err != nil {
@@ -575,25 +587,40 @@ func (s *Store) SupersedeMemory(ctx context.Context, project, oldID, newID, acto
 
 func supersedesChainContainsTx(ctx context.Context, tx *sql.Tx, startID, targetID string) error {
 	seen := map[string]bool{}
-	cursor := startID
-	for cursor != "" {
+	queue := []string{startID}
+	for len(queue) > 0 {
+		cursor := queue[0]
+		queue = queue[1:]
 		if cursor == targetID {
 			return memoryErr(MemoryCodeRelationCycle, "relations", "supersedes relation forms a cycle")
 		}
 		if seen[cursor] {
-			return nil
+			continue
 		}
 		seen[cursor] = true
-		var next string
-		err := tx.QueryRowContext(ctx, `SELECT target_memory_id FROM memory_relations WHERE memory_id = ? AND relation_type = ?`,
-			cursor, MemoryRelationSupersedes).Scan(&next)
-		if err == sql.ErrNoRows {
-			return nil
-		}
+		rows, err := tx.QueryContext(ctx, `SELECT target_memory_id FROM memory_relations WHERE memory_id = ? AND relation_type = ?`,
+			cursor, MemoryRelationSupersedes)
 		if err != nil {
 			return err
 		}
-		cursor = next
+		var nextIDs []string
+		for rows.Next() {
+			var next string
+			if err := rows.Scan(&next); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if next != "" && !seen[next] {
+				nextIDs = append(nextIDs, next)
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		queue = append(queue, nextIDs...)
 	}
 	return nil
 }
@@ -640,7 +667,7 @@ func (s *Store) ListArchivedMemoriesAt(project string, now time.Time) ([]Archive
 		LEFT JOIN memory_lifecycle e ON e.event_id = (
 			SELECT event_id FROM memory_lifecycle
 			WHERE memory_id = r.id AND to_state = r.state
-			ORDER BY created_at DESC, event_id DESC LIMIT 1
+			ORDER BY rowid DESC LIMIT 1
 		)
 		WHERE r.state IN ('archived', 'superseded')
 		   OR EXISTS(SELECT 1 FROM memory_relations x WHERE x.target_memory_id = r.id AND x.relation_type = 'supersedes')`
@@ -742,7 +769,7 @@ func (s *Store) MemoryHistoryEvents(ctx context.Context, project, memoryID strin
 	return &MemoryHistory{MemoryID: memoryID, ProjectID: rec.ProjectID, Events: events, Verified: verified, BrokenEventID: broken}, nil
 }
 
-// VerifyMemoryHistory walks the chain in created_at, event_id order and
+// VerifyMemoryHistory walks the chain in append (rowid) order and
 // reports the first broken event with MEMORY_CHAIN_BROKEN.
 func (s *Store) VerifyMemoryHistory(ctx context.Context, project, memoryID string) (*MemoryHistory, error) {
 	history, err := s.MemoryHistoryEvents(ctx, project, memoryID)
@@ -761,7 +788,7 @@ func (s *Store) VerifyMemoryHistory(ctx context.Context, project, memoryID strin
 func (s *Store) lifecycleEvents(ctx context.Context, memoryID string) ([]MemoryLifecycleEvent, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT event_id, memory_id, project_id, action, from_state, to_state,
 		authority, reason, COALESCE(note, ''), actor, created_at, prev_hash, event_hash
-		FROM memory_lifecycle WHERE memory_id = ? ORDER BY created_at ASC, event_id ASC`, memoryID)
+		FROM memory_lifecycle WHERE memory_id = ? ORDER BY rowid ASC`, memoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -795,7 +822,7 @@ func latestArchiveEventTx(ctx context.Context, tx *sql.Tx, memoryID string) (*Me
 	row := tx.QueryRowContext(ctx, `SELECT event_id, memory_id, project_id, action, from_state, to_state,
 		authority, reason, COALESCE(note, ''), actor, created_at, prev_hash, event_hash
 		FROM memory_lifecycle WHERE memory_id = ? AND action = 'archive'
-		ORDER BY created_at DESC, event_id DESC LIMIT 1`, memoryID)
+		ORDER BY rowid DESC LIMIT 1`, memoryID)
 	ev, err := scanLifecycleEvent(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -818,7 +845,7 @@ func scanLifecycleEvent(scanner interface{ Scan(...any) error }) (*MemoryLifecyc
 func insertLifecycleEventTx(ctx context.Context, tx *sql.Tx, memoryID, projectID, action, fromState, toState, authority, reason, note, actor string, now time.Time) (*MemoryLifecycleEvent, error) {
 	var prevHash string
 	err := tx.QueryRowContext(ctx, `SELECT event_hash FROM memory_lifecycle WHERE memory_id = ?
-		ORDER BY created_at DESC, event_id DESC LIMIT 1`, memoryID).Scan(&prevHash)
+		ORDER BY rowid DESC LIMIT 1`, memoryID).Scan(&prevHash)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}

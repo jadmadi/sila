@@ -430,3 +430,128 @@ func TestPopEligibleHandoff_AutoSupersede(t *testing.T) {
 		t.Fatalf("manual handoff should stay pending, got: %s", manual.Status)
 	}
 }
+
+func TestHandoffResolveAndCancelStateGuards(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "guards.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureProject("/tmp/guard-app"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Missing handoff IDs must still return ErrHandoffNotFound.
+	if err := st.ResolveHandoff(ctx, "hoff_missing"); !errors.Is(err, ErrHandoffNotFound) {
+		t.Fatalf("resolve missing = %v, want ErrHandoffNotFound", err)
+	}
+	if err := st.CancelHandoff(ctx, "hoff_missing"); !errors.Is(err, ErrHandoffNotFound) {
+		t.Fatalf("cancel missing = %v, want ErrHandoffNotFound", err)
+	}
+
+	seed := func(id, branch string) {
+		t.Helper()
+		if err := st.InsertHandoff(Handoff{
+			ID:        id,
+			ProjectID: "guard-app",
+			Agent:     "agent",
+			Branch:    branch,
+			Summary:   id,
+			CreatedAt: "2026-08-15T10:00:00Z",
+			Status:    string(HandoffPending),
+		}); err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+	}
+
+	// 1. Resolved handoff cannot be cancelled or re-resolved.
+	seed("hoff_resolved", "b-res")
+	if err := st.ResolveHandoff(ctx, "hoff_resolved"); err != nil {
+		t.Fatalf("resolve pending: %v", err)
+	}
+	if err := st.CancelHandoff(ctx, "hoff_resolved"); !errors.Is(err, ErrHandoffInvalidTransition) {
+		t.Fatalf("cancel resolved = %v, want ErrHandoffInvalidTransition", err)
+	}
+	if err := st.ResolveHandoff(ctx, "hoff_resolved"); !errors.Is(err, ErrHandoffInvalidTransition) {
+		t.Fatalf("re-resolve resolved = %v, want ErrHandoffInvalidTransition", err)
+	}
+	if h, _ := st.GetHandoff(ctx, "hoff_resolved"); h.Status != string(HandoffResolved) {
+		t.Fatalf("status mutated from resolved to %q", h.Status)
+	}
+
+	// 2. Cancelled handoff cannot be resolved or re-cancelled.
+	seed("hoff_cancelled", "b-can")
+	if err := st.CancelHandoff(ctx, "hoff_cancelled"); err != nil {
+		t.Fatalf("cancel pending: %v", err)
+	}
+	if err := st.ResolveHandoff(ctx, "hoff_cancelled"); !errors.Is(err, ErrHandoffInvalidTransition) {
+		t.Fatalf("resolve cancelled = %v, want ErrHandoffInvalidTransition", err)
+	}
+	if err := st.CancelHandoff(ctx, "hoff_cancelled"); !errors.Is(err, ErrHandoffInvalidTransition) {
+		t.Fatalf("re-cancel cancelled = %v, want ErrHandoffInvalidTransition", err)
+	}
+	if h, _ := st.GetHandoff(ctx, "hoff_cancelled"); h.Status != string(HandoffCancelled) {
+		t.Fatalf("status mutated from cancelled to %q", h.Status)
+	}
+
+	// 3. Claimed handoff cannot be cancelled, but can be resolved.
+	seed("hoff_claimed", "b-claim")
+	if _, err := st.ClaimHandoff(ctx, "hoff_claimed", "claude", "sess-1"); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := st.CancelHandoff(ctx, "hoff_claimed"); !errors.Is(err, ErrHandoffInvalidTransition) {
+		t.Fatalf("cancel claimed = %v, want ErrHandoffInvalidTransition", err)
+	}
+	if err := st.ResolveHandoff(ctx, "hoff_claimed"); err != nil {
+		t.Fatalf("resolve claimed: %v", err)
+	}
+	if h, _ := st.GetHandoff(ctx, "hoff_claimed"); h.Status != string(HandoffResolved) {
+		t.Fatalf("claimed->resolved status = %q", h.Status)
+	}
+
+	// 4. Superseded handoff cannot be resolved or cancelled.
+	seed("hoff_old", "b-sup")
+	seed("hoff_new", "b-sup")
+	if err := st.ResolveHandoff(ctx, "hoff_old"); !errors.Is(err, ErrHandoffInvalidTransition) {
+		t.Fatalf("resolve superseded = %v, want ErrHandoffInvalidTransition", err)
+	}
+	if err := st.CancelHandoff(ctx, "hoff_old"); !errors.Is(err, ErrHandoffInvalidTransition) {
+		t.Fatalf("cancel superseded = %v, want ErrHandoffInvalidTransition", err)
+	}
+	if h, _ := st.GetHandoff(ctx, "hoff_old"); h.Status != string(HandoffSuperseded) {
+		t.Fatalf("superseded status mutated to %q", h.Status)
+	}
+
+	// 5. Concurrent ResolveHandoff vs CancelHandoff: exactly one wins.
+	seed("hoff_race", "b-race")
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var resErr, canErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		resErr = st.ResolveHandoff(ctx, "hoff_race")
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		canErr = st.CancelHandoff(ctx, "hoff_race")
+	}()
+	close(start)
+	wg.Wait()
+
+	switch {
+	case resErr == nil && errors.Is(canErr, ErrHandoffInvalidTransition):
+		if h, _ := st.GetHandoff(ctx, "hoff_race"); h.Status != string(HandoffResolved) {
+			t.Fatalf("resolve won but status = %q", h.Status)
+		}
+	case canErr == nil && errors.Is(resErr, ErrHandoffInvalidTransition):
+		if h, _ := st.GetHandoff(ctx, "hoff_race"); h.Status != string(HandoffCancelled) {
+			t.Fatalf("cancel won but status = %q", h.Status)
+		}
+	default:
+		t.Fatalf("expected exactly one winner and one ErrHandoffInvalidTransition, got resErr=%v canErr=%v", resErr, canErr)
+	}
+}
