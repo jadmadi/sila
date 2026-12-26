@@ -1,0 +1,34 @@
+{
+  "schema_version": "sila/spec-review/v1",
+  "spec_digest": "0574ab620dd8fae8c7691c96b3204581e900e66d6bb8bbb6506b01d18f53e53a",
+  "reviewer": "antigravity-cloud (reconciled files.edit against main b2eb900)",
+  "reviewed_at": "2026-12-26T06:42:00+00:00",
+  "verdict": "ready",
+  "shortcuts": [
+    {
+      "incorrect_implementation": "Issue live requests without permission",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-001"
+      ],
+      "resolution": "Require explicit spend and repository approval. Freeze the exact same target model and version within each quartet. Freeze built candidate and source/target harness versions. Use the same distinct source and target harness pair per case. Record availability of features including timing fixes at that SHA. Execute RunResume for all 120 assignments (30 cases each with A repository, B Markdown, C skills plus hooks, D single-binary Sila with matched instructions) in manifest order with SILA_RESUME_LIVE=1 SILA_RESUME_PHASE=run go test -count=1 -v -timeout 48h -run ^TestResumeDriverLive$ ./internal/eval after verifying all four study-runner tasks and exporting SILA_RESUME_DIR per docs/resume-runbook.md. Repeat with phase score after adjudication. Require exit 0 and named PASS, never SKIP. Give two independent reviewers anonymized diffs and timestamped operations with arm markers removed. Resolve disagreements by documented adjudication before unblinding. Apply ScoreResume once. Report D versus C, D versus B, D versus A and C versus B. Break down history depth and superseded-decision cases without post hoc winner selection. Include protocol digests, per-repo totals, adverse outcomes, uncertainty, setup cost and sanitized failure examples. Exclude prompts, paths, secrets and raw logs. Never substitute a demo for live execution. Halt on leakage, revoke access and preserve redacted incident evidence. Required observation: Report actual proceed, revise or stop even if unfavorable. List costs, misses and interventions. No claim extends to untested models."
+    },
+    {
+      "incorrect_implementation": "Score only complete successes",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Require explicit spend and repository approval. Freeze the exact same target model and version within each quartet. Freeze built candidate and source/target harness versions. Use the same distinct source and target harness pair per case. Record availability of features including timing fixes at that SHA. Execute RunResume for all 120 assignments (30 cases each with A repository, B Markdown, C skills plus hooks, D single-binary Sila with matched instructions) in manifest order with SILA_RESUME_LIVE=1 SILA_RESUME_PHASE=run go test -count=1 -v -timeout 48h -run ^TestResumeDriverLive$ ./internal/eval after verifying all four study-runner tasks and exporting SILA_RESUME_DIR per docs/resume-runbook.md. Repeat with phase score after adjudication. Require exit 0 and named PASS, never SKIP. Give two independent reviewers anonymized diffs and timestamped operations with arm markers removed. Resolve disagreements by documented adjudication before unblinding. Apply ScoreResume once. Report D versus C, D versus B, D versus A and C versus B. Break down history depth and superseded-decision cases without post hoc winner selection. Include protocol digests, per-repo totals, adverse outcomes, uncertainty, setup cost and sanitized failure examples. Exclude prompts, paths, secrets and raw logs. Never substitute a demo for live execution. Halt on leakage, revoke access and preserve redacted incident evidence. Required observation: Do not launch without approval. Mark interrupted comparisons inconclusive, or stop on breach. No replacement task after unblinding."
+    },
+    {
+      "incorrect_implementation": "Unblind before resolving disagreements",
+      "excluded_by_ids": [
+        "T-001",
+        "AC-002"
+      ],
+      "resolution": "Require explicit spend and repository approval. Freeze the exact same target model and version within each quartet. Freeze built candidate and source/target harness versions. Use the same distinct source and target harness pair per case. Record availability of features including timing fixes at that SHA. Execute RunResume for all 120 assignments (30 cases each with A repository, B Markdown, C skills plus hooks, D single-binary Sila with matched instructions) in manifest order with SILA_RESUME_LIVE=1 SILA_RESUME_PHASE=run go test -count=1 -v -timeout 48h -run ^TestResumeDriverLive$ ./internal/eval after verifying all four study-runner tasks and exporting SILA_RESUME_DIR per docs/resume-runbook.md. Repeat with phase score after adjudication. Require exit 0 and named PASS, never SKIP. Give two independent reviewers anonymized diffs and timestamped operations with arm markers removed. Resolve disagreements by documented adjudication before unblinding. Apply ScoreResume once. Report D versus C, D versus B, D versus A and C versus B. Break down history depth and superseded-decision cases without post hoc winner selection. Include protocol digests, per-repo totals, adverse outcomes, uncertainty, setup cost and sanitized failure examples. Exclude prompts, paths, secrets and raw logs. Never substitute a demo for live execution. Halt on leakage, revoke access and preserve redacted incident evidence. Required observation: Do not launch without approval. Mark interrupted comparisons inconclusive, or stop on breach. No replacement task after unblinding."
+    }
+  ],
+  "unresolved_blockers": []
+}

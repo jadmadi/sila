@@ -1,0 +1,339 @@
+{
+  "schema_version": "sila/work-package/v1",
+  "goal_slug": "resume-developer-pilot",
+  "revision": 1,
+  "purpose": "A good benchmark alone cannot establish whether developers keep using Sila.",
+  "constraints": [
+    "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+    "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits.",
+    "Manual evidence only. A local UNMET_CAPABILITY is not success. Attach per-case human review with the exact observation and artifact digest."
+  ],
+  "non_goals": [
+    "No unrelated feature work, data migrations, release changes or remote publication."
+  ],
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Freeze consent, observation and deletion procedures",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites (shipped & archived in goals/GOALS_LOG.md): resume-first-five-minutes resume-trust-next. The target audience regularly switches between two coding agents. No recruitment, telemetry or outreach is authorized by this plan. Check prerequisite implementation evidence against the candidate before dispatch. Read docs/resume-sprint.md, README.md, goals/GOALS_LOG.md.",
+      "why": "A good benchmark alone cannot establish whether developers keep using Sila.",
+      "depends_on": [],
+      "files": {
+        "read": [
+          "README.md"
+        ],
+        "edit": [
+          "docs/resume-pilot-guide.md"
+        ],
+        "create": [],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "README.md",
+          "symbol": "",
+          "excerpt": "## Quickstart",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-001",
+          "chosen": "Prepare an invitation for review only. Recruit only after explicit outreach approval. Screen ten consenting developers using at least two coding agents weekly, excluding maintainers and study authors. Give each an anonymous ID P01..P10. Freeze candidate, task script and clock before sessions. Start after binary installation and record installation failures separately. Ask for prior decision and next action without hints by minute five. Then observe two consecutive real switches across three fresh agents without requiring governance, remote services or a second installation on a disposable approved repo. A demo is insufficient. No screen capture or telemetry. Keep consent separate, allow withdrawal and delete raw notes within 14 days of final follow-up or sooner on request.",
+          "rationale": "A good benchmark alone cannot establish whether developers keep using Sila.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Freeze the input list and decision rule before inspecting results. Record missing inputs separately.",
+          "expected": "Record baseline for AC-001, AC-002",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Prepare an invitation for review only. Recruit only after explicit outreach approval. Screen ten consenting developers using at least two coding agents weekly, excluding maintainers and study authors. Give each an anonymous ID P01..P10. Freeze candidate, task script and clock before sessions. Start after binary installation and record installation failures separately. Ask for prior decision and next action without hints by minute five. Then observe two consecutive real switches across three fresh agents without requiring governance, remote services or a second installation on a disposable approved repo. A demo is insufficient. No screen capture or telemetry. Keep consent separate, allow withdrawal and delete raw notes within 14 days of final follow-up or sooner on request.",
+          "expected": "Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "Review docs/resume-pilot-guide.md against the dated evidence for this task. Run test -s docs/resume-pilot-guide.md before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "Review docs/resume-pilot-guide.md against the dated evidence for this task. Run test -s docs/resume-pilot-guide.md before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "Do not ingest logs. Stop observation, delete affected notes, report missing count without identity.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "## Quickstart",
+        "Prepare an invitation for review only. Recruit only after explicit outreach approval. Screen ten consenting developers using at least two coding agents weekly, excluding maintainers and study authors. Give each an anonymous ID P01..P10. Freeze candidate, task script and clock before sessions. Start after binary installation and record installation failures separately. Ask for prior decision and next action without hints by minute five. Then observe two consecutive real switches across three fresh agents without requiring governance, remote services or a second installation on a disposable approved repo. A demo is insufficient. No screen capture or telemetry. Keep consent separate, allow withdrawal and delete raw notes within 14 days of final follow-up or sooner on request."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits.",
+        "Manual evidence only. A local UNMET_CAPABILITY is not success. Attach per-case human review with the exact observation and artifact digest."
+      ],
+      "examples": [
+        {
+          "input": "Volunteer meets criteria and consents",
+          "output": "Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "No consent, private history offered, or request to withdraw",
+          "output": "Do not ingest logs. Stop observation, delete affected notes, report missing count without identity.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-002"
+      ],
+      "checks": [
+        {
+          "id": "C-001",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-001",
+              "expected": "Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        },
+        {
+          "id": "C-002",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-002",
+              "expected": "Do not ingest logs. Stop observation, delete affected notes, report missing count without identity."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    },
+    {
+      "id": "T-002",
+      "title": "Measure unprompted reuse after seven days",
+      "context": "Run from the jadmadi/sila repository root on a dedicated feature branch. Goal prerequisites (shipped & archived in goals/GOALS_LOG.md): resume-first-five-minutes resume-trust-next. The target audience regularly switches between two coding agents. No recruitment, telemetry or outreach is authorized by this plan. After T-001 verify its result: Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only. Read predecessor outputs: docs/resume-pilot-guide.md. Check prerequisite implementation evidence against the candidate before dispatch. Read docs/resume-sprint.md, README.md, goals/GOALS_LOG.md.",
+      "why": "A good benchmark alone cannot establish whether developers keep using Sila.",
+      "depends_on": [
+        "T-001"
+      ],
+      "files": {
+        "read": [
+          "cmd/sila/connect.go"
+        ],
+        "edit": [
+          "docs/resume-pilot-results.md"
+        ],
+        "create": [],
+        "forbid": [
+          ".git",
+          "vendor",
+          "project.jsonc"
+        ]
+      },
+      "references": [
+        {
+          "path": "cmd/sila/connect.go",
+          "symbol": "runConnectDemo",
+          "excerpt": "func runConnectDemo(dbPath string, jsonOut bool) {",
+          "sha256": ""
+        }
+      ],
+      "decisions": [
+        {
+          "id": "D-002",
+          "chosen": "Use the preceding guide. Record ten starts without coaching. Count first correct explanation by 300s, correct real handoffs without help and voluntary second use within seven days by one approved follow-up. Count a handoff success only if both switches work without a recap. Require at least 8/10 first successes, 7/10 real handoffs and 5/10 voluntary repeats to recommend broader testing. Never count silence as success. Record attrition separately. After the unaided exercise, ask which additional capability participants chose, what triggered discovery and whether any unwanted policy blocked work. Record optional uptake separately from success. Report top three observed friction points, participant counts and reproducible steps. Stop for privacy harm. These are proposed gates for a small convenience sample.",
+          "rationale": "A good benchmark alone cannot establish whether developers keep using Sila.",
+          "rejected": [
+            "Accepting a successful process exit without case evidence"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "S-001",
+          "action": "Freeze the input list and decision rule before inspecting results. Record missing inputs separately.",
+          "expected": "Record baseline for AC-003, AC-004",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-002",
+          "action": "Use the preceding guide. Record ten starts without coaching. Count first correct explanation by 300s, correct real handoffs without help and voluntary second use within seven days by one approved follow-up. Count a handoff success only if both switches work without a recap. Require at least 8/10 first successes, 7/10 real handoffs and 5/10 voluntary repeats to recommend broader testing. Never count silence as success. Record attrition separately. After the unaided exercise, ask which additional capability participants chose, what triggered discovery and whether any unwanted policy blocked work. Record optional uptake separately from success. Report top three observed friction points, participant counts and reproducible steps. Stop for privacy harm. These are proposed gates for a small convenience sample.",
+          "expected": "Pass at the boundary with all denominators and self-report labels. Do not infer market-wide retention.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-003",
+          "action": "Review docs/resume-pilot-results.md against the dated evidence for this task. Run test -s docs/resume-pilot-results.md before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "Pass at the boundary with all denominators and self-report labels. Do not infer market-wide retention.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        },
+        {
+          "id": "S-004",
+          "action": "Review docs/resume-pilot-results.md against the dated evidence for this task. Run test -s docs/resume-pilot-results.md before inspection (exit 0 for presence only, record manual verdict)",
+          "expected": "Exclude from successes. Show missingness and mark incomplete when fewer than ten eligible starts remain.",
+          "on_failure": "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked."
+        }
+      ],
+      "interfaces": [
+        "func runConnectDemo(dbPath string, jsonOut bool) {",
+        "Use the preceding guide. Record ten starts without coaching. Count first correct explanation by 300s, correct real handoffs without help and voluntary second use within seven days by one approved follow-up. Count a handoff success only if both switches work without a recap. Require at least 8/10 first successes, 7/10 real handoffs and 5/10 voluntary repeats to recommend broader testing. Never count silence as success. Record attrition separately. After the unaided exercise, ask which additional capability participants chose, what triggered discovery and whether any unwanted policy blocked work. Record optional uptake separately from success. Report top three observed friction points, participant counts and reproducible steps. Stop for privacy harm. These are proposed gates for a small convenience sample.",
+        "Predecessor contract: Prepare an invitation for review only. Recruit only after explicit outreach approval. Screen ten consenting developers using at least two coding agents weekly, excluding maintainers and study authors. Give each an anonymous ID P01..P10. Freeze candidate, task script and clock before sessions. Start after binary installation and record installation failures separately. Ask for prior decision and next action without hints by minute five. Then observe two consecutive real switches across three fresh agents without requiring governance, remote services or a second installation on a disposable approved repo. A demo is insufficient. No screen capture or telemetry. Keep consent separate, allow withdrawal and delete raw notes within 14 days of final follow-up or sooner on request."
+      ],
+      "constraints": [
+        "Only the listed edit/create paths. No new dependencies, changes to user data or network in automated checks. Use synthetic stores and isolated HOME/XDG for automated runs.",
+        "Keep raw histories, identifiers and secrets out of Git. Record candidate SHA and tool versions. Live sessions require separate owner consent and approved cost limits.",
+        "Manual evidence only. A local UNMET_CAPABILITY is not success. Attach per-case human review with the exact observation and artifact digest."
+      ],
+      "examples": [
+        {
+          "input": "Eight timely explanations, seven real handoffs, five voluntary repeats",
+          "output": "Pass at the boundary with all denominators and self-report labels. Do not infer market-wide retention.",
+          "explanation": "Required behavior"
+        },
+        {
+          "input": "A coached demo, requested repeat, missing reply or withdrawn participant",
+          "output": "Exclude from successes. Show missingness and mark incomplete when fewer than ten eligible starts remain.",
+          "explanation": "Failure boundary"
+        }
+      ],
+      "acceptance_ids": [
+        "AC-003",
+        "AC-004"
+      ],
+      "checks": [
+        {
+          "id": "C-003",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-003",
+              "expected": "Pass at the boundary with all denominators and self-report labels. Do not infer market-wide retention."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        },
+        {
+          "id": "C-004",
+          "executable": "",
+          "args": [],
+          "cwd": ".",
+          "timeout_seconds": 600,
+          "expected_exit_code": 0,
+          "scope": "manual",
+          "assertions": [
+            {
+              "kind": "stdout_exact",
+              "target": "AC-004",
+              "expected": "Exclude from successes. Show missingness and mark incomplete when fewer than ten eligible starts remain."
+            }
+          ],
+          "capability": "manual",
+          "environment": {}
+        }
+      ],
+      "stop_conditions": [
+        "Stop and report the failing case and revision if a prerequisite, authority, file boundary or input is missing. Preserve failures and return blocked.",
+        "Never approve your own work. Return ready_for_review with changed paths, candidate, case results, exits, evidence and blockers to a maintainer other than the implementer for independent implementation review."
+      ],
+      "return_format": "sila/task-result/v1"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-001",
+      "requirement": "Freeze consent, observation and deletion procedures",
+      "given": "Volunteer meets criteria and consents",
+      "action": "Review docs/resume-pilot-guide.md against the dated evidence for this task. Run test -s docs/resume-pilot-guide.md before inspection",
+      "expected": "Store a separate contact key only with consent for follow-up. Store anonymous elapsed seconds, success, hint count, switching direction and failure category only.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-001"
+      ]
+    },
+    {
+      "id": "AC-002",
+      "requirement": "Freeze consent, observation and deletion procedures under adverse conditions",
+      "given": "No consent, private history offered, or request to withdraw",
+      "action": "Review docs/resume-pilot-guide.md against the dated evidence for this task. Run test -s docs/resume-pilot-guide.md before inspection",
+      "expected": "Do not ingest logs. Stop observation, delete affected notes, report missing count without identity.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-002"
+      ]
+    },
+    {
+      "id": "AC-003",
+      "requirement": "Measure unprompted reuse after seven days",
+      "given": "Eight timely explanations, seven real handoffs, five voluntary repeats",
+      "action": "Review docs/resume-pilot-results.md against the dated evidence for this task. Run test -s docs/resume-pilot-results.md before inspection",
+      "expected": "Pass at the boundary with all denominators and self-report labels. Do not infer market-wide retention.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-003"
+      ]
+    },
+    {
+      "id": "AC-004",
+      "requirement": "Measure unprompted reuse after seven days under adverse conditions",
+      "given": "A coached demo, requested repeat, missing reply or withdrawn participant",
+      "action": "Review docs/resume-pilot-results.md against the dated evidence for this task. Run test -s docs/resume-pilot-results.md before inspection",
+      "expected": "Exclude from successes. Show missingness and mark incomplete when fewer than ten eligible starts remain.",
+      "required_scope": "manual",
+      "mandatory": true,
+      "check_ids": [
+        "C-004"
+      ]
+    }
+  ],
+  "dependency_conditions": [],
+  "unresolved_decisions": [],
+  "retired_task_ids": [],
+  "retired_acceptance_ids": []
+}
