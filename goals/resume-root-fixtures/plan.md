@@ -1,7 +1,7 @@
 # Plan: Make lineage tests independent of ancestor checkout markers
 
 ## Execution tasks
-- [ ] **T-001: Establish both repositories before registration** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-001: Establish both repositories before registration** ([task contract](tasks/T-001.md); AC-001, AC-002).
 
 ## Review boundary
 

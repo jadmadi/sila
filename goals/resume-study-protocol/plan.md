@@ -1,8 +1,8 @@
 # Plan: Isolate engine value from Markdown, skills and hooks
 
 ## Execution tasks
-- [ ] **T-001: Freeze eligibility, arms and interruption snapshots** ([task contract](tasks/T-001.md); AC-001, AC-002).
-- [ ] **T-002: Precommit the outcome and stopping rules** ([task contract](tasks/T-002.md); AC-003, AC-004).
+- [x] **T-001: Freeze eligibility, arms and interruption snapshots** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-002: Precommit the outcome and stopping rules** ([task contract](tasks/T-002.md); AC-003, AC-004).
 
 ## Review boundary
 

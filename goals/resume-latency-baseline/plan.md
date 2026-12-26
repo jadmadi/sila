@@ -1,7 +1,7 @@
 # Plan: Measure session start before optimizing it
 
 ## Execution tasks
-- [ ] **T-001: Build a repeatable local start benchmark** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-001: Build a repeatable local start benchmark** ([task contract](tasks/T-001.md); AC-001, AC-002).
 
 ## Review boundary
 

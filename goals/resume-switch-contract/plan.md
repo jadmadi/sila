@@ -1,8 +1,8 @@
 # Plan: Carry the task through two switches without a developer recap
 
 ## Execution tasks
-- [ ] **T-001: Define the smallest useful handoff for participating agents** ([task contract](tasks/T-001.md); AC-001, AC-002).
-- [ ] **T-002: Run isolated CLI and MCP round trips across fresh processes** ([task contract](tasks/T-002.md); AC-003, AC-004).
+- [x] **T-001: Define the smallest useful handoff for participating agents** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-002: Run isolated CLI and MCP round trips across fresh processes** ([task contract](tasks/T-002.md); AC-003, AC-004).
 
 ## Review boundary
 

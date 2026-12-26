@@ -1,8 +1,8 @@
 # Plan: Use the same ready goals in the board and briefing
 
 ## Execution tasks
-- [ ] **T-001: Centralize the ready predicate** ([task contract](tasks/T-001.md); AC-001, AC-002).
-- [ ] **T-002: Derive the compact count from the shared predicate** ([task contract](tasks/T-002.md); AC-003, AC-004).
+- [x] **T-001: Centralize the ready predicate** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-002: Derive the compact count from the shared predicate** ([task contract](tasks/T-002.md); AC-003, AC-004).
 
 ## Review boundary
 

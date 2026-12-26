@@ -1,7 +1,7 @@
 # Plan: Prioritize the shared engineering workflow for 60 days
 
 ## Execution tasks
-- [ ] **T-001: Record the scope decision and exceptions** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-001: Record the scope decision and exceptions** ([task contract](tasks/T-001.md); AC-001, AC-002).
 
 ## Review boundary
 

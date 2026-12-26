@@ -1,7 +1,7 @@
 # Plan: Prove Claude to Codex to OpenCode on real work
 
 ## Execution tasks
-- [ ] **T-001: Observe five complete three-agent journeys with no recap** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-001: Observe five complete three-agent journeys with no recap** ([task contract](tasks/T-001.md); AC-001, AC-002).
 
 ## Review boundary
 

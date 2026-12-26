@@ -1,7 +1,7 @@
 # Plan: Measure the effect of disabling one component at a time
 
 ## Execution tasks
-- [ ] **T-001: Replay controlled omissions and one interaction** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-001: Replay controlled omissions and one interaction** ([task contract](tasks/T-001.md); AC-001, AC-002).
 
 ## Review boundary
 

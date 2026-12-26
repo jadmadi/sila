@@ -1,7 +1,7 @@
 # Plan: Demonstrate a useful handoff in the first five minutes
 
 ## Execution tasks
-- [ ] **T-001: Demonstrate one binary with progressive discovery** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-001: Demonstrate one binary with progressive discovery** ([task contract](tasks/T-001.md); AC-001, AC-002).
 
 ## Review boundary
 

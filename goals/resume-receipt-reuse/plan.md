@@ -1,7 +1,7 @@
 # Plan: Prove safe reuse of identical verification work in shadow mode
 
 ## Execution tasks
-- [ ] **T-001: Compare per-goal decisions against uncached execution** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-001: Compare per-goal decisions against uncached execution** ([task contract](tasks/T-001.md); AC-001, AC-002).
 
 ## Review boundary
 

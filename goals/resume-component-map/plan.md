@@ -1,7 +1,7 @@
 # Plan: Trace how Sila components feed one another
 
 ## Execution tasks
-- [ ] **T-001: Map producers, consumers and missing links** ([task contract](tasks/T-001.md); AC-001, AC-002).
+- [x] **T-001: Map producers, consumers and missing links** ([task contract](tasks/T-001.md); AC-001, AC-002).
 
 ## Review boundary
 
