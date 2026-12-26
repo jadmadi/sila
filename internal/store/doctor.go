@@ -357,7 +357,7 @@ func (s *Store) Doctor(repair bool) (*DoctorReport, error) {
 			rep.addCheck("Knowledge", "Memory Contradictions", StatusWarn,
 				fmt.Sprintf("%d unresolved contradiction(s) between current typed memories.", len(contradictions)),
 				formatActiveContradictionsDetail(contradictions, 5),
-				"Inspect both sides with `sila memory show <id>`, then resolve with a superseding memory or `sila memory archive <id>`.")
+				"Inspect both sides with `sila memory show <id>`, then resolve with a superseding memory or `sila memory archive <id> --authority=user_request --reason=wrong` (choose the appropriate reason).")
 		} else {
 			rep.addCheck("Knowledge", "Memory Contradictions", StatusPass,
 				"No unresolved contradictions among current typed memories.", "", "")

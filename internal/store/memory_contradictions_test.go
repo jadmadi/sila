@@ -27,7 +27,12 @@ func TestMemoryContradictedByProjectionAndRetrieval(t *testing.T) {
 	st := openMemoryStore(t)
 	ctx := context.Background()
 
-	recA := saveContradictionTestMemory(t, st, "proj", "Cache TTL policy A", "Use 5 minute cache TTL for shared index.", nil)
+	envA := testMemoryEnvelope("proj", "Cache TTL policy A", "Use 5 minute cache TTL for shared index.")
+	envA.IdempotencyKey = "contradict-policy-a-key"
+	recA, createdA, err := st.SaveMemoryEnvelope(ctx, "proj", envA, Provenance{})
+	if err != nil || !createdA {
+		t.Fatalf("save A: created=%v err=%v", createdA, err)
+	}
 	recB := saveContradictionTestMemory(t, st, "proj", "Cache TTL policy B", "Use 60 minute cache TTL for shared index.", []MemoryRelation{
 		{Type: MemoryRelationContradicts, TargetMemoryID: recA.ID},
 	})
@@ -52,6 +57,20 @@ func TestMemoryContradictedByProjectionAndRetrieval(t *testing.T) {
 	}
 	if len(loadedB.ContradictedBy) != 0 {
 		t.Fatalf("B.ContradictedBy = %v, want empty", loadedB.ContradictedBy)
+	}
+
+	// Idempotent save replay must also project active contradicted_by IDs.
+	replayEnv := testMemoryEnvelope("proj", "Cache TTL policy A", "Use 5 minute cache TTL for shared index.")
+	replayEnv.IdempotencyKey = "contradict-policy-a-key"
+	replayedA, created, err := st.SaveMemoryEnvelope(ctx, "proj", replayEnv, Provenance{})
+	if err != nil {
+		t.Fatalf("idempotent replay A: %v", err)
+	}
+	if created {
+		t.Fatalf("expected created=false on replay")
+	}
+	if !reflect.DeepEqual(replayedA.ContradictedBy, expectedBy) {
+		t.Fatalf("replayedA.ContradictedBy = %v, want %v", replayedA.ContradictedBy, expectedBy)
 	}
 	rawB, err := json.Marshal(loadedB)
 	if err != nil {

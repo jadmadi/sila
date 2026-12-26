@@ -222,6 +222,9 @@ func (s *Store) SaveMemoryEnvelope(ctx context.Context, projectID string, env *M
 			if err := tx.Commit(); err != nil {
 				return nil, false, err
 			}
+			if err := s.populateContradictedByOne(rec); err != nil {
+				return nil, false, err
+			}
 			return rec, false, nil
 		}
 		return nil, false, memoryErr(MemoryCodeIdempotency, "idempotency_key", "key %q is already bound to a different memory", env.IdempotencyKey)
@@ -323,6 +326,9 @@ func (s *Store) saveFactWithMemoryEnvelope(bridge Fact, env *MemoryEnvelope) (*M
 			return nil, false, err
 		}
 		if err := tx.Commit(); err != nil {
+			return nil, false, err
+		}
+		if err := s.populateContradictedByOne(rec); err != nil {
 			return nil, false, err
 		}
 		return rec, false, nil

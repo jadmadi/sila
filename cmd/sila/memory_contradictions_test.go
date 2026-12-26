@@ -98,15 +98,46 @@ func TestMemoryCLIContradictedByShowAndList(t *testing.T) {
 	if len(listed.Memories) != 2 {
 		t.Fatalf("expected 2 listed memories, got %d", len(listed.Memories))
 	}
+	byID := make(map[string]store.MemoryRecord, len(listed.Memories))
+	for _, m := range listed.Memories {
+		byID[m.ID] = m
+	}
+	if got := byID[recA.ID].ContradictedBy; len(got) != 1 || got[0] != recB.ID {
+		t.Fatalf("list recA.ContradictedBy = %v, want [%s]", got, recB.ID)
+	}
+	if got := byID[recB.ID].ContradictedBy; len(got) != 0 {
+		t.Fatalf("list recB.ContradictedBy = %v, want empty", got)
+	}
 	if listed.Summary.Contradicted != 1 {
 		t.Fatalf("summary.contradicted = %d, want 1", listed.Summary.Contradicted)
 	}
 
-	// 4. Human memory list renders contradicted marker and summary counter.
+	// 4. Human memory list renders contradicted marker on recA's row and exact summary counter.
 	listText := captureStdout(t, func() {
 		runMemory(ui, dbPath, "cli-proj", "", "72h", "", "", "tester", 50, false, false, false, memoryLifecycleOptions{}, []string{"list"})
 	})
-	if !strings.Contains(listText, "[contradicted_by:"+recB.ID+"]") || !strings.Contains(listText, "contradicted=1") {
-		t.Fatalf("list text missing contradiction visibility:\n%s", listText)
+	var recALine, recBLine, summaryLine string
+	for _, line := range strings.Split(listText, "\n") {
+		if strings.Contains(line, " "+recA.ID+" ") {
+			recALine = line
+		}
+		if strings.Contains(line, " "+recB.ID+" ") {
+			recBLine = line
+		}
+		if strings.Contains(line, "grounded=") {
+			summaryLine = line
+		}
+	}
+	if recALine == "" || recBLine == "" {
+		t.Fatalf("missing expected rows in list output (recA=%q recB=%q):\n%s", recALine, recBLine, listText)
+	}
+	if !strings.Contains(recALine, "[contradicted_by:"+recB.ID+"]") {
+		t.Fatalf("recA row missing contradiction marker: %q\nfull output:\n%s", recALine, listText)
+	}
+	if strings.Contains(recBLine, "[contradicted_by:") {
+		t.Fatalf("recB row unexpectedly carried contradiction marker: %q", recBLine)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(summaryLine), " contradicted=1") {
+		t.Fatalf("summary line missing exact contradicted=1 counter: %q", summaryLine)
 	}
 }

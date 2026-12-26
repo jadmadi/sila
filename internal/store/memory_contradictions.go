@@ -124,7 +124,12 @@ func (s *Store) ListActiveMemoryContradictions(projectID string) ([]MemoryContra
 	}
 	defer rows.Close()
 
-	seenPairs := make(map[string]bool)
+	type contradictionPairKey struct {
+		projectID string
+		a         string
+		b         string
+	}
+	seenPairs := make(map[contradictionPairKey]bool)
 	for rows.Next() {
 		var c MemoryContradiction
 		if err := rows.Scan(&c.ProjectID, &c.SourceID, &c.TargetID); err != nil {
@@ -134,7 +139,7 @@ func (s *Store) ListActiveMemoryContradictions(projectID string) ([]MemoryContra
 		if b < a {
 			a, b = b, a
 		}
-		pairKey := c.ProjectID + "\x00" + a + "\x00" + b
+		pairKey := contradictionPairKey{projectID: c.ProjectID, a: a, b: b}
 		if seenPairs[pairKey] {
 			continue
 		}
