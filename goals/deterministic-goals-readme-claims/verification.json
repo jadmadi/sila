@@ -7,7 +7,7 @@
   "spec_hash": "78a7e48b7fccc1c3b906eca5af54a244d9084541f8cfd8d9f25e7ed94ca53d85",
   "subject": {
     "algorithm": "sha256",
-    "hash": "a0f05d8b6aaa44d2ad0555717b9d3f0362650282ce3e11ea3ea0de0a6b0a4aee",
+    "hash": "ab4b8bf78feb77a217fb8d383684b44281da00895b017046a9385eb65fee6352",
     "paths": [
       {
         "path": "go.mod",
@@ -32,7 +32,7 @@
       {
         "path": "internal/goals/goals.go",
         "kind": "file",
-        "hash": "44e84f679bb4d3cd822af633eb034ce8dbcb918ca280b54f38140623ffc02ced"
+        "hash": "42166dca2f1dab3c58da69ac8e9484fbe3cef3bbc853264eba969f873cf0f0f9"
       },
       {
         "path": "internal/goals/readme_claims_test.go",
@@ -45,7 +45,8 @@
     "go_version": "go1.27.5",
     "os": "linux",
     "arch": "amd64",
-    "sila_version": "dev+b7400cd"
+    "sila_version": "v1.2.9-0.20261226053756-766afc480d43"
   },
-  "verified_at": "2026-12-18T13:13:12Z"
+  "previous": "385ca497ac20258f773d4a70a140590987908e93089495098856cc11bc730577",
+  "verified_at": "2026-12-26T05:59:56Z"
 }

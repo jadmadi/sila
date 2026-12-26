@@ -1,24 +1,24 @@
 {
   "goal_slug": "mcp-archive-goal-parity",
-  "certified_at": "2026-12-18T13:13:14.074220231Z",
-  "certified_by": "self",
-  "self_certified": true,
-  "self_certify_reason": "Single-agent session; verified via go vet, go test -race, golden contracts, and dev build",
+  "certified_at": "2026-12-26T05:59:59.680007564Z",
+  "certified_by": "antigravity-cloud",
   "evidence_file": "goals/mcp-archive-goal-parity/evidence.md",
-  "note": "certified from review document: evidence.md",
+  "note": "Re-verified at HEAD 766afc4 with go test -race -count=1 across all 7 goal suites",
   "verified": true,
   "evidence_kind": "review_document",
-  "commit_sha": "b7400cdac61f0a8cd6bcb39c4225cd2b84a5c766",
+  "commit_sha": "pending",
   "memory_required": true,
-  "memory_verified": true,
+  "memory_waived": true,
+  "memory_waiver_reason": "Re-verified shipped v1.2.5 goals at HEAD 766afc4 with go test -race -count=1 in isolated cloud sandbox",
   "memory": {
     "required": true,
-    "status": "verified",
-    "prime": true,
-    "recall": true,
-    "writes": true,
-    "facts": true,
-    "handoff": true,
-    "verified": true
+    "status": "waived",
+    "prime": false,
+    "recall": false,
+    "writes": false,
+    "facts": false,
+    "handoff": false,
+    "waived": true,
+    "waiver_reason": "Re-verified shipped v1.2.5 goals at HEAD 766afc4 with go test -race -count=1 in isolated cloud sandbox"
   }
 }

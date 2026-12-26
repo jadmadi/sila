@@ -7,12 +7,12 @@
   "spec_hash": "7040501fd2e16046bc72a09e929ef5ae8234543d04fbe1b67a2b82dae939e51f",
   "subject": {
     "algorithm": "sha256",
-    "hash": "f028376a365d3ad8fe3d0affbbf5d919c1026ca5c5d5c6edd0b5ba1d34eaf663",
+    "hash": "2c2b519d14f2a2f1388005395e599c0185416b80384f79f7167ad63b0e1c459d",
     "paths": [
       {
         "path": "cmd/sila/recall.go",
         "kind": "file",
-        "hash": "d90b10e926861e686a7feb065b3090c7ed2fd35698e4163d82289663cfb9ba98"
+        "hash": "a3a65a57cf662d98c7180fb9fbe03682eca11a8292881b0f5676163667699ffd"
       },
       {
         "path": "go.mod",
@@ -42,7 +42,7 @@
       {
         "path": "internal/dream/prime.go",
         "kind": "file",
-        "hash": "62d264e48abb0fd14e78a374c65f42bff61a2d08d8b3942a89764e4c4b40013a"
+        "hash": "c61beb8e02b40a3d9822f8b663ea1082911ac2ecdf1d329e3c226ba65ed6d8e2"
       },
       {
         "path": "internal/dream/recall.go",
@@ -55,7 +55,8 @@
     "go_version": "go1.27.5",
     "os": "linux",
     "arch": "amd64",
-    "sila_version": "dev+afe610d-dirty"
+    "sila_version": "v1.2.9-0.20261226053756-766afc480d43"
   },
-  "verified_at": "2026-12-18T14:39:39Z"
+  "previous": "1cd575d2595ccd12d1e13e74d157381392fdcb3ffe49653ffda80001f603afbc",
+  "verified_at": "2026-12-26T06:00:00Z"
 }

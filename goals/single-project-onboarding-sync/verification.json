@@ -7,22 +7,22 @@
   "spec_hash": "3d5166a1b8d6219fc2311794bc1df1515e8cb44455deda529ebb3be8f72086a0",
   "subject": {
     "algorithm": "sha256",
-    "hash": "05f445ce9b077990dbc96b70bea0299dc64d39763a6271f700c18556e25e9582",
+    "hash": "94e92a9ba161f5a581dbae30c2f9641f06a126c79535b3d6fc6ffb8ec991ee46",
     "paths": [
       {
         "path": "cmd/sila/sources.go",
         "kind": "file",
-        "hash": "49f0f7568ccae75bfce125b4c540ca40fa48d8e54e2f6dc4fe30d8d9f16ff705"
+        "hash": "d2303cfe2445fb90aaa06eb0108fd9d754fb5ffd6a49e972fbb16131f4324677"
       },
       {
         "path": "cmd/sila/sync.go",
         "kind": "file",
-        "hash": "541a32450858a62a61b3322a9f01b9601f3965c94034316530844d0c249cfd81"
+        "hash": "0e2d030421929d5fe9db3ddb05a46dd1863fc267147697ce7e76e0ad67cd94b2"
       },
       {
         "path": "docs/reference.md",
         "kind": "file",
-        "hash": "f5ae744c2149e7160d45b3feaa276179b9ff83652d6c6e59a138291aa9be7474"
+        "hash": "994713f6dd44c3d5d99f26d355d84704a728d3712d569f984ade6b19962626de"
       },
       {
         "path": "go.mod",
@@ -47,7 +47,7 @@
       {
         "path": "internal/ingest",
         "kind": "dir",
-        "hash": "e9892ce72cd0e6ea1bf86d7f3ee5e7a314e2ca315d3e561bee1e26f7ea980cbc"
+        "hash": "f88ed57e42f275c3fdcd3c5f2cda48bd27171f2f5bcd01b64d1e40f738cde264"
       }
     ]
   },
@@ -55,7 +55,8 @@
     "go_version": "go1.27.5",
     "os": "linux",
     "arch": "amd64",
-    "sila_version": "dev+083aff4-dirty"
+    "sila_version": "v1.2.9-0.20261226053756-766afc480d43"
   },
-  "verified_at": "2026-12-18T11:42:25Z"
+  "previous": "1accc60bfb241cdefbf6553a3a9f0254bbf80516bb688df94e0325734f6cb884",
+  "verified_at": "2026-12-26T06:00:01Z"
 }

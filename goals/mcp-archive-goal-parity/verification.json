@@ -7,7 +7,7 @@
   "spec_hash": "9a92b710a72ef600a17cde1bd4e8c1776e2b6fb34a6808a91c9bf58a795a66fe",
   "subject": {
     "algorithm": "sha256",
-    "hash": "840ba2f893c3e67330c18cc038b3eaf52075b0d2d0c0894e122b43c764e3be6c",
+    "hash": "09c8f184c6ab17ec8bd7875168f7a44f443651bf919f43bd57a57b281cccb558",
     "paths": [
       {
         "path": "docs/mcp.md",
@@ -37,7 +37,7 @@
       {
         "path": "internal/mcp/handlers_goals.go",
         "kind": "file",
-        "hash": "8faa3d37719246d5f2382232d5fb3f8799d6c505a877f662ef88451b217b0464"
+        "hash": "3ea110d95a93fdd9c3e26b966038c83682c8032c3a187b3267fefaa59bf4f448"
       },
       {
         "path": "internal/mcp/server_test.go",
@@ -60,7 +60,8 @@
     "go_version": "go1.27.5",
     "os": "linux",
     "arch": "amd64",
-    "sila_version": "dev+b7400cd"
+    "sila_version": "v1.2.9-0.20261226053756-766afc480d43"
   },
-  "verified_at": "2026-12-18T13:13:14Z"
+  "previous": "9f4b4b0e4bd15198a6856fb36b999231ef4e906b8a50a1c22bb654d3c433f7a1",
+  "verified_at": "2026-12-26T05:59:59Z"
 }
