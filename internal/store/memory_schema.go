@@ -111,6 +111,7 @@ type MemoryRecord struct {
 	Authority      string             `json:"authority"`
 	Grounded       bool               `json:"grounded"`
 	Superseded     bool               `json:"superseded"`
+	ContradictedBy []string           `json:"contradicted_by,omitempty"`
 	MissingAtWrite bool               `json:"missing_at_write"`
 	Rank           float64            `json:"rank,omitempty"`
 	Envelope       *MemoryEnvelope    `json:"envelope,omitempty"`
@@ -221,6 +222,9 @@ func (s *Store) SaveMemoryEnvelope(ctx context.Context, projectID string, env *M
 			if err := tx.Commit(); err != nil {
 				return nil, false, err
 			}
+			if err := s.populateContradictedByOne(rec); err != nil {
+				return nil, false, err
+			}
 			return rec, false, nil
 		}
 		return nil, false, memoryErr(MemoryCodeIdempotency, "idempotency_key", "key %q is already bound to a different memory", env.IdempotencyKey)
@@ -322,6 +326,9 @@ func (s *Store) saveFactWithMemoryEnvelope(bridge Fact, env *MemoryEnvelope) (*M
 			return nil, false, err
 		}
 		if err := tx.Commit(); err != nil {
+			return nil, false, err
+		}
+		if err := s.populateContradictedByOne(rec); err != nil {
 			return nil, false, err
 		}
 		return rec, false, nil
@@ -634,6 +641,9 @@ func (s *Store) MemoryRecordByID(id string) (*MemoryRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.populateContradictedByOne(rec); err != nil {
+		return nil, err
+	}
 	return rec, nil
 }
 
@@ -701,7 +711,13 @@ func (s *Store) ListMemoryRecords(opts MemoryListOptions) ([]MemoryRecord, error
 		}
 		out = append(out, *rec)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.populateContradictedBy(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // SearchMemoryRecords runs FTS5 over title, summary and assertion statements.
@@ -768,7 +784,13 @@ func (s *Store) searchMemoryRecords(query, projectID string, limit int, includeA
 		}
 		out = append(out, rec)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.populateContradictedBy(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // MemoryStats summarizes a project's typed memory for list --json.
@@ -780,6 +802,7 @@ type MemoryStats struct {
 	AgentSave      int            `json:"agent_save"`
 	UserAttested   int            `json:"user_attested"`
 	Superseded     int            `json:"superseded"`
+	Contradicted   int            `json:"contradicted,omitempty"`
 	MissingAtWrite int            `json:"missing_at_write"`
 }
 
@@ -801,6 +824,9 @@ func ComputeMemoryStats(records []MemoryRecord) MemoryStats {
 		}
 		if rec.Superseded {
 			stats.Superseded++
+		}
+		if len(rec.ContradictedBy) > 0 {
+			stats.Contradicted++
 		}
 		if rec.MissingAtWrite {
 			stats.MissingAtWrite++
@@ -824,6 +850,7 @@ type MemoryDiagnostics struct {
 	OrphanLifecycleEvents int  `json:"orphan_lifecycle_events"`
 	BrokenLifecycleChains int  `json:"broken_lifecycle_chains"`
 	StateIndexMismatches  int  `json:"state_index_mismatches"`
+	ActiveContradictions  int  `json:"active_contradictions,omitempty"`
 }
 
 // RebuildMemoryFTS repopulates memory_fts from stored envelopes. It only

@@ -7,6 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+- Computed `contradicted_by` projection and `sila doctor` contradiction check (`#91`): `MemoryRecordByID`, `ListMemoryRecords`, `SearchMemoryRecords`, `sila memory show/list`, and MCP memory reads now compute reverse `contradicted_by` IDs from active authored `contradicts` relations without hiding either side from retrieval, and `sila doctor` warns when two current typed memories contradict each other (`internal/store/memory_contradictions.go`, `internal/store/memory_schema.go`, `internal/store/doctor.go`, `cmd/sila/memory.go`).
+
 ## [1.2.9] - 2026-12-26
 
 ### Added

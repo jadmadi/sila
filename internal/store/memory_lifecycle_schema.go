@@ -114,6 +114,11 @@ func (s *Store) MemoryDiagnostics() (MemoryDiagnostics, error) {
 			d.BrokenLifecycleChains++
 		}
 	}
+	contradictions, err := s.ListActiveMemoryContradictions("")
+	if err != nil {
+		return d, err
+	}
+	d.ActiveContradictions = len(contradictions)
 	return d, rows.Err()
 }
 
