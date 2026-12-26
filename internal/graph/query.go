@@ -46,7 +46,7 @@ type PathOptions struct {
 
 // codePathRelations are the structural relations a code-only path may follow.
 var codePathRelations = map[string]bool{
-	"calls": true, "contains": true, "tests": true, "implements": true,
+	"calls": true, "contains": true, "imports": true, "tests": true, "implements": true,
 }
 
 // PathResult is one confidence-weighted path.

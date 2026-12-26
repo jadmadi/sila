@@ -3875,22 +3875,26 @@ command are `--version`, `--help`, `--no-color`, and the
 | **`vision`** | `sila vision [compile\|triage\|add-nongoal\|add-milestone\|list] [--toon]` | Strategic North Star, VISION.md compiler & autonomous proposal triage |
 | **`graph`** | `sila graph build [--dry-run] [--force] [--if-stale] [--code-only] \| report \| query <terms> \| slice [<terms>] [--files=...] [--budget=N] \| path <source> <target> [--include-ambiguous] [--code-only] \| affected <target> [--code-only] \| stats \| doctor` | Build, audit, query, and blast-radius the code + memory graph |
 
-`sila graph build` fuses Go symbols, calls, tests, goals, facts, decisions,
-lessons, and docs into `.sila/graph.json`. `sila graph report` prints the
-community audit. Singleton communities merge into their strongest neighbor and
-fully isolated nodes form an "unclustered" group. `sila graph path` accepts only paths whose product confidence
-is at least 0.60 unless `--include-ambiguous` is passed, and refuses ambiguous
-bare names with a candidate list. `sila graph path --code-only` follows only
-calls, containment, tests, and implementation edges. `sila graph slice` returns a bounded neighbourhood for a query and/or
-file seeds, with `--files` and `--budget`. `sila graph affected` walks incoming calls,
-tests, governance, and citation edges. Pass `--code-only` to omit memory records
-and keep code dependencies. Graphs record their source snapshot and head; read
-results report `stale` when the source is newer, and `sila graph build --if-stale`
-skips a build that is already current. A content-addressed cache (`.sila/graph-cache.json`)
-reuses the graph when the Go source digest and store fingerprint match, so a
-warm build skips parsing; touching mtimes or changing non-Go files does not
-invalidate it, while source, deletion, and memory changes do. A one-file source
-edit still rebuilds fully. A code-only build omits memory nodes;
+`sila graph build` fuses code structure (Go AST symbols, calls, and tests plus
+TypeScript, JavaScript, Python, Rust, and Ruby symbols and JS/TS relative
+imports) with goals, facts, decisions, lessons, and docs into `.sila/graph.json`.
+`sila graph report` prints the community audit. Singleton communities merge into
+their strongest neighbor and fully isolated nodes form an "unclustered" group.
+`sila graph path` accepts only paths whose product confidence is at least 0.60
+unless `--include-ambiguous` is passed, and refuses ambiguous bare names with a
+candidate list. `sila graph path --code-only` follows only calls, containment,
+imports, tests, and implementation edges. `sila graph slice` returns a bounded
+neighbourhood for a query and/or file seeds, with `--files` and `--budget`.
+`sila graph affected` walks incoming calls, imports, tests, governance, and
+citation edges. Pass `--code-only` to omit memory records and keep code
+dependencies. Graphs record their source snapshot and head; read results report
+`stale` when a supported source file is newer, and `sila graph build --if-stale`
+skips a build that is already current. A content-addressed cache
+(`.sila/graph-cache.json`) reuses the graph when the source digest and store
+fingerprint match, so a warm build skips parsing; touching mtimes or changing
+non-source files does not invalidate it, while source, deletion, and memory
+changes do. A one-file source edit still rebuilds fully. A code-only build omits
+memory nodes;
 `--force` permits replacing a memory-rich graph with a code-only one. The graph
 cap defaults to 50 MiB and follows `SILA_GRAPH_MAX_BYTES`; MCP builds time out
 after 30 seconds and only accept the server's working directory unless

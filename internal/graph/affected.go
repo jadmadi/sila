@@ -30,7 +30,7 @@ type ImpactedNode struct {
 }
 
 var blastRelations = map[string]bool{
-	"calls": true, "implements": true, "tests": true,
+	"calls": true, "implements": true, "imports": true, "tests": true,
 	"governs": true, "rationale_for": true, "cites": true,
 }
 

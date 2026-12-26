@@ -16,7 +16,7 @@ import (
 	"github.com/jadmadi/sila/internal/testmatrix"
 )
 
-// Build fuses Go code structure, tests, and Sila memory into one graph.
+// Build fuses code structure (Go AST plus TypeScript, JavaScript, Python, Rust, and Ruby symbols), tests, and Sila memory into one graph.
 func Build(ctx context.Context, repoRoot string, st *store.Store, opts BuildOptions) (*Graph, error) {
 	if strings.TrimSpace(repoRoot) == "" {
 		return nil, fmt.Errorf("repository root is required")
@@ -55,14 +55,27 @@ func Build(ctx context.Context, repoRoot string, st *store.Store, opts BuildOpti
 	if err != nil {
 		return nil, fmt.Errorf("scan repository: %w", err)
 	}
+	nonGoFiles, err := symbols.ScanRepositoryNonGoFiles(repoRoot)
+	if err != nil {
+		return nil, fmt.Errorf("scan non-Go repository files: %w", err)
+	}
+
 	var syms []silaast.SymbolInfo
 	for _, pf := range parsed {
 		syms = append(syms, pf.Symbols...)
+	}
+	for _, nf := range nonGoFiles {
+		syms = append(syms, nf.Symbols...)
 	}
 	sort.Slice(syms, func(i, j int) bool { return syms[i].CanonicalID < syms[j].CanonicalID })
 	packages := map[string]bool{}
 	files := map[string]bool{}
 	filePackage := map[string]string{}
+	for _, nf := range nonGoFiles {
+		files[nf.RelPath] = true
+		filePackage[nf.RelPath] = nf.PackagePath
+		packages[nf.PackagePath] = true
+	}
 	for _, sym := range syms {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -98,6 +111,15 @@ func Build(ctx context.Context, repoRoot string, st *store.Store, opts BuildOpti
 
 	if err := buildCalls(ctx, fset, parsed, addEdge); err != nil {
 		return nil, err
+	}
+	for _, edge := range symbols.ResolveNonGoImportEdges(nonGoFiles) {
+		tier := ConfidenceExtracted
+		score := 1.0
+		if edge.Inferred {
+			tier = ConfidenceInferred
+			score = 0.75
+		}
+		addEdge(edge.Source, edge.Target, edge.Relation, tier, score, edge.SourceFile, fmt.Sprintf("%d", edge.Line))
 	}
 	buildTests(repoRoot, addNode, addEdge)
 
@@ -299,10 +321,13 @@ func codeFileSet(repoRoot string) map[string]bool {
 			}
 			return nil
 		}
-		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
-			if rel, err := filepath.Rel(repoRoot, path); err == nil {
-				out[filepath.ToSlash(rel)] = true
-			}
+		rel, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if (strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")) || symbols.IsNonGoSourceFile(relSlash) {
+			out[relSlash] = true
 		}
 		return nil
 	})

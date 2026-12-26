@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jadmadi/sila/internal/symbols"
 )
 
 // GraphPath is the canonical repository-relative graph location.
@@ -31,7 +33,7 @@ type BuildCache struct {
 	GraphSHA string `json:"graph_sha256"`
 }
 
-// BuildDigest hashes repository Go sources and module files.
+// BuildDigest hashes repository source files, module files, and goal specs.
 func BuildDigest(repoRoot string) (string, error) {
 	root, err := filepath.Abs(repoRoot)
 	if err != nil {
@@ -56,7 +58,7 @@ func BuildDigest(repoRoot string) (string, error) {
 		}
 		relSlash := filepath.ToSlash(rel)
 		isGoalSpec := name == "goal.md" && strings.HasPrefix(relSlash, "goals/") && strings.Count(relSlash, "/") == 2
-		if strings.HasSuffix(name, ".go") || name == "go.mod" || name == "go.sum" || isGoalSpec {
+		if strings.HasSuffix(name, ".go") || name == "go.mod" || name == "go.sum" || isGoalSpec || symbols.IsNonGoSourceFile(relSlash) {
 			files = append(files, relSlash)
 		}
 		return nil
@@ -263,7 +265,7 @@ type Freshness struct {
 }
 
 // CheckFreshness compares a graph's source snapshot with the live tree.
-// It is conservative: a graph without metadata or with no Go files is stale.
+// It is conservative: a graph without metadata or with no supported source files is stale.
 func CheckFreshness(g *Graph, repoRoot string) Freshness {
 	f := Freshness{Stale: true}
 	if g == nil {
@@ -313,8 +315,9 @@ func newestSourceMtime(repoRoot string) time.Time {
 		if relErr != nil {
 			return nil
 		}
-		isGoalSpec := d.Name() == "goal.md" && strings.HasPrefix(filepath.ToSlash(rel), "goals/") && strings.Count(filepath.ToSlash(rel), "/") == 2
-		if !strings.HasSuffix(d.Name(), ".go") && !isGoalSpec {
+		relSlash := filepath.ToSlash(rel)
+		isGoalSpec := d.Name() == "goal.md" && strings.HasPrefix(relSlash, "goals/") && strings.Count(relSlash, "/") == 2
+		if !strings.HasSuffix(d.Name(), ".go") && !isGoalSpec && !symbols.IsNonGoSourceFile(relSlash) {
 			return nil
 		}
 		info, statErr := d.Info()
