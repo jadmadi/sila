@@ -9,8 +9,8 @@ import (
 // chainIntactTx reports whether the fact hash chain inside tx is currently
 // intact with zero legacy unhashed blocks, duplicate hashes, broken prev_hash
 // links, or digest mismatches. It is used as a fail-closed guard before
-// re-sealing after an authorized MergeProjects so a merge can never silently
-// erase pre-existing ledger tampering.
+// mutating hashed facts in mergeProjectData so a merge can never silently
+// delete or erase pre-existing ledger tampering.
 func chainIntactTx(tx *sql.Tx) (bool, error) {
 	rows, err := tx.Query(`
 		SELECT id, project_id, claim, kind, session_ref, first_seen,
@@ -61,9 +61,10 @@ func chainIntactTx(tx *sql.Tx) (bool, error) {
 
 // resealFactsAfterMergeTx recomputes fact_hash and prev_hash across blocks
 // affected by an authorized project merge and records durable audit provenance
-// in fact_incidents. Callers MUST verify chainIntactTx(tx) == true before
-// mutating facts so pre-existing tampering is never overwritten.
-func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string) (int, error) {
+// in fact_incidents for both deleted hashed duplicates and re-sealed surviving
+// rows. Callers MUST verify chainIntactTx(tx) == true before mutating facts so
+// pre-existing tampering is never overwritten.
+func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string, deletedHashed []Fact) (int, error) {
 	rows, err := tx.Query(`
 		SELECT id, project_id, claim, kind, session_ref, first_seen,
 		       COALESCE(origin_role, ''), COALESCE(fact_hash, ''), COALESCE(prev_hash, '')
@@ -140,7 +141,7 @@ func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string) (int, error) {
 	}
 	_ = rows.Close()
 
-	if len(updates) == 0 {
+	if len(updates) == 0 && len(deletedHashed) == 0 {
 		return 0, nil
 	}
 
@@ -154,6 +155,21 @@ func resealFactsAfterMergeTx(tx *sql.Tx, dropID, keepID string) (int, error) {
 		return 0, fmt.Errorf("prepare merge reseal incident: %w", err)
 	}
 	defer stmtInc.Close()
+
+	for _, del := range deletedHashed {
+		incID := "merge_del_" + FactID(del.ID, del.FactHash+dropID+keepID+nowNano)
+		details := fmt.Sprintf("deleted duplicate fact during project merge %s -> %s", dropID, keepID)
+		if _, err := stmtInc.Exec(
+			incID, del.ID, "rebaseline_merge", del.FactHash, "",
+			del.PrevHash, "", del.Claim, details, now,
+		); err != nil {
+			return 0, fmt.Errorf("record deleted duplicate merge provenance for %s: %w", del.ID, err)
+		}
+	}
+
+	if len(updates) == 0 {
+		return 0, nil
+	}
 
 	stmtUpd, err := tx.Prepare(`UPDATE facts SET fact_hash = ?, prev_hash = ? WHERE id = ?`)
 	if err != nil {

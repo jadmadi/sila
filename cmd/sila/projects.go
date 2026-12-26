@@ -203,7 +203,11 @@ func runProjectsMerge(ui render.UI, dbPath string, force, dryRun, jsonOut bool, 
 		os.Exit(1)
 	}
 
-	hashed, _ := st.HashedFactCount(drop.ID)
+	hashed, err := st.HashedFactCount(drop.ID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sila projects merge: count hashed facts: %v\n", err)
+		os.Exit(1)
+	}
 	if dryRun {
 		stats, _ := st.ProjectsWithCounts()
 		var dropStat store.ProjectStat
@@ -225,19 +229,29 @@ func runProjectsMerge(ui render.UI, dbPath string, force, dryRun, jsonOut bool, 
 		fmt.Fprintf(os.Stderr, "sila projects merge: %v\n", err)
 		os.Exit(1)
 	}
-	chainIntact := true
-	if hashed > 0 {
-		if audit, aErr := st.VerifyChain(""); aErr == nil && !audit.Intact {
-			chainIntact = false
-		}
-	}
+	audit, auditErr := st.VerifyChain("")
 	if jsonOut {
-		emitJSON(map[string]any{"merged": true, "keep": keep.ID, "drop": drop.ID, "hashed_facts": hashed, "ledger_intact": chainIntact})
+		payload := map[string]any{
+			"merged":         true,
+			"keep":           keep.ID,
+			"drop":           drop.ID,
+			"hashed_facts":   hashed,
+			"ledger_checked": auditErr == nil,
+		}
+		if auditErr != nil {
+			payload["ledger_error"] = auditErr.Error()
+		} else {
+			payload["ledger_intact"] = audit.Intact
+		}
+		emitJSON(payload)
 		return
 	}
 	fmt.Fprintf(os.Stdout, "%s Merged duplicate registration %s into %s (%s)\n", ui.Green("✔"), ui.Bold(drop.ID), ui.Bold(keep.ID), keep.Path)
-	if !chainIntact {
-		printLedgerNote(ui, hashed, "merge", drop.ID, keep.ID)
+	if auditErr != nil {
+		fmt.Fprintf(os.Stderr, "%s Post-merge ledger verification failed: %v (run %s to inspect)\n",
+			ui.Yellow("▲"), auditErr, ui.Bold(withDBFlag("sila facts verify", st.FilePath())))
+	} else if !audit.Intact {
+		printPreExistingLedgerWarning(ui, st.FilePath(), len(audit.Violations))
 	}
 }
 
@@ -279,7 +293,7 @@ func runProjectsRename(ui render.UI, dbPath string, dryRun, jsonOut bool, args [
 		}
 		fmt.Fprintf(os.Stdout, "%s Would rename %s to %s: %d messages and %d claims stay with %s.\n",
 			ui.Yellow("▲"), ui.Bold(old.ID), ui.Bold(args[1]), stat.Messages, stat.Facts, old.Path)
-		printLedgerNote(ui, hashed, "rename", old.ID, args[1])
+		printLedgerNote(ui, st.FilePath(), hashed, old.ID, args[1])
 		return
 	}
 
@@ -293,20 +307,46 @@ func runProjectsRename(ui render.UI, dbPath string, dryRun, jsonOut bool, args [
 		return
 	}
 	fmt.Fprintf(os.Stdout, "%s Renamed %s to %s (%s)\n", ui.Green("✔"), ui.Bold(old.ID), ui.Bold(renamed.Project.ID), renamed.Project.Path)
-	printLedgerNote(ui, renamed.HashedFacts, "rename", old.ID, renamed.Project.ID)
+	printLedgerNote(ui, st.FilePath(), renamed.HashedFacts, old.ID, renamed.Project.ID)
 }
 
-// printLedgerNote explains when moved hashed facts require an explicit operator
-// rebaseline because the fact ledger hash binds project_id.
-func printLedgerNote(ui render.UI, hashed int, verb, oldID, newID string) {
+// withDBFlag appends a shell-quoted --db flag when storePath differs from
+// store.DefaultDBPath() so copy-pasted commands never target the wrong ledger.
+func withDBFlag(cmd, storePath string) string {
+	clean := filepath.Clean(strings.TrimSpace(storePath))
+	if clean == "" || clean == "." {
+		return cmd
+	}
+	def := filepath.Clean(store.DefaultDBPath())
+	if clean == def {
+		return cmd
+	}
+	quoted := "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
+	return cmd + " --db=" + quoted
+}
+
+// printLedgerNote explains the one thing a rename cannot move: the fact ledger
+// hash binds project_id, so moved facts report as ledger mismatches until the
+// operator authorizes a rebaseline. sila never rewrites those hashes itself on
+// rename, because that would erase the difference between a rename and tampering.
+func printLedgerNote(ui render.UI, storePath string, hashed int, oldID, newID string) {
 	if hashed == 0 {
 		return
 	}
 	fmt.Fprintln(os.Stdout)
 	fmt.Fprintf(os.Stdout, "%s %d hashed %s moved with the id; the ledger hash chain binds project_id, so they now report as mismatches in %s.\n",
-		ui.Yellow("▲"), hashed, plural(int64(hashed), "fact"), ui.Bold("sila facts verify"))
-	fmt.Fprintf(os.Stdout, "  To re-seal the ledger after this authorized %s:\n", verb)
-	fmt.Fprintf(os.Stdout, "    %s\n", ui.Bold(fmt.Sprintf("sila facts rebaseline --reason=\"project %s %s → %s\" --yes", verb, oldID, newID)))
+		ui.Yellow("▲"), hashed, plural(int64(hashed), "fact"), ui.Bold(withDBFlag("sila facts verify", storePath)))
+	fmt.Fprintln(os.Stdout, "  To re-seal the ledger after this authorized rename:")
+	rebaselineCmd := fmt.Sprintf("sila facts rebaseline --reason=\"project rename %s → %s\" --yes", oldID, newID)
+	fmt.Fprintf(os.Stdout, "    %s\n", ui.Bold(withDBFlag(rebaselineCmd, storePath)))
+}
+
+// printPreExistingLedgerWarning reports pre-existing global ledger violations
+// detected after a merge without attributing them to the merge or auto-rewriting hashes.
+func printPreExistingLedgerWarning(ui render.UI, storePath string, violations int) {
+	fmt.Fprintln(os.Stdout)
+	fmt.Fprintf(os.Stdout, "%s Pre-existing fact ledger violations remain (%d violation(s)). Inspect them with %s before deciding whether to authorize a new baseline (rebaseline creates a backup, but resets hashes to match current content).\n",
+		ui.Yellow("▲"), violations, ui.Bold(withDBFlag("sila facts verify", storePath)))
 }
 
 // runProjectsPrune removes registrations whose temp-directory path no longer

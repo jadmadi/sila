@@ -808,19 +808,33 @@ func mergeProjectData(tx *sql.Tx, srcID, dstID string) error {
 		}
 	}
 
-	// 2. Facts: Handle potential (dstID, claim) collisions
-	type factEntry struct {
-		id    string
-		claim string
+	// 2. Facts: fail closed before mutating if srcID owns hashed facts and the
+	// global ledger already has integrity violations, so tampering evidence is
+	// never deleted or obscured by a merge.
+	var srcHashed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM facts WHERE project_id = ? AND fact_hash != ''`, srcID).Scan(&srcHashed); err != nil {
+		return fmt.Errorf("count hashed facts for merge %s: %w", srcID, err)
 	}
-	factRows, err := tx.Query(`SELECT id, claim FROM facts WHERE project_id = ?`, srcID)
+	if srcHashed > 0 {
+		intact, err := chainIntactTx(tx)
+		if err != nil {
+			return err
+		}
+		if !intact {
+			return fmt.Errorf("refusing to merge %d hashed fact(s) from %s into %s because the fact ledger has pre-existing integrity violations (in this or another project); run `sila facts verify` to inspect before deciding whether to authorize `sila facts rebaseline`", srcHashed, srcID, dstID)
+		}
+	}
+
+	// Handle potential (dstID, claim) collisions while capturing deleted hashed
+	// duplicates so durable merge provenance is recorded for every removed block.
+	factRows, err := tx.Query(`SELECT id, claim, COALESCE(fact_hash, ''), COALESCE(prev_hash, '') FROM facts WHERE project_id = ?`, srcID)
 	if err != nil {
 		return fmt.Errorf("query facts for merge: %w", err)
 	}
-	var facts []factEntry
+	var facts []Fact
 	for factRows.Next() {
-		var f factEntry
-		if err := factRows.Scan(&f.id, &f.claim); err != nil {
+		var f Fact
+		if err := factRows.Scan(&f.ID, &f.Claim, &f.FactHash, &f.PrevHash); err != nil {
 			factRows.Close()
 			return err
 		}
@@ -831,22 +845,32 @@ func mergeProjectData(tx *sql.Tx, srcID, dstID string) error {
 		return err
 	}
 
+	var deletedHashed []Fact
 	for _, f := range facts {
 		var targetFactID string
-		err := tx.QueryRow(`SELECT id FROM facts WHERE project_id = ? AND claim = ?`, dstID, f.claim).Scan(&targetFactID)
+		err := tx.QueryRow(`SELECT id FROM facts WHERE project_id = ? AND claim = ?`, dstID, f.Claim).Scan(&targetFactID)
 		if err == nil {
-			_, _ = tx.Exec(`DELETE FROM facts_fts WHERE id = ?`, f.id)
-			if _, err := tx.Exec(`DELETE FROM facts WHERE id = ?`, f.id); err != nil {
-				return fmt.Errorf("delete merged fact %s: %w", f.id, err)
+			if f.FactHash != "" {
+				deletedHashed = append(deletedHashed, f)
+			}
+			_, _ = tx.Exec(`DELETE FROM facts_fts WHERE id = ?`, f.ID)
+			if _, err := tx.Exec(`DELETE FROM facts WHERE id = ?`, f.ID); err != nil {
+				return fmt.Errorf("delete merged fact %s: %w", f.ID, err)
 			}
 		} else if err == sql.ErrNoRows {
-			if _, err := tx.Exec(`UPDATE facts SET project_id = ? WHERE id = ?`, dstID, f.id); err != nil {
-				return fmt.Errorf("repoint fact %s: %w", f.id, err)
+			if _, err := tx.Exec(`UPDATE facts SET project_id = ? WHERE id = ?`, dstID, f.ID); err != nil {
+				return fmt.Errorf("repoint fact %s: %w", f.ID, err)
 			}
-			_, _ = tx.Exec(`DELETE FROM facts_fts WHERE id = ?`, f.id)
-			_, _ = tx.Exec(`INSERT INTO facts_fts(id, project_id, claim, repo_files, tools) SELECT id, project_id, claim, repo_files, tools FROM facts WHERE id = ?`, f.id)
+			_, _ = tx.Exec(`DELETE FROM facts_fts WHERE id = ?`, f.ID)
+			_, _ = tx.Exec(`INSERT INTO facts_fts(id, project_id, claim, repo_files, tools) SELECT id, project_id, claim, repo_files, tools FROM facts WHERE id = ?`, f.ID)
 		} else {
 			return err
+		}
+	}
+
+	if srcHashed > 0 {
+		if _, err := resealFactsAfterMergeTx(tx, srcID, dstID, deletedHashed); err != nil {
+			return fmt.Errorf("reseal fact ledger after merge %s into %s: %w", srcID, dstID, err)
 		}
 	}
 
@@ -982,27 +1006,11 @@ func (s *Store) MergeProjects(keepID, dropID string) error {
 	if count != 2 {
 		return fmt.Errorf("both project ids must exist (need %s and %s)", keepID, dropID)
 	}
-	var dropHashed int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM facts WHERE project_id = ? AND fact_hash != ''`, dropID).Scan(&dropHashed); err != nil {
-		return fmt.Errorf("count hashed facts for merge %s: %w", dropID, err)
-	}
-	preMergeIntact := false
-	if dropHashed > 0 {
-		preMergeIntact, err = chainIntactTx(tx)
-		if err != nil {
-			return err
-		}
-	}
 	if err := mergeProjectData(tx, dropID, keepID); err != nil {
 		return fmt.Errorf("merge project %s into %s: %w", dropID, keepID, err)
 	}
 	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, dropID); err != nil {
 		return fmt.Errorf("delete merged project %s: %w", dropID, err)
-	}
-	if preMergeIntact {
-		if _, err := resealFactsAfterMergeTx(tx, dropID, keepID); err != nil {
-			return fmt.Errorf("reseal fact ledger after merge %s into %s: %w", dropID, keepID, err)
-		}
 	}
 	return tx.Commit()
 }
