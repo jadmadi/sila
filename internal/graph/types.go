@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jadmadi/sila/internal/symbols"
 )
 
 // GraphPath is the canonical repository-relative graph location.
@@ -31,7 +33,7 @@ type BuildCache struct {
 	GraphSHA string `json:"graph_sha256"`
 }
 
-// BuildDigest hashes repository Go sources and module files.
+// BuildDigest hashes repository source files, module files, and goal specs.
 func BuildDigest(repoRoot string) (string, error) {
 	root, err := filepath.Abs(repoRoot)
 	if err != nil {
@@ -56,7 +58,7 @@ func BuildDigest(repoRoot string) (string, error) {
 		}
 		relSlash := filepath.ToSlash(rel)
 		isGoalSpec := name == "goal.md" && strings.HasPrefix(relSlash, "goals/") && strings.Count(relSlash, "/") == 2
-		if strings.HasSuffix(name, ".go") || name == "go.mod" || name == "go.sum" || isGoalSpec {
+		if strings.HasSuffix(name, ".go") || name == "go.mod" || name == "go.sum" || isGoalSpec || symbols.IsNonGoTextSourceFile(path, relSlash) {
 			files = append(files, relSlash)
 		}
 		return nil
@@ -230,15 +232,21 @@ type Edge struct {
 	AlsoSeen        []EvidenceRef  `json:"also_seen,omitempty"`
 }
 
+// CurrentIndexVersion marks the graph indexing capability revision.
+// Increment when new source languages or indexing passes are added so
+// pre-upgrade graphs rebuild cleanly under --if-stale.
+const CurrentIndexVersion = 2
+
 // Graph is the canonical, sorted Code + Memory Graph.
 type Graph struct {
-	Version     int    `json:"version"`
-	BuiltAt     string `json:"built_at,omitempty"`
-	SourceMtime string `json:"source_mtime,omitempty"`
-	Head        string `json:"head,omitempty"`
-	RepoRoot    string `json:"repo_root,omitempty"`
-	Nodes       []Node `json:"nodes"`
-	Edges       []Edge `json:"edges"`
+	Version      int    `json:"version"`
+	IndexVersion int    `json:"index_version,omitempty"`
+	BuiltAt      string `json:"built_at,omitempty"`
+	SourceMtime  string `json:"source_mtime,omitempty"`
+	Head         string `json:"head,omitempty"`
+	RepoRoot     string `json:"repo_root,omitempty"`
+	Nodes        []Node `json:"nodes"`
+	Edges        []Edge `json:"edges"`
 }
 
 // Clone returns a shallow copy with independent node and edge slices so an
@@ -263,7 +271,9 @@ type Freshness struct {
 }
 
 // CheckFreshness compares a graph's source snapshot with the live tree.
-// It is conservative: a graph without metadata or with no Go files is stale.
+// It is conservative: a graph without metadata, built before multi-language
+// indexing on a repo containing non-Go sources, or with no supported source
+// files is stale.
 func CheckFreshness(g *Graph, repoRoot string) Freshness {
 	f := Freshness{Stale: true}
 	if g == nil {
@@ -271,6 +281,9 @@ func CheckFreshness(g *Graph, repoRoot string) Freshness {
 	}
 	f.BuiltAt = g.BuiltAt
 	f.GraphHead = g.Head
+	if g.IndexVersion < CurrentIndexVersion && hasNonGoSourceFile(repoRoot) {
+		return f
+	}
 	stamp := g.SourceMtime
 	if stamp == "" {
 		stamp = g.BuiltAt
@@ -296,6 +309,54 @@ func CheckFreshness(g *Graph, repoRoot string) Freshness {
 	return f
 }
 
+// RefreshFreshnessMetadata reconciles SourceMtime and Head on a cache-reused
+// graph when content digests match but mtimes or HEAD moved. Returns true if
+// any metadata field changed.
+func RefreshFreshnessMetadata(g *Graph, repoRoot string) bool {
+	if g == nil {
+		return false
+	}
+	changed := false
+	if newest := newestSourceMtime(repoRoot); !newest.IsZero() {
+		stamp := newest.UTC().Format(time.RFC3339Nano)
+		if g.SourceMtime != stamp {
+			g.SourceMtime = stamp
+			changed = true
+		}
+	}
+	if head := gitHead(repoRoot); head != "" && g.Head != head {
+		g.Head = head
+		changed = true
+	}
+	return changed
+}
+
+func hasNonGoSourceFile(repoRoot string) bool {
+	found := false
+	_ = filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil || found {
+			return nil
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "vendor", "node_modules", "rm":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			return nil
+		}
+		if symbols.IsNonGoTextSourceFile(path, filepath.ToSlash(rel)) {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
 func newestSourceMtime(repoRoot string) time.Time {
 	var newest time.Time
 	_ = filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, err error) error {
@@ -313,8 +374,9 @@ func newestSourceMtime(repoRoot string) time.Time {
 		if relErr != nil {
 			return nil
 		}
-		isGoalSpec := d.Name() == "goal.md" && strings.HasPrefix(filepath.ToSlash(rel), "goals/") && strings.Count(filepath.ToSlash(rel), "/") == 2
-		if !strings.HasSuffix(d.Name(), ".go") && !isGoalSpec {
+		relSlash := filepath.ToSlash(rel)
+		isGoalSpec := d.Name() == "goal.md" && strings.HasPrefix(relSlash, "goals/") && strings.Count(relSlash, "/") == 2
+		if !strings.HasSuffix(d.Name(), ".go") && !isGoalSpec && !symbols.IsNonGoTextSourceFile(path, relSlash) {
 			return nil
 		}
 		info, statErr := d.Info()
@@ -489,7 +551,7 @@ func SaveGraph(path string, g *Graph, opts BuildOptions) error {
 		}
 	}
 	copyGraph := &Graph{
-		Version: g.Version, BuiltAt: g.BuiltAt, SourceMtime: g.SourceMtime,
+		Version: g.Version, IndexVersion: g.IndexVersion, BuiltAt: g.BuiltAt, SourceMtime: g.SourceMtime,
 		Head: g.Head, RepoRoot: g.RepoRoot,
 		Nodes: append([]Node(nil), g.Nodes...), Edges: append([]Edge(nil), g.Edges...),
 	}
@@ -541,7 +603,7 @@ func countMemoryNodes(g *Graph) int {
 // GraphBytes returns the canonical JSON bytes for comparison and tests.
 func GraphBytes(g *Graph) ([]byte, error) {
 	copyGraph := &Graph{
-		Version: g.Version, BuiltAt: g.BuiltAt, SourceMtime: g.SourceMtime,
+		Version: g.Version, IndexVersion: g.IndexVersion, BuiltAt: g.BuiltAt, SourceMtime: g.SourceMtime,
 		Head: g.Head, RepoRoot: g.RepoRoot,
 		Nodes: append([]Node(nil), g.Nodes...), Edges: append([]Edge(nil), g.Edges...),
 	}

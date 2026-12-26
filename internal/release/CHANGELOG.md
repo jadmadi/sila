@@ -8,6 +8,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
+- Multi-language graph indexing (`#92`): `sila graph build`, freshness checks, build digest caching, stats, doctor coverage, and memory linking now index TypeScript, JavaScript, Python, Rust, and Ruby (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rs`, `.rb`) symbols plus JS/TS relative `imports` edges alongside Go (`internal/symbols/multilang.go`, `internal/graph/builder.go`, `internal/graph/types.go`, `internal/graph/analyze.go`, `internal/graph/affected.go`, `internal/graph/query.go`).
 - Bulk handoff lifecycle cleanup: `sila handoff list --all-projects`, `sila handoff resolve --all [--project=] [--branch=] [--stale] [--dry-run]`, and `sila handoff prune [--project=] [--branch=] [--dry-run]`, with expired pending handoffs auto-pruned as `superseded` on each daemon sync tick (`cmd/sila/handoff.go`, `cmd/sila/daemon.go`, `internal/store/handoffs.go`).
 
 ### Fixed

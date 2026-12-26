@@ -18,6 +18,9 @@ sila graph stats
 sila graph doctor
 ```
 
+`sila graph build` indexes Go (full AST, calls, and tests) as well as
+TypeScript, JavaScript, Python, Rust, and Ruby (`.ts`, `.tsx`, `.js`, `.jsx`,
+`.mjs`, `.cjs`, `.py`, `.rs`, `.rb`) symbols and JS/TS relative imports.
 `--force` permits replacing a memory-rich graph with a `--code-only` build. The
 graph size cap defaults to 50 MiB and follows `SILA_GRAPH_MAX_BYTES`.
 

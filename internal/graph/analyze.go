@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jadmadi/sila/internal/symbols"
 )
 
 // AuditReport is the structural and epistemic summary of a graph.
@@ -290,7 +292,7 @@ func ComputeStats(g *Graph, repoRoot, path string) Stats {
 		Path:            path,
 		NodesByKind:     map[string]int{},
 		EdgesByRelation: map[string]int{},
-		RepoFiles:       countRepoGoFiles(repoRoot),
+		RepoFiles:       countRepoSourceFiles(repoRoot),
 	}
 	if g == nil {
 		stats.Missing = true
@@ -355,9 +357,9 @@ func GraphDoctor(g *Graph, repoRoot, path string) DoctorReport {
 		add("orphans", "pass", "no orphan nodes", "")
 	}
 	if stats.RepoFiles > 0 && stats.Files*2 < stats.RepoFiles {
-		add("coverage", "warn", fmt.Sprintf("%d of %d Go files represented", stats.Files, stats.RepoFiles), "sila graph build")
+		add("coverage", "warn", fmt.Sprintf("%d of %d source files represented", stats.Files, stats.RepoFiles), "sila graph build")
 	} else {
-		add("coverage", "pass", fmt.Sprintf("%d of %d Go files represented", stats.Files, stats.RepoFiles), "")
+		add("coverage", "pass", fmt.Sprintf("%d of %d source files represented", stats.Files, stats.RepoFiles), "")
 	}
 	if stats.SizeBytes > MaxGraphBytes() {
 		add("size", "warn", fmt.Sprintf("%d bytes is over the %d-byte cap", stats.SizeBytes, MaxGraphBytes()), "raise SILA_GRAPH_MAX_BYTES or reduce scope")
@@ -374,7 +376,7 @@ func orUnknown(value string) string {
 	return value
 }
 
-func countRepoGoFiles(repoRoot string) int {
+func countRepoSourceFiles(repoRoot string) int {
 	count := 0
 	_ = filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -387,7 +389,12 @@ func countRepoGoFiles(repoRoot string) int {
 			}
 			return nil
 		}
-		if strings.HasSuffix(d.Name(), ".go") {
+		rel, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if strings.HasSuffix(d.Name(), ".go") || symbols.IsNonGoTextSourceFile(path, relSlash) {
 			count++
 		}
 		return nil
