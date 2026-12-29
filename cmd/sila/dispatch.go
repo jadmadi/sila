@@ -203,7 +203,7 @@ func (rf *rootFlags) dispatch(sub string, ui render.UI, fs *flag.FlagSet, global
 			}
 			return
 		}
-		runMCP(*rf.dbPath, *rf.upstreamsFlag, *rf.noUpstreamsFlag, *rf.profileFlag, *rf.mcpTraceFlag)
+		runMCP(*rf.dbPath, *rf.upstreamsFlag, *rf.noUpstreamsFlag, *rf.profileFlag, *rf.mcpTraceFlag, *rf.mcpUIFlag)
 	case "search":
 		runSearchFiltered(ui, *rf.dbPath, effProject, effTool, *rf.role, sinceTime, *rf.omniFlag, *rf.semanticFlag, *rf.twoPassFlag && !*rf.noTwoPassFlag, *rf.windowFlag, *rf.occurrenceFlag, *rf.refsExistOnly, *rf.staleOnly, *rf.factsOnly, *rf.jsonOut, *rf.toonOut, effVerbose, *rf.top, *rf.includeArchivedFlag, *rf.aclScopedFlag, fs.Args())
 	case "prime":

@@ -13,9 +13,10 @@ const manResourceURI = "sila://man"
 
 func (s *Server) handleResourcesList(req JSONRPCRequest) {
 	type resourceEntry struct {
-		URI      string `json:"uri"`
-		Name     string `json:"name"`
-		MimeType string `json:"mimeType"`
+		URI      string         `json:"uri"`
+		Name     string         `json:"name"`
+		MimeType string         `json:"mimeType"`
+		Meta     map[string]any `json:"_meta,omitempty"`
 	}
 	entries := []resourceEntry{{URI: manResourceURI, Name: "Sila manual index", MimeType: "text/markdown"}}
 	for _, page := range man.List() {
@@ -24,6 +25,22 @@ func (s *Server) handleResourcesList(req JSONRPCRequest) {
 			Name:     "sila man " + page.Topic,
 			MimeType: "text/markdown",
 		})
+	}
+	if s.uiAppsEnabled {
+		entries = append(entries,
+			resourceEntry{
+				URI:      uiGoalsResourceURI,
+				Name:     "Sila Command Center",
+				MimeType: uiResourceMIME,
+				Meta:     uiResourceMeta(),
+			},
+			resourceEntry{
+				URI:      uiCardResourceURI,
+				Name:     "Sila Inline Card",
+				MimeType: uiResourceMIME,
+				Meta:     uiResourceMeta(),
+			},
+		)
 	}
 	s.sendResult(req.ID, map[string]any{"resources": entries})
 }
@@ -43,6 +60,19 @@ func (s *Server) handleResourcesRead(req JSONRPCRequest) {
 		uri = decoded
 	}
 	uri = strings.TrimSuffix(uri, "/")
+	if strings.HasPrefix(uri, "ui://") {
+		if !s.uiAppsEnabled {
+			s.sendError(req.ID, -32602, "UI apps disabled", uri)
+			return
+		}
+		html, err := readUIResourceHTML(uri)
+		if err != nil {
+			s.sendError(req.ID, -32602, "unknown UI resource", uri)
+			return
+		}
+		s.sendResult(req.ID, uiResourceContents(uri, html))
+		return
+	}
 	if uri == manResourceURI {
 		var builder strings.Builder
 		builder.WriteString("# Sila manual index\n\n")

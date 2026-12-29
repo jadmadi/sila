@@ -196,6 +196,7 @@ type rootFlags struct {
 	profileFlag            *string
 	mcpSchemaFlag          *bool
 	mcpTraceFlag           *bool
+	mcpUIFlag              *bool
 	preCommitFlag          *bool
 	skipArchFlag           *bool
 	budgetFlag             *string
@@ -571,6 +572,7 @@ func newRootFlags(fs *flag.FlagSet, sub string) *rootFlags {
 	rf.networkFlag = fs.Bool("network", false, "gate ready: allow the pkg.go.dev index lookup")
 	rf.allProfilesFlag = fs.Bool("all-profiles", false, "doctor: audit the full MCP catalog instead of the active profile")
 	rf.mcpTraceFlag = fs.Bool("trace-args", false, "append metadata-only MCP argument traces to the local trace file (mcp)")
+	rf.mcpUIFlag = fs.Bool("ui", false, "enable embedded SEP-1865 MCP Apps UI resources and tools (mcp)")
 	rf.preCommitFlag = fs.Bool("pre-commit", false, "run fast pre-commit checks (<3s changed-package tests, formatting, secrets) (gate)")
 	fs.BoolVar(rf.preCommitFlag, "quick", false, "alias for --pre-commit (gate)")
 	fs.BoolVar(rf.preCommitFlag, "fast", false, "alias for --pre-commit (gate)")

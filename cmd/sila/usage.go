@@ -922,6 +922,7 @@ func subcommandUsageCore(sub string, ui render.UI) bool {
 		line("--profile=continuity|graph|full", "Tool exposure profile (default continuity; graph adds the three graph tools)")
 		line("--upstreams", "Enable configured upstream MCP servers (disabled by default)")
 		line("--no-upstreams", "Explicitly disable upstream MCP servers")
+		line("--ui", "Enable embedded SEP-1865 MCP Apps UI resources and tools (or SILA_MCP_UI=1)")
 	case "intro":
 		fmt.Fprintln(o, ui.Cyan(ui.Bold("sila intro"))+"  -  agent onboarding guide and AGENTS.md block generator")
 		fmt.Fprintln(o)

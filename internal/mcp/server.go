@@ -48,10 +48,12 @@ type JSONRPCError struct {
 
 // Tool describes an MCP tool definition.
 type Tool struct {
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	Category    string      `json:"category,omitempty"`
-	InputSchema InputSchema `json:"inputSchema"`
+	Name        string         `json:"name"`
+	Title       string         `json:"title,omitempty"`
+	Description string         `json:"description"`
+	Category    string         `json:"category,omitempty"`
+	InputSchema InputSchema    `json:"inputSchema"`
+	Meta        map[string]any `json:"_meta,omitempty"`
 }
 
 // Tool categories let clients filter the published surface without a
@@ -101,6 +103,19 @@ type Server struct {
 	sessionSource        string
 	agent                string
 	clientName           string
+	uiAppsEnabled        bool
+	portfolioMu          sync.Mutex
+	portfolioCache       *uiPortfolioCache
+}
+
+// SetUIApps enables or disables embedded SEP-1865 MCP Apps UI resources and tools.
+func (s *Server) SetUIApps(enabled bool) {
+	s.uiAppsEnabled = enabled
+}
+
+// UIAppsEnabled reports whether embedded MCP Apps UI resources and tools are enabled.
+func (s *Server) UIAppsEnabled() bool {
+	return s.uiAppsEnabled
 }
 
 // SetProfile sets the tool exposure profile (ProfileContinuity or ProfileFull).
@@ -251,6 +266,9 @@ func (s *Server) handleRequest(req JSONRPCRequest) {
 			tools = append(tools, s.upstreamMgr.ListTools()...)
 		}
 		tools = FilterToolsByProfile(tools, s.profile)
+		if s.uiAppsEnabled {
+			tools = append(tools, s.uiToolDefinitions()...)
+		}
 		s.sendResult(req.ID, map[string]any{
 			"tools": tools,
 		})
@@ -537,6 +555,15 @@ func (s *Server) handleToolCall(req JSONRPCRequest) {
 		s.currentSentryWarning = ""
 		s.mu.Unlock()
 	}()
+
+	if isUIToolName(params.Name) {
+		if !s.uiAppsEnabled {
+			s.sendError(req.ID, -32602, "UI apps disabled", fmt.Sprintf("tool %q requires --ui or SILA_MCP_UI=1", params.Name))
+			return
+		}
+		s.handleUIToolCall(req, params.Name, params.Arguments)
+		return
+	}
 
 	if s.handleGoalsTool(req, params.Name, params.Arguments) {
 		return
