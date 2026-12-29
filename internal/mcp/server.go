@@ -104,6 +104,9 @@ type Server struct {
 	agent                string
 	clientName           string
 	uiAppsEnabled        bool
+	clientSupportsUI     bool
+	uiBind               *uiBindStore
+	uiJobs               *uiJobManager
 	portfolioMu          sync.Mutex
 	portfolioCache       *uiPortfolioCache
 	uiCloudClientFn      func(scope, project string) any
@@ -118,6 +121,19 @@ func (s *Server) SetUIApps(enabled bool) {
 // UIAppsEnabled reports whether embedded MCP Apps UI resources and tools are enabled.
 func (s *Server) UIAppsEnabled() bool {
 	return s.uiAppsEnabled
+}
+
+// uiAppsActive reports whether MCP Apps UI resources and tools should be exposed
+// to the current client (explicitly enabled via --ui or advertised via
+// capabilities.extensions["io.modelcontextprotocol/ui"]).
+func (s *Server) uiAppsActive() bool {
+	return s.uiAppsEnabled || s.clientSupportsUI
+}
+
+// ClientSupportsUI reports whether the connected client advertised the
+// io.modelcontextprotocol/ui extension during initialize.
+func (s *Server) ClientSupportsUI() bool {
+	return s.clientSupportsUI
 }
 
 // SetProfile sets the tool exposure profile (ProfileContinuity or ProfileFull).
@@ -211,9 +227,18 @@ func (s *Server) handleRequest(req JSONRPCRequest) {
 			ClientInfo struct {
 				Name string `json:"name"`
 			} `json:"clientInfo"`
+			Capabilities struct {
+				Extensions   map[string]any `json:"extensions"`
+				Experimental map[string]any `json:"experimental"`
+			} `json:"capabilities"`
 		}
 		_ = json.Unmarshal(req.Params, &initParams)
 		s.clientName = initParams.ClientInfo.Name
+		if _, ok := initParams.Capabilities.Extensions["io.modelcontextprotocol/ui"]; ok {
+			s.clientSupportsUI = true
+		} else if _, ok := initParams.Capabilities.Experimental["io.modelcontextprotocol/ui"]; ok {
+			s.clientSupportsUI = true
+		}
 		s.agent = ResolveAgent(os.Getenv("SILA_AGENT"), configuredAgentIdentity(), s.clientName)
 		agentLabel := s.agent
 		if agentLabel == "" {
@@ -240,6 +265,7 @@ func (s *Server) handleRequest(req JSONRPCRequest) {
 						"session_id":            s.sessionID,
 						"session_source":        s.sessionSource,
 						"agent":                 agentLabel,
+						"ui_capable":            s.clientSupportsUI,
 					},
 				},
 			},
@@ -268,7 +294,7 @@ func (s *Server) handleRequest(req JSONRPCRequest) {
 			tools = append(tools, s.upstreamMgr.ListTools()...)
 		}
 		tools = FilterToolsByProfile(tools, s.profile)
-		if s.uiAppsEnabled {
+		if s.uiAppsActive() {
 			tools = append(tools, s.uiToolDefinitions()...)
 		}
 		s.sendResult(req.ID, map[string]any{
@@ -559,7 +585,7 @@ func (s *Server) handleToolCall(req JSONRPCRequest) {
 	}()
 
 	if isUIToolName(params.Name) {
-		if !s.uiAppsEnabled {
+		if !s.uiAppsActive() {
 			s.sendError(req.ID, -32602, "UI apps disabled", fmt.Sprintf("tool %q requires --ui or SILA_MCP_UI=1", params.Name))
 			return
 		}

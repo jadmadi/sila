@@ -115,6 +115,9 @@ func isUIToolName(name string) bool {
 	switch name {
 	case "open_goals_board",
 		"open_sila_file",
+		"ui_wait_bind",
+		"ui_start_gate_job",
+		"ui_gate_job_status",
 		"load_project_goals",
 		"get_goal_detail",
 		"toggle_goal_task",
@@ -171,12 +174,15 @@ func (s *Server) uiToolDefinitions() []Tool {
 				Properties: map[string]PropertySchema{
 					"project_dir": {Type: "string", Description: "Optional repository directory containing goals/"},
 					"initial_tab": {Type: "string", Description: "Optional initial tab: goals, handoffs, memory, gates"},
+					"bind_token":  {Type: "string", Description: "Optional single-use token from a Bind to Workspace request"},
+					"bind_error":  {Type: "string", Description: "Optional reason rejecting bind_token when no active workspace exists"},
 				},
 			},
 			Meta: map[string]any{
 				"ui": map[string]any{
 					"resourceUri": uiGoalsResourceURI,
 				},
+				"ui/resourceUri": uiGoalsResourceURI,
 				"com.google.antigravity/ui": map[string]any{
 					"entrypoints": []map[string]any{
 						{"type": "aux_pane", "title": "Sila", "tabKey": "resourceUri", "hideFloatingComposer": true},
@@ -200,6 +206,7 @@ func (s *Server) uiToolDefinitions() []Tool {
 				"ui": map[string]any{
 					"resourceUri": uiFileResourceURI,
 				},
+				"ui/resourceUri": uiFileResourceURI,
 				"com.google.antigravity/ui": map[string]any{
 					"entrypoints": []map[string]any{
 						{"type": "file", "title": "Sila Pack Viewer", "extensions": []string{".sila", ".silagraph"}},
@@ -294,6 +301,8 @@ func (s *Server) uiToolDefinitions() []Tool {
 	tools = append(tools, s.uiGovernanceToolDefinitions()...)
 	tools = append(tools, s.uiFleetToolDefinitions()...)
 	tools = append(tools, s.uiEcosystemToolDefinitions()...)
+	tools = append(tools, s.uiBindToolDefinitions()...)
+	tools = append(tools, s.uiJobToolDefinitions()...)
 	return tools
 }
 
@@ -390,6 +399,12 @@ func (s *Server) handleUIToolCall(req JSONRPCRequest, name string, rawArgs json.
 		s.handleOpenOrLoadGoalsBoard(req, rawArgs)
 	case "open_sila_file":
 		s.handleOpenSilaFileUI(req, rawArgs)
+	case "ui_wait_bind":
+		s.handleUIWaitBind(req, rawArgs)
+	case "ui_start_gate_job":
+		s.handleUIStartGateJob(req, rawArgs)
+	case "ui_gate_job_status":
+		s.handleUIGateJobStatus(req, rawArgs)
 	case "get_goal_detail":
 		s.handleGetGoalDetailUI(req, rawArgs)
 	case "toggle_goal_task":
@@ -586,21 +601,6 @@ func (s *Server) buildUIBoardPayload(projectDir, initialTab string) (*uiBoardPay
 	summary := fmt.Sprintf("Loaded %s: %d goals (%d ready, %d claimed, %d blocked, %d/%d tasks).",
 		board.Project, board.Total, board.ReadyCount, board.ClaimedCount, board.BlockedCount, board.CompletedTasks, board.TotalTasks)
 	return payload, summary
-}
-
-func (s *Server) handleOpenOrLoadGoalsBoard(req JSONRPCRequest, rawArgs json.RawMessage) {
-	var args struct {
-		ProjectDir string `json:"project_dir"`
-		InitialTab string `json:"initial_tab"`
-	}
-	if len(rawArgs) > 0 {
-		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			s.sendError(req.ID, -32602, "Invalid params", err.Error())
-			return
-		}
-	}
-	payload, summary := s.buildUIBoardPayload(args.ProjectDir, args.InitialTab)
-	s.sendUIToolResult(req.ID, payload, summary)
 }
 
 func (s *Server) loadUIGoalDetail(dir, slug string) (*uiGoalItem, error) {

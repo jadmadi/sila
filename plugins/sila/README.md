@@ -4,9 +4,14 @@
 
 Cross-Harness Continuity Engine for [Sila](https://github.com/jadmadi/sila) inside Google Antigravity, powered natively by `sila mcp --ui` (`sila_core`).
 
-## Prerequisite
+## Zero-install bootstrap
 
-Install the `sila` CLI binary on your machine:
+The plugin bundles `scripts/launch.mjs` running on Antigravity's built-in `node`:
+it uses your local `sila` binary on `PATH` when present, or automatically downloads
+the version-matched GitHub Release binary into `${PLUGIN_DATA}/bin` with SHA-256
+verification against `checksums.txt` across macOS, Linux, and Windows.
+
+To also install the `sila` CLI directly in your shell:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jadmadi/sila/main/install.sh | sh
@@ -21,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/jadmadi/sila/main/install.sh | sh
   - Gates tab: Pre-Commit, Scoped (`-race`), Scar Tissue, Report Card, Rule Drift & Skill Bloat, repo-only safe cache clean, Fleet & Upstream MCP toggles, and local SLSA Skills browser with prompt-injection sentry.
 - Custom file viewer & editor (`open_sila_file`, `ui://sila/file.html`): opens `.sila` and `.silagraph` files in a host-themed visual inspector and read/write JSON editor (`com.google.antigravity/resources/write`).
 - Inline chat receipt cards (`ui://sila/card.html`, `scrollable: false`): `show_recall_card`, `show_blast_radius_card`, `show_gate_card`, and `show_handoff_card`.
-- Tuned MCP config (`mcp_config.json`): `${PLUGIN_DATA}` wiring, 300s timeout, and `eager: true` on hot tools (`prime_context`, `recall`, `open_goals_board`, `show_blast_radius_card`).
+- Tuned MCP config (`mcp_config.json`): zero-install `scripts/launch.mjs`, `${PLUGIN_DATA}` wiring, 300s timeout, `eager: true` on 4 hot tools (`prime_context`, `recall`, `open_goals_board`, `show_blast_radius_card`), legacy `_meta["ui/resourceUri"]` compatibility, automatic `io.modelcontextprotocol/ui` capability detection, live `Bind` workspace handshake (`ui_wait_bind`), and cancellable async gate jobs (`ui_start_gate_job` / `ui_gate_job_status`).
 - Smart lifecycle hooks (`hooks.json`): 6 native Antigravity events (`SessionStart`, `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) with `auto_approve` on safe read-only `sila` queries, `force_ask` on destructive shell commands, `PostToolUse` secret redaction and in-band `[Sila Recall]` error nudges via `overwriteResult`, and loop-safe `Stop` continuation guards.
 - Bundled agents (4) with preloaded companion skills: `sila-auditor` (Mystery Auditor with sandboxed `run_command`), `sila-planner`, `sila-archaeologist` (read-only `flash`), and `sila-skill-author`.
 - Bundled skills (7): `/sila`, `/sila-goals`, `/sila-handoff`, `/sila-recall`, `/sila-standup` (`disable-model-invocation: true`), `/sila-blast-radius`, `/sila-doctor` (`disable-model-invocation: true`), plus `skills/sila/references/hook-matrix.md`.

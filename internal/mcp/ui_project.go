@@ -175,6 +175,45 @@ func (s *Server) resolveActiveSessionProjectDir(projects []uiProjectEntry) strin
 	return ""
 }
 
+func (s *Server) handleOpenOrLoadGoalsBoard(req JSONRPCRequest, rawArgs json.RawMessage) {
+	var args struct {
+		ProjectDir string `json:"project_dir"`
+		InitialTab string `json:"initial_tab"`
+		BindToken  string `json:"bind_token"`
+		BindError  string `json:"bind_error"`
+	}
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			s.sendError(req.ID, -32602, "Invalid params", err.Error())
+			return
+		}
+	}
+	token := strings.TrimSpace(args.BindToken)
+	if token != "" && strings.TrimSpace(args.BindError) != "" {
+		if err := s.bindStore().Fail(token, args.BindError); err != nil {
+			s.sendUIToolError(req.ID, map[string]any{"error": err.Error()}, err.Error())
+			return
+		}
+		s.sendUIToolResult(req.ID, map[string]any{
+			"status":     "bind_rejected",
+			"bind_error": strings.TrimSpace(args.BindError),
+		}, fmt.Sprintf("Bind rejected: %s", strings.TrimSpace(args.BindError)))
+		return
+	}
+	payload, summary := s.buildUIBoardPayload(args.ProjectDir, args.InitialTab)
+	if token != "" {
+		boundDir := strings.TrimSpace(args.ProjectDir)
+		if payload.Board != nil && payload.Board.ProjectDir != "" {
+			boundDir = payload.Board.ProjectDir
+		}
+		if err := s.bindStore().Fulfill(token, boundDir); err != nil {
+			s.sendUIToolError(req.ID, map[string]any{"error": err.Error()}, err.Error())
+			return
+		}
+	}
+	s.sendUIToolResult(req.ID, payload, summary)
+}
+
 func (s *Server) handleOpenSilaFileUI(req JSONRPCRequest, rawArgs json.RawMessage) {
 	var args struct {
 		File struct {

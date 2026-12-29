@@ -37,6 +37,7 @@ func (s *Server) uiGraphToolDefinitions() []Tool {
 				"ui": map[string]any{
 					"resourceUri": uiCardResourceURI,
 				},
+				"ui/resourceUri": uiCardResourceURI,
 			},
 		},
 		{

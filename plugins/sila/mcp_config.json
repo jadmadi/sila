@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "core": {
-      "command": "sila",
-      "args": ["mcp", "--ui"],
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/scripts/launch.mjs", "mcp", "--ui"],
       "env": {
         "SILA_PLUGIN_DATA": "${PLUGIN_DATA}"
       },

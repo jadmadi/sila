@@ -26,7 +26,7 @@ func (s *Server) handleResourcesList(req JSONRPCRequest) {
 			MimeType: "text/markdown",
 		})
 	}
-	if s.uiAppsEnabled {
+	if s.uiAppsActive() {
 		entries = append(entries,
 			resourceEntry{
 				URI:      uiGoalsResourceURI,
@@ -67,7 +67,7 @@ func (s *Server) handleResourcesRead(req JSONRPCRequest) {
 	}
 	uri = strings.TrimSuffix(uri, "/")
 	if strings.HasPrefix(uri, "ui://") {
-		if !s.uiAppsEnabled {
+		if !s.uiAppsActive() {
 			s.sendError(req.ID, -32602, "UI apps disabled", uri)
 			return
 		}

@@ -42,6 +42,7 @@ func (s *Server) uiGovernanceToolDefinitions() []Tool {
 				"ui": map[string]any{
 					"resourceUri": uiCardResourceURI,
 				},
+				"ui/resourceUri": uiCardResourceURI,
 			},
 		},
 		{
@@ -60,6 +61,7 @@ func (s *Server) uiGovernanceToolDefinitions() []Tool {
 				"ui": map[string]any{
 					"resourceUri": uiCardResourceURI,
 				},
+				"ui/resourceUri": uiCardResourceURI,
 			},
 		},
 		{
