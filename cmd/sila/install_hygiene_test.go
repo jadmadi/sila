@@ -282,3 +282,68 @@ func TestInstall_NoHooksWritesNoHookFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestInstall_AntigravityPluginDeduplicatesHooks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	pluginDir := filepath.Join(home, ".gemini", "config", "plugins", "sila")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "hooks.json"), []byte(`{"sila":{"enabled":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	ui := render.New(os.Stdout, true)
+	_ = captureStdout(t, func() {
+		runInstall(ui, "plugin-dedup", "antigravity", "", false, false, false, false, false, true)
+	})
+
+	// Must NOT create duplicate ~/.gemini/config/hooks.json or repo .agents/hooks.json
+	userHooks := filepath.Join(home, ".gemini", "config", "hooks.json")
+	if _, err := os.Stat(userHooks); !os.IsNotExist(err) {
+		t.Fatalf("expected no duplicate %s when Sila plugin hooks.json exists", userHooks)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".agents", "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected no duplicate repo .agents/hooks.json when Sila plugin hooks.json exists")
+	}
+
+	// Migration case: pre-existing user hooks.json with both "sila" and foreign "herdr"
+	preExisting := `{"herdr":{"PreInvocation":[{"command":"echo hi","type":"command"}]},"sila":{"enabled":true,"SessionStart":[{"command":"sila hook session-start --json","type":"command"}]}}`
+	if err := os.WriteFile(userHooks, []byte(preExisting), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = captureStdout(t, func() {
+		runInstall(ui, "plugin-migrate", "antigravity", "", false, false, false, false, false, true)
+	})
+	raw, err := os.ReadFile(userHooks)
+	if err != nil {
+		t.Fatalf("read migrated hooks.json: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("parse migrated hooks.json: %v", err)
+	}
+	if _, hasSila := parsed["sila"]; hasSila {
+		t.Fatalf("expected duplicate sila group removed during migration, got %#v", parsed)
+	}
+	if _, hasHerdr := parsed["herdr"]; !hasHerdr {
+		t.Fatalf("expected foreign herdr hook group preserved, got %#v", parsed)
+	}
+
+	// Disabled plugin in config.json should allow normal user hook install
+	cfgPath := filepath.Join(home, ".gemini", "config", "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"plugins":{"sila":{"enabled":false}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if antigravityPluginHooksEnabled(home) {
+		t.Fatal("expected antigravityPluginHooksEnabled=false when disabled in config.json")
+	}
+}

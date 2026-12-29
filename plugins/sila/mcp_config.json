@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "core": {
+      "command": "sila",
+      "args": ["mcp", "--ui"]
+    }
+  }
+}

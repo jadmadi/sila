@@ -1,0 +1,57 @@
+{
+  "sila": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sila hook session-start --json",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "sila hook user-prompt-submit --json",
+        "timeout": 10
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "sila hook post-invocation --json",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sila hook pre-tool-use --json",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sila hook post-tool-use --json",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sila hook stop --json",
+        "timeout": 10
+      }
+    ]
+  }
+}

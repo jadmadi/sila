@@ -1,0 +1,12 @@
+{
+  "display_name": "Sila Live Sync",
+  "description": "Indexes new sessions from all 13 AI coding harnesses into local sila.db every 30 minutes.",
+  "builtin": "schedule",
+  "args": [
+    "*/30 * * * *",
+    "/bin/sh",
+    "-c",
+    "if command -v sila >/dev/null 2>&1; then sila sync; elif [ -x \"$HOME/.local/bin/sila\" ]; then \"$HOME/.local/bin/sila\" sync; fi"
+  ],
+  "restart_policy": "always"
+}

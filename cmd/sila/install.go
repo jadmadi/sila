@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -234,6 +235,10 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 		}
 		if !noHooks {
 			for _, h := range requestedHarnesses {
+				if h == "antigravity" && antigravityPluginHooksEnabled(home) {
+					res.Notes = append(res.Notes, "antigravity hooks already managed by Sila plugin (~/.gemini/config/plugins/sila/hooks.json); skipping duplicate hooks.json entry")
+					continue
+				}
 				var hr hookconfig.Result
 				var err error
 				if h == "zcode" && home != "" {
@@ -252,6 +257,10 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 		}
 		if !noHooks && (toolsFlag == "" || strings.EqualFold(strings.TrimSpace(toolsFlag), "all")) {
 			for _, h := range detectedUserHookHarnesses(home) {
+				if h == "antigravity" && antigravityPluginHooksEnabled(home) {
+					res.Notes = append(res.Notes, "antigravity hooks already managed by Sila plugin (~/.gemini/config/plugins/sila/hooks.json); skipping duplicate ~/.gemini/config/hooks.json")
+					continue
+				}
 				hr, err := hookconfig.InstallUser(h, home, true, replace)
 				if err != nil {
 					res.Errors = append(res.Errors, fmt.Sprintf("%s user hooks preview: %v", h, err))
@@ -438,6 +447,16 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 	// clean repositories; detected host configs are provisioned under $HOME.
 	if !noHooks && (toolsFlag == "" || strings.EqualFold(strings.TrimSpace(toolsFlag), "all")) {
 		for _, h := range detectedUserHookHarnesses(home) {
+			if h == "antigravity" && antigravityPluginHooksEnabled(home) {
+				if removed, rErr := removeDuplicateAntigravityUserHook(home); rErr != nil {
+					res.Errors = append(res.Errors, fmt.Sprintf("antigravity hook dedup: %v", rErr))
+				} else if removed {
+					res.Notes = append(res.Notes, "removed duplicate sila group from ~/.gemini/config/hooks.json (managed by Sila plugin)")
+				} else {
+					res.Notes = append(res.Notes, "antigravity hooks already managed by Sila plugin (~/.gemini/config/plugins/sila/hooks.json); skipped duplicate ~/.gemini/config/hooks.json")
+				}
+				continue
+			}
 			hr, err := hookconfig.InstallUser(h, home, false, replace)
 			if err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s user hooks: %v", h, err))
@@ -459,6 +478,16 @@ func runInstallWithOptions(ui render.UI, project, toolsFlag, policyPack string, 
 	}
 	if !noHooks {
 		for _, h := range requestedHarnesses {
+			if h == "antigravity" && antigravityPluginHooksEnabled(home) {
+				if removed, rErr := removeDuplicateAntigravityUserHook(home); rErr != nil {
+					res.Errors = append(res.Errors, fmt.Sprintf("antigravity hook dedup: %v", rErr))
+				} else if removed {
+					res.Notes = append(res.Notes, "migrated antigravity hooks to Sila plugin: removed duplicate sila group from ~/.gemini/config/hooks.json")
+				} else {
+					res.Notes = append(res.Notes, "antigravity hooks already managed by Sila plugin (~/.gemini/config/plugins/sila/hooks.json); skipped duplicate hooks.json")
+				}
+				continue
+			}
 			if h == "zcode" {
 				if home != "" {
 					hr, err := hookconfig.InstallUser(h, home, false, replace)
@@ -763,6 +792,66 @@ func detectedUserHookHarnesses(homeDir string) []string {
 		}
 	}
 	return out
+}
+
+// antigravityPluginHooksEnabled reports whether the canonical Antigravity Sila
+// plugin hooks.json is installed and enabled under $HOME/.gemini/config/.
+func antigravityPluginHooksEnabled(homeDir string) bool {
+	if strings.TrimSpace(homeDir) == "" {
+		return false
+	}
+	pluginHooks := filepath.Join(homeDir, ".gemini", "config", "plugins", "sila", "hooks.json")
+	fi, err := os.Stat(pluginHooks)
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	cfgPath := filepath.Join(homeDir, ".gemini", "config", "config.json")
+	if data, rErr := os.ReadFile(cfgPath); rErr == nil {
+		var cfg struct {
+			Plugins map[string]struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"plugins"`
+		}
+		if json.Unmarshal(data, &cfg) == nil {
+			if entry, ok := cfg.Plugins["sila"]; ok && entry.Enabled != nil && !*entry.Enabled {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// removeDuplicateAntigravityUserHook removes a redundant top-level "sila" hook
+// group from $HOME/.gemini/config/hooks.json while preserving foreign groups.
+func removeDuplicateAntigravityUserHook(homeDir string) (bool, error) {
+	if strings.TrimSpace(homeDir) == "" {
+		return false, nil
+	}
+	hooksPath := filepath.Join(homeDir, ".gemini", "config", "hooks.json")
+	data, err := os.ReadFile(hooksPath)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var root map[string]any
+	if err := json.Unmarshal(data, &root); err != nil {
+		return false, nil
+	}
+	if _, hasSila := root["sila"]; !hasSila {
+		return false, nil
+	}
+	delete(root, "sila")
+	out, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	out = append(out, '\n')
+	if err := os.WriteFile(hooksPath, out, 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // appendHookPreview records the planned writes for one hook install, showing
