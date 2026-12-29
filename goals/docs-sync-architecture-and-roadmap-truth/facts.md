@@ -9,3 +9,7 @@
 ## Invariants
 - Never reference private `../research/` files or confidential competitor material in public docs.
 - Verify every documented count directly against live Go constants before writing.
+
+## Git Pin Points
+- goal first verification passed: `5de042b`
+- goal last verification passed: `5de042b`

@@ -1,0 +1,57 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "docs-sync-architecture-and-roadmap-truth",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "08f730c5ddb94ddc86d61091c90d54bcbfa0fc3f8f47cd2108082ed79b4b2b51",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "3c37c3b126d86c285e96ee835c85c6550e2c07e7e40c33f078bf36e473934555",
+    "paths": [
+      {
+        "path": "docs/architecture.md",
+        "kind": "file",
+        "hash": "140338f070fd5aaf214c85655e31d50fc1a97967762b2e784ed4cca2fefdad66"
+      },
+      {
+        "path": "docs/mcp.md",
+        "kind": "file",
+        "hash": "6217099df240b50133fadb21e4eecacfb0f95fbdbe596da80af03fc96bd79e4e"
+      },
+      {
+        "path": "docs/roadmap.md",
+        "kind": "file",
+        "hash": "e9dca9c7005c040c31e54613da5af0827061f9df8623ff34e66ca29a50e9f918"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+a933c14",
+    "bwrap": "bubblewrap 0.12.0"
+  },
+  "verified_at": "2026-12-29T06:39:45Z"
+}
