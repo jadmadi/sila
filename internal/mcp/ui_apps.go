@@ -170,7 +170,15 @@ func isUIToolName(name string) bool {
 		"ui_capture_pause",
 		"show_blast_radius_card",
 		"ui_graph_and_drift",
-		"ui_reconcile_drift":
+		"ui_reconcile_drift",
+		"show_gate_card",
+		"show_handoff_card",
+		"ui_load_handoffs",
+		"ui_handoff_action",
+		"ui_approval_action",
+		"ui_load_decisions",
+		"ui_decision_action",
+		"ui_load_health_and_gates":
 		return true
 	default:
 		return false
@@ -295,6 +303,7 @@ func (s *Server) uiToolDefinitions() []Tool {
 	}
 	tools = append(tools, s.uiMemoryToolDefinitions()...)
 	tools = append(tools, s.uiGraphToolDefinitions()...)
+	tools = append(tools, s.uiGovernanceToolDefinitions()...)
 	return tools
 }
 
@@ -402,6 +411,9 @@ func (s *Server) handleUIToolCall(req JSONRPCRequest, name string, rawArgs json.
 			return
 		}
 		if s.handleUIGraphToolCall(req, name, rawArgs) {
+			return
+		}
+		if s.handleUIGovernanceToolCall(req, name, rawArgs) {
 			return
 		}
 		s.sendError(req.ID, -32601, "Tool not found", fmt.Sprintf("Unknown UI tool %q", name))

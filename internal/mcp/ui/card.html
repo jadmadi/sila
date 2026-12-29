@@ -216,7 +216,7 @@ container holding the app. Specify either width or maxWidth, and either height o
                 `).join("")}
             </div>`}
     </div>
-  `}function Mb(e){let t=e.gate||{},o=Array.isArray(t.checks)?t.checks:[],n=!!t.clean,r=o.filter(s=>s.status==="pass").length;return`
+  `}function Mb(e){let t=e.gate||e||{},o=Array.isArray(t.checks)?t.checks:[],n=!!t.clean,r=o.filter(s=>s.status==="pass").length;return`
     <div class="card">
       <div class="head ${n?"head-emerald":"head-rose"}">
         <div>
@@ -240,14 +240,14 @@ container holding the app. Specify either width or maxWidth, and either height o
             `}).join("")}
       </div>
     </div>
-  `}function Nb(e){let t=Array.isArray(e.handoffs)?e.handoffs.slice(0,5):[],o=e.total_handoffs??t.length;return`
+  `}function Nb(e){let t=Array.isArray(e.handoffs)?e.handoffs.slice(0,8):[],o=e.total_handoffs??t.length;return`
     <div class="card">
       <div class="head head-amber">
         <div>
           <div class="eyebrow">Sila Handoffs</div>
           <div class="title">${o} open handoff${o===1?"":"s"}</div>
         </div>
-        <span class="pill pill-amber">${o} active</span>
+        <span class="pill pill-amber">showing ${t.length}/${o}</span>
       </div>
       ${t.length===0?'<div class="empty">No open handoffs right now.</div>':`<div class="stack">
               ${t.map((n,r)=>`
