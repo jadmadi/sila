@@ -35,6 +35,5 @@ To use Sila in Antigravity Remote Agents or Antigravity Mobile (where local stdi
 
 ## Author
 
-- Jad Madi: https://jadmadi.net
-- X: https://x.com/jadmadi
+- Jad Madi (X): https://x.com/jadmadi
 - Repository: https://github.com/jadmadi/sila
