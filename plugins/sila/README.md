@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/jadmadi/sila/main/install.sh | sh
 - Bundled agents (4) with preloaded companion skills: `sila-auditor` (Mystery Auditor with sandboxed `run_command`), `sila-planner`, `sila-archaeologist` (read-only `flash`), and `sila-skill-author`.
 - Bundled skills (7): `/sila`, `/sila-goals`, `/sila-handoff`, `/sila-recall`, `/sila-standup` (`disable-model-invocation: true`), `/sila-blast-radius`, `/sila-doctor` (`disable-model-invocation: true`), plus `skills/sila/references/hook-matrix.md`.
 - Bundled rules (4) covering all Antigravity trigger modes: `rules/AGENTS.md` (`always_on`), `rules/sila-goals.md` (`glob`), `rules/sila-safety.md` (`model_decision`), and `rules/sila-release.md` (`manual`, invoke with `@sila-release`).
-- Bundled sidecars (2): `sila-sync` (30m 13-harness session sync) and `sila-daily-brief` (weekday 9am `agentapi` read-only standup & drift brief with workspace picker and scoped read-only `agent_permissions`).
+- Bundled sidecars (2): `sila-sync` (30m 13-harness session sync) and `sila-daily-brief` (weekday 9am `agentapi` read-only standup & drift brief that auto-detects active projects from `sila.db` with scoped read-only `agent_permissions`).
 - Portable bundle: see sibling `plugins/sila-portable/` for the Agent Plugins 1.1.0 distribution (`mcp.json`, `com.google.antigravity/mcp_config.json` overlay, and portable `hooks.json`).
 
 ## Remote Agents & Mobile (Cloudflare Edge MCP)

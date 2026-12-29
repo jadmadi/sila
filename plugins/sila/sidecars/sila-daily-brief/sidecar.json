@@ -1,26 +1,19 @@
 {
   "display_name": "Sila Daily Standup & Drift Brief",
-  "description": "Runs a read-only weekday morning brief summarizing 24-hour cross-harness activity, open handoffs, and repository drift.",
+  "description": "Runs a read-only weekday morning brief automatically detecting your active Sila projects across all 13 harnesses.",
   "builtin": "schedule",
   "args": [
     "0 9 * * 1-5",
     "agentapi",
     "new-conversation",
     "--",
-    "In ${workspace_dir}, run sila standup last 24h and sila doctor, then summarize the top open handoffs, ready goals, and any drift warnings."
-  ],
-  "arguments": [
-    {
-      "key": "workspace_dir",
-      "description": "Primary repository workspace for your morning Sila standup brief",
-      "workspace_arg": {}
-    }
+    "Run sila standup last 24h, sila session list --json, and sila handoff list --all-projects --json to automatically detect my active repositories, then summarize the last 24 hours of cross-harness activity, open handoffs, and any ready or blocked goals."
   ],
   "agent_permissions": {
-    "workspace_uris": ["${workspace_dir}"],
     "access_grants": [
       "command(sila standup last 24h)",
-      "command(sila doctor)",
+      "command(sila session list --json)",
+      "command(sila handoff list --all-projects --json)",
       "mcp(sila_core/list_goals)"
     ]
   },
