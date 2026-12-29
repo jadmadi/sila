@@ -22,7 +22,7 @@ Core loop:
                                     Record, browse, show, or distill bug-cause-fix solution lessons
   goals                             [claim|release|ready|review]    Roadmap matrix, claims, commit matching & Plannotator review
   doctor                            [--repair] [--edge] [--skills]  End-to-end SQLite integrity, index sync, skill bloat & test audit
-  mcp                               [--profile=continuity|full] [--print-schema] [--trace-args]
+  mcp                               [--profile=continuity|full] [--print-schema] [--trace-args] [--ui]
                                     Start Model Context Protocol (MCP) JSON-RPC stdio server, print its schema, or trace argument metadata
 
 Run 'sila help all' for the full command inventory, or 'sila <command> --help' for flags.

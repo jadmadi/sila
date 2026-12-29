@@ -110,7 +110,7 @@ Surfaces, Services & Integrations:
   dashboard               [snapshot] [--port=7452] [--no-open]    Read-only continuity view: canonical goals, sync freshness & per-harness counts
   ui                      [--port=7452] [--no-open]               Interactive local web cockpit for decisions & knowledge navigation
   demo                    [--step=<list>] [--keep] [--web]        7-stage continuity walkthrough; --web opens the Web Cockpit
-  mcp                     [--profile=continuity|full] [--print-schema] [--trace-args]
+  mcp                     [--profile=continuity|full] [--print-schema] [--trace-args] [--ui]
                           Start Model Context Protocol (MCP) JSON-RPC stdio server, print its schema, or trace argument metadata
   cloud                   [status|pull|push]                      D1 edge bridge: probe connectivity, drain cloud mailbox
   gateway                 [status|test|send]                      Pluggable external relay: Discord, Telegram, Gemini, and MCP
