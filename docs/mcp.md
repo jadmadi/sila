@@ -30,7 +30,7 @@ normalizes the arguments envelope before dispatch without changing the public sc
 - Unknown fields are preserved; `null` values are still rejected with `-32602`.
 
 The normalizer is schema-aware, bounded to 64 KiB and 256 top-level properties, and runs
-once in `tools/call` before any handler. It is covered by the `testdata/commandcode/`
+once in `tools/call` before any handler. It is covered by the `internal/mcp/testdata/commandcode/`
 golden envelopes and the `normalizeArguments` table tests.
 
 ### Schema dump and argument tracing
@@ -82,9 +82,11 @@ eliminate tool bloat and save prompt context tokens.
   30 seconds; `project_dir` must be the server's working directory unless
   `SILA_GRAPH_ALLOW_ANY_PROJECT=1`; `SILA_GRAPH_MAX_BYTES` raises the 50 MiB cap.
 - `full`: Restores the complete 91-tool contract for administrative, destructive,
-  external-network, and swarm-spawning tasks. The 91 count is native; installed
-  plugins (for example Cloudflare or Drizzle) can add tools to the effective
-  `tools/list`, so a full session may expose more than 91.
+  external-network, and swarm-spawning tasks (`internal/mcp/tools_core.go`,
+  `PublicToolCount = 91`). The 91 count is native; enabling `--upstreams` adds
+  tools from the 34-tool static upstream catalog across 8 servers
+  (`internal/mcp/upstream_catalog.go`) plus any dynamically discovered servers,
+  so an upstream-enabled full session may expose more than 91.
 
 ## Agent Identity
 
@@ -319,19 +321,23 @@ Global and per-server disable states are verified immediately before client acqu
 
 Upstream routing is governed by an **exact validated tool registry** rather than loose prefix or wildcard dispatch:
 1. **Exact Dispatch Only**: Only registered and discovered tools dispatch to upstream subprocesses or HTTP endpoints; unknown suffixes fail immediately before transport.
-2. **Core Tool Reservation**: Sila's 90 native core tools (e.g. `salam`, `search_knowledge`, `prime_context`) are strictly reserved. Attempted registrations or calls are denied with zero side effects. Native requests never touch upstream logic.
+2. **Core Tool Reservation**: Sila's 91 native core tools (e.g. `salam`, `search_knowledge`, `prime_context`) are strictly reserved. Attempted registrations or calls are denied with zero side effects. Native requests never touch upstream logic.
 3. **Collision & Ambiguity Guard**: Duplicate tool names across servers or ambiguous shared prefixes are quarantined into a denied registry upon startup.
 4. **Resurrection Safety**: Calling `mcp_upstream_toggle` or re-enabling a server rebuilds state cleanly without resurrecting quarantined or colliding tools.
 
-### Default Bundled Upstreams (5)
+### Upstream Static Catalog (34 Tools across 8 Servers)
 
-| Server | Prefix | Protocol / Command | Capabilities |
-| :--- | :--- | :--- | :--- |
-| **`ui-craft`** | `uicraft_*` | stdio: `npx -y ui-craft-mcp@0.9.0` | 8 deterministic frontend quality tools (`uicraft_check_anti_slop`, `uicraft_tokens_lint`, `uicraft_score_ui`, `uicraft_acceptance_bar`, etc.) |
-| **`cloudflare`** | `cf_*` | HTTP: `https://mcp.cloudflare.com/mcp` | Cloudflare Code Mode (`cf_search`, `cf_execute`) for dynamic API interactions and infrastructure management |
-| **`drizzle`** | `drizzle_*` | stdio: `npx -y drizzle-docs-mcp` | 450+ pages of Drizzle ORM documentation search (`drizzle_search_docs`, `drizzle_fetch_page`, `drizzle_list_topics`) |
-| **`gopls`** | `gopls_*` | stdio: `go run golang.org/x/tools/gopls@latest mcp` | Go language server diagnostics (`gopls_diagnostics`) and workspace inspections (`gopls_workspace`) |
-| **`astro`** | `astro_*` | HTTP: `https://mcp.docs.astro.build/mcp` | Official Astro framework documentation search (`astro_search_astro_docs`) |
+`internal/mcp/upstream_catalog.go` defines 34 static upstream tool schemas across 8 servers: 16 tools across 5 default bundled servers and 18 tools across 3 on-demand specialized servers.
+
+#### Default Bundled Upstreams (5 Servers, 16 Tools)
+
+| Server | Prefix | Tools | Protocol / Command | Capabilities |
+| :--- | :--- | ---: | :--- | :--- |
+| **`ui-craft`** | `uicraft_*` | 8 | stdio: `npx -y ui-craft-mcp@0.9.0` | Deterministic frontend quality tools (`uicraft_route_task`, `uicraft_check_anti_slop`, `uicraft_tokens_lint`, `uicraft_acceptance_bar`, `uicraft_ux_coverage`, `uicraft_score_ui`, `uicraft_fold_candidates`, `uicraft_check_fold`) |
+| **`drizzle`** | `drizzle_*` | 3 | stdio: `npx --min-release-age=0 -y drizzle-docs-mcp` | 450+ pages of Drizzle ORM documentation search (`drizzle_list_topics`, `drizzle_search_docs`, `drizzle_fetch_page`) |
+| **`cloudflare`** | `cf_*` | 2 | HTTP: `https://mcp.cloudflare.com/mcp` | Cloudflare Code Mode (`cf_search`, `cf_execute`) for dynamic API interactions and infrastructure management |
+| **`gopls`** | `gopls_*` | 2 | stdio: `go run golang.org/x/tools/gopls@latest mcp` | Go language server diagnostics (`gopls_diagnostics`) and workspace inspections (`gopls_workspace`) |
+| **`astro`** | `astro_*` | 1 | HTTP: `https://mcp.docs.astro.build/mcp` | Official Astro framework documentation search (`astro_search_astro_docs`) |
 
 ### Automatic Knowledge Caching & Reference Provenance
 
@@ -364,19 +370,21 @@ Define custom upstreams globally in `~/.config/sila/config.json` or per-project 
 }
 ```
 
-### On-Demand Specialized Upstreams & Compact Gateways
+### On-Demand Specialized Upstreams & Compact Gateways (3 Servers, 18 Tools)
 
-Specialized upstreams that require credentials or target specific domains (such as academic arXiv research or UI screen generation) are managed **on demand** to protect the agent context window from schema bloat:
+Specialized upstreams that require credentials or target specific domains (such as academic research or UI screen generation) are managed **on demand** to protect the agent context window from schema bloat:
 
-| Server | Type | Gateway Facade | Capabilities & Persistence |
-| :--- | :--- | :--- | :--- |
-| **`alphaxiv`** | Academic Research | `alphaxiv_query` | Query 2.5M+ arXiv academic research papers, fetch structured paper summaries, and ask questions against paper PDFs. **Automatically ingests paper text and abstracts into `sila.db` (SQLite FTS5)** for permanent offline search. |
-| **`stitch`** | UI Screen Gen | `stitch_query` | Google Stitch screen generation from text, UI variants exploration, design system synthesis, and screen inspection without tool namespace collisions. |
+| Server | Prefix | Tools | Gateway Facade | Capabilities & Persistence |
+| :--- | :--- | ---: | :--- | :--- |
+| **`alphaxiv`** | `alphaxiv_*` | 5 | `alphaxiv_query` | Query 2.5M+ arXiv academic research papers, fetch structured paper summaries, and ask questions against paper PDFs. **Automatically ingests paper text and abstracts into `sila.db` (SQLite FTS5)** for permanent offline search. |
+| **`science`** | `science_*` | 8 | `science_query` | Search 211M+ OpenAlex scientific papers, walk citation graphs, map research topics, and inspect author/venue profiles (`https://api.sciencemadereadable.com/mcp`). **Automatically caches paper records into `sila.db`**. |
+| **`stitch`** | `stitch_*` | 5 | `stitch_query` | Google Stitch screen generation from text, UI variants exploration, design system synthesis, and screen inspection without tool namespace collisions. |
 
 #### Dynamic Runtime Management Tools:
 - **`mcp_upstream_status`**: Inspects running state, configuration, and capabilities of all managed upstreams. Reflects both global `mcp_upstreams_enabled` and per-server enabled state.
-- **`mcp_upstream_toggle`**: Enables or disables an upstream suite dynamically (e.g. `server: "alphaxiv"`, `enabled: true`), surfacing granular tools (`alphaxiv_*`, `stitch_*`) on the fly.
+- **`mcp_upstream_toggle`**: Enables or disables an upstream suite dynamically (e.g. `server: "science"`, `"alphaxiv"`, or `"stitch"`, `enabled: true`), surfacing granular tools (`science_*`, `alphaxiv_*`, `stitch_*`) on the fly.
 - **`alphaxiv_query`**: Compact gateway facade supporting actions: `"discover"`, `"get_paper"`, `"query_pdf"`, and `"raw_tool"`. Validates arguments before acquiring connections.
+- **`science_query`**: Compact gateway facade for OpenAlex scientific paper search, similarity, citation walks, topic mapping, and researcher/venue profiles. Validates arguments before acquiring connections.
 - **`stitch_query`**: Compact gateway facade supporting actions: `"generate_screen"`, `"generate_variants"`, `"variants"`, `"get_screen"`, `"list_screens"`, `"list_projects"`, `"create_design_system"`, and `"raw_tool"`. Validates arguments before acquiring connections.
 
 ### Negotiated HTTP Transport & Dynamic Schema Discovery (MCP 2024-11-05)
@@ -390,7 +398,7 @@ Remote HTTP upstreams communicate via the Model Context Protocol Streamable HTTP
 3. **Session Expiry & Transparent Re-initialization**:
    When a remote endpoint returns HTTP 404 (or session expired error conditions), the client clears the stale session and automatically re-executes the initialize handshake before retrying the call once. Concurrent requests encountering expiration coordinate so only one handshake executes.
 4. **Dynamic Schema Discovery & Namespace Protection**:
-   Remote tools can be inspected dynamically via `tools/list` (`DiscoverTools` / `DiscoverServerTools`). Discovered tools are namespaced with the server's prefix (`<prefix>_<tool>`), validated against Sila's 63 reserved core tools, and integrated into the active dispatch table. Failed discovery reports explicit errors rather than registering phantom or partial schemas.
+   Remote tools can be inspected dynamically via `tools/list` (`DiscoverTools` / `DiscoverServerTools`). Discovered tools are namespaced with the server's prefix (`<prefix>_<tool>`), validated against Sila's 91 reserved core tools, and integrated into the active dispatch table. Failed discovery reports explicit errors rather than registering phantom or partial schemas.
 5. **Auto-Ingest Error Gate**:
    Tool results marked with `isError: true` are returned faithfully to the caller but are strictly excluded from automated SQLite knowledge ingestion (`sila.db`), preventing transient errors from polluting persistent documentation search.
 
@@ -421,6 +429,17 @@ Subprocess MCP servers communicating over standard input/output are managed with
    All upstream calls propagate bounded contexts with default 30-second deadlines from the MCP server dispatch layer (`handleToolCall`). A hanging or silent child cannot stall the gateway connection indefinitely. Upon context deadline expiry, the silent child is terminated, reaped, and cleaned up without leaking waiters in `pending`.
 4. **Noise-Tolerant Scanning**:
    `readLoop` safely ignores malformed, non-JSON output, and debug stderr/stdout noise without crashing or misrouting JSON-RPC messages.
+
+---
+
+## MCP Apps Interactive UI (`--ui`)
+
+On the current `main` branch, `sila mcp` serves JSON-RPC 2.0 text and JSON responses over stdio across the 10-tool `continuity`, 13-tool `graph`, and 91-tool `full` profiles (`cmd/sila/usage.go`, `internal/mcp/tools_core.go`), plus opt-in `--upstreams` for the 34-tool static upstream catalog across 8 servers (`internal/mcp/upstream_catalog.go`).
+
+Interactive MCP Apps UI support (`sila mcp --ui`) and standalone Antigravity plugin packaging are planned as an opt-in additive surface tracked in [docs/roadmap.md](roadmap.md):
+
+- **Default stdio contract preserved**: Headless clients using `sila mcp` without `--ui` continue receiving the exact 10-tool `continuity` schema under the 12,288-byte budget and unchanged JSON-RPC tool responses.
+- **Additive opt-in UI**: When `--ui` ships, it will attach interactive UI resources to MCP tool responses only for clients that opt in, without modifying tool counts or breaking existing stdio harnesses.
 
 ---
 

@@ -28,11 +28,11 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 
 ## Summary
 - **Total Goals**: 11
-- 🟡 **Ready to Execute (Pending)**: 3 (3 independent ⚡, 0 unblocked 🔗)
+- 🟡 **Ready to Execute (Pending)**: 2 (2 independent ⚡, 0 unblocked 🔗)
 - ⛔ **Blocked on Prerequisites**: 1
-- 🟢 **Implemented**: 7 (7 verified 📜, 0 unverified)
+- 🟢 **Implemented**: 8 (0 verified 📜, 8 stale ⚠️, 0 unverified)
 - 🎯 **By Tier**: 4 immediate (Tier 1), 7 roadmap (Tier 2), 0 nice-to-have (Tier 3), 0 wont-fix (Tier 4)
-- 📋 **Execution Tasks Progress**: 28/36 completed (77%)
+- 📋 **Execution Tasks Progress**: 32/36 completed (88%)
 
 ---
 
@@ -42,7 +42,6 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 | :--- | :---: | :---: | :--- | :--- | :--- |
 | [`resume-paired-trial`](resume-paired-trial/goal.md) | `🗺️ Roadmap` | `🔭 SCOUT ⚡ Independent (#576)` | - | Run 120 matched continuations and report the result — Only real interrupted work can resolve whether the shared engine adds value over... | `/goal goals/resume-paired-trial/goal.md` |
 | [`resume-developer-pilot`](resume-developer-pilot/goal.md) | `🗺️ Roadmap` | `🔭 SCOUT ⚡ Independent (#577)` | - | Test progressive adoption with ten developers — A good benchmark alone cannot establish whether developers keep using Sila. | `/goal goals/resume-developer-pilot/goal.md` |
-| [`docs-sync-architecture-and-roadmap-truth`](docs-sync-architecture-and-roadmap-truth/goal.md) | `🗺️ Roadmap` | `🚢 SHIP ⚡ Independent (#586)` | - | Reconcile cli/docs/architecture.md, roadmap.md, mcp.md, and project.jsonc with live counts and MCP Apps — Bring `docs/architecture.md`, `docs/roadmap.md`, `docs/mcp.md`, and `project.jso... | `/goal goals/docs-sync-architecture-and-roadmap-truth/goal.md` |
 | [`resume-investment-decision`](resume-investment-decision/goal.md) | `🗺️ Roadmap` | `🔭 SCOUT ⛔ Blocked (#578)` | Prereqs: resume-paired-trial, resume-developer-pilot | Decide which integrated capabilities earn their cost — Make a product decision from outcomes and costs while preserving negative eviden... | `/goal goals/resume-investment-decision/goal.md` |
 
 ---
@@ -51,10 +50,11 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 
 | Goal Package | Mode | Shape | Verification | Task / Ref | Commit |
 | :--- | :---: | :--- | :---: | :--- | :--- |
-| [`mcp-apps-native-ui-foundation`](mcp-apps-native-ui-foundation/goal.md) | `⚡ Indep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `35fabea` |
-| [`plugin-ui-memory-feedback-and-lifecycle`](plugin-ui-memory-feedback-and-lifecycle/goal.md) | `🔗 Dep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `9b1dbac` |
-| [`plugin-ui-blast-radius-and-graph-drift`](plugin-ui-blast-radius-and-graph-drift/goal.md) | `🔗 Dep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `0585ccd` |
-| [`plugin-ui-approvals-decisions-and-deep-gates`](plugin-ui-approvals-decisions-and-deep-gates/goal.md) | `🔗 Dep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `a772d2c` |
-| [`plugin-ui-personas-audits-and-fleet`](plugin-ui-personas-audits-and-fleet/goal.md) | `🔗 Dep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `5fcee39` |
-| [`plugin-ui-slsa-skills-and-edge-inbox`](plugin-ui-slsa-skills-and-edge-inbox/goal.md) | `🔗 Dep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `7fa0a7b` |
-| [`antigravity-plugin-package-and-hooks-consolidation`](antigravity-plugin-package-and-hooks-consolidation/goal.md) | `🔗 Dep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `b37b671` |
+| [`mcp-apps-native-ui-foundation`](mcp-apps-native-ui-foundation/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Git Commit | `35fabea` |
+| [`docs-sync-architecture-and-roadmap-truth`](docs-sync-architecture-and-roadmap-truth/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Evidence (evidence.md) | `5de042b` |
+| [`plugin-ui-memory-feedback-and-lifecycle`](plugin-ui-memory-feedback-and-lifecycle/goal.md) | `🔗 Dep` | 🚢 SHIP | stale ⚠️ | Git Commit | `9b1dbac` |
+| [`plugin-ui-blast-radius-and-graph-drift`](plugin-ui-blast-radius-and-graph-drift/goal.md) | `🔗 Dep` | 🚢 SHIP | stale ⚠️ | Git Commit | `0585ccd` |
+| [`plugin-ui-approvals-decisions-and-deep-gates`](plugin-ui-approvals-decisions-and-deep-gates/goal.md) | `🔗 Dep` | 🚢 SHIP | stale ⚠️ | Git Commit | `a772d2c` |
+| [`plugin-ui-personas-audits-and-fleet`](plugin-ui-personas-audits-and-fleet/goal.md) | `🔗 Dep` | 🚢 SHIP | stale ⚠️ | Git Commit | `5fcee39` |
+| [`plugin-ui-slsa-skills-and-edge-inbox`](plugin-ui-slsa-skills-and-edge-inbox/goal.md) | `🔗 Dep` | 🚢 SHIP | stale ⚠️ | Git Commit | `7fa0a7b` |
+| [`antigravity-plugin-package-and-hooks-consolidation`](antigravity-plugin-package-and-hooks-consolidation/goal.md) | `🔗 Dep` | 🚢 SHIP | stale ⚠️ | Git Commit | `b37b671` |

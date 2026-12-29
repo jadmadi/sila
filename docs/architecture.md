@@ -13,13 +13,13 @@ Sila operates as a single standalone, CGO-free binary compiled for high-speed te
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                           AI CODING AGENT ECOSYSTEM                         │
-│   Devin · Claude Code · Antigravity · OpenCode · Codex · MiMoCode · ZCode   │
+│                 13 AI Coding Harnesses + Git (14 Sources)                   │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │
                         ┌──────────────┴──────────────┐
                         ▼                             ▼
               [MCP JSON-RPC Transport]       [Session Transcripts]
-              63 Grounded Tools              Read-Only Loaders (mode=ro)
+              91 Core Tools (+34 Upstream)   Read-Only Loaders (mode=ro)
                         │                             │
                         ▼                             ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
@@ -56,20 +56,21 @@ Sila operates as a single standalone, CGO-free binary compiled for high-speed te
    - Synchronized FTS5 virtual tables (`messages_fts`, `facts_fts`, `docs_fts`) for sub-5ms BM25 ranking.
    - Tamper-evident SHA-256 cryptographic hash-chained fact ledger (`fact_hash` and `prev_hash`).
 2. **`internal/loaders` (Multi-Harness Ingestion):**
-   - Strictly read-only (`mode=ro`) parsers for 10 AI coding tools: Antigravity, Claude Code, Cursor, Devin, OpenCode, Codex, MiMoCode, ZCode, Cline, and Roo Code.
-3. **`internal/dream` (Epistemic Synthesis & Distillation):**
+   - Strictly read-only (`mode=ro`) loaders registered in `internal/loaders/registry.go` (`AllSources()`) for 13 AI coding harnesses plus Git (14 sources): MiMoCode, OpenCode, T3 Code, Devin, Codex, Command Code, Codewhale, Antigravity, ZCode, Claude Code, Muse, Zed, Harness2, and Git.
+   - Includes the opt-in pre-tool recall gate (`internal/loaders/preflight_gate.go`).
+3. **`internal/dream` and `internal/agents` (Epistemic Synthesis, Recall & Rule Compilation):**
    - Heuristic and stdio LLM candidate extraction with file existence grounding (`file_refs_exist`).
-   - Problem-solution lesson extraction (`sila lesson distill`) capturing symptoms, root causes, and verified fixes.
-   - Hub-and-spoke rule compilation across 6 AI agent configuration standards (`sila compile-rules`).
+   - Context-aware recall packs (`internal/dream/recall.go`, `internal/dream/pack.go`) and problem-solution lesson extraction (`sila lesson distill`) capturing symptoms, root causes, and verified fixes.
+   - Hub-and-spoke rule compilation across supported agent instruction targets (`internal/agents/compiler.go`, `internal/agents/targets.go`).
 4. **`internal/gate` (Engineering Discipline Gates):**
    - Fast (<3s) pre-commit hook sentry validating code formatting, race-free tests, and documentation synchronization.
    - Fail-open commit sentry inspecting staged diffs for secret leaks, destructive migrations, and disabled test assertions.
 5. **`internal/cockpit` (Multi-Agent Mission Control):**
    - Responsive full-screen alternate buffer ANSI cockpit (`sila watch`) and one-shot snapshot (`sila stats`) monitoring fleet status, approval requests, epistemic velocity, and worktree capacity.
 6. **`internal/mcp` (Model Context Protocol Server):**
-   - Production JSON-RPC 2.0 server exposing 63 grounded tools for search, context priming, goal roadmaps, human-in-the-loop steering, and system diagnostics.
-7. **`worker/` (Cloudflare Edge Mailbox):**
-   - Edge Worker and Cloudflare D1 bridge providing an always-on landing zone for tasks initiated from mobile or browser assistants.
+   - Production JSON-RPC 2.0 server exposing 91 core public MCP tools (`internal/mcp/tools_core.go`, `PublicToolCount = 91`) across three profiles (`continuity` with 10 tools, `graph` with 13 tools, and `full` with 91 tools), plus 34 opt-in static upstream catalog tools across 8 servers (`internal/mcp/upstream_catalog.go`, disabled by default).
+7. **Cloudflare Edge Mailbox (optional companion worker):**
+   - Optional external Cloudflare Worker and D1 bridge providing an always-on landing zone for tasks initiated from mobile or browser assistants, disabled by default.
 
 ---
 
@@ -97,13 +98,13 @@ Sila operates as a single standalone, CGO-free binary compiled for high-speed te
 
 ---
 
-## 4. Private Strategic Research & Competitive Intelligence
+## 4. Data Sovereignty & Public Repository Boundary
 
-In accordance with Sila's data sovereignty and repository isolation invariants, deep competitive landscape studies, competitor reverse-engineering audits, and exploratory proposals are maintained separately in the **private `research/` repository**:
+In accordance with Sila's data sovereignty covenant (`docs/covenant.md`) and verification rules (`docs/verification.md`), this public repository contains only grounded implementation code, public schemas, synthetic fixtures, and reproducible verification suites:
 
-- **Competitive Landscape Studies:** 5-paradigm architectural comparison against 22 commercial and open-source agent memory frameworks.
-- **Empirical Evaluation Ledgers:** Full benchmark suites, probe executables, and race-detection trace archives.
-- **Exploratory Specifications:** Proposals under active research, deferred investigations (such as high-dimensional Joint Epistemic Vectors), and formal rejection records.
+- **No Private Transcripts or Secrets:** Real session histories, personal paths, API tokens, and customer data never enter version control.
+- **Grounded Public Documentation:** Every documented architecture count, CLI command, and MCP tool derives directly from live Go code and executable tests.
+- **Explicit Separation of Verification Claims:** Only behavior verified by deterministic local tests or reproducible scripts is marked verified (`docs/verification.md`).
 
 ---
 

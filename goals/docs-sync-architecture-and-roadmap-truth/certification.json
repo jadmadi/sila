@@ -1,0 +1,22 @@
+{
+  "goal_slug": "docs-sync-architecture-and-roadmap-truth",
+  "certified_at": "2026-12-29T06:39:45.968759563Z",
+  "certified_by": "verifier",
+  "evidence_file": "goals/docs-sync-architecture-and-roadmap-truth/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "5de042b423977e43f2c2736f6b36f2f6b27837a1",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": false,
+    "verified": true
+  }
+}
