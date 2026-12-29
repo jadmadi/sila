@@ -167,7 +167,10 @@ func isUIToolName(name string) bool {
 		"ui_memory_capture",
 		"ui_memory_lifecycle",
 		"ui_import_memories",
-		"ui_capture_pause":
+		"ui_capture_pause",
+		"show_blast_radius_card",
+		"ui_graph_and_drift",
+		"ui_reconcile_drift":
 		return true
 	default:
 		return false
@@ -291,6 +294,7 @@ func (s *Server) uiToolDefinitions() []Tool {
 		},
 	}
 	tools = append(tools, s.uiMemoryToolDefinitions()...)
+	tools = append(tools, s.uiGraphToolDefinitions()...)
 	return tools
 }
 
@@ -395,6 +399,9 @@ func (s *Server) handleUIToolCall(req JSONRPCRequest, name string, rawArgs json.
 		s.handleLoadPortfolioUI(req, rawArgs)
 	default:
 		if s.handleUIMemoryToolCall(req, name, rawArgs) {
+			return
+		}
+		if s.handleUIGraphToolCall(req, name, rawArgs) {
 			return
 		}
 		s.sendError(req.ID, -32601, "Tool not found", fmt.Sprintf("Unknown UI tool %q", name))
