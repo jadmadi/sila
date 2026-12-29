@@ -118,6 +118,7 @@ func isUIToolName(name string) bool {
 		"ui_wait_bind",
 		"ui_start_gate_job",
 		"ui_gate_job_status",
+		"ui_cloud_config",
 		"load_project_goals",
 		"get_goal_detail",
 		"toggle_goal_task",
@@ -303,6 +304,7 @@ func (s *Server) uiToolDefinitions() []Tool {
 	tools = append(tools, s.uiEcosystemToolDefinitions()...)
 	tools = append(tools, s.uiBindToolDefinitions()...)
 	tools = append(tools, s.uiJobToolDefinitions()...)
+	tools = append(tools, s.uiCloudToolDefinitions()...)
 	return tools
 }
 
@@ -405,6 +407,8 @@ func (s *Server) handleUIToolCall(req JSONRPCRequest, name string, rawArgs json.
 		s.handleUIStartGateJob(req, rawArgs)
 	case "ui_gate_job_status":
 		s.handleUIGateJobStatus(req, rawArgs)
+	case "ui_cloud_config":
+		s.handleUICloudConfig(req, rawArgs)
 	case "get_goal_detail":
 		s.handleGetGoalDetailUI(req, rawArgs)
 	case "toggle_goal_task":

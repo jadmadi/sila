@@ -1,7 +1,7 @@
 {
   "$schema": "https://jadmadi.net/schemas/project.schema.json",
   // Timestamp of the last metadata revision (Format: YY-MM-DD-HH-MM)
-  "lastEdit": "26-12-29-16-36",
+  "lastEdit": "26-12-29-18-12",
   "id": "sila",
   "title": "Sila (صِلَة)",
   "tagline": "Switch AI coding agents without losing your work",

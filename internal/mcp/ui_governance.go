@@ -453,10 +453,20 @@ func (s *Server) handleUILoadHandoffs(req JSONRPCRequest, rawArgs json.RawMessag
 		}
 	}
 	ctx := context.Background()
-	rows, total, err := s.queryOpenHandoffsBounded(ctx, "", maxUIHandoffBoardRows)
+	projectID, _ := s.resolveUIMemoryProject(args.ProjectDir)
+
+	globalRows, globalTotal, err := s.queryOpenHandoffsBounded(ctx, "", maxUIHandoffBoardRows)
 	if err != nil {
 		s.sendUIToolError(req.ID, map[string]any{"error": err.Error()}, err.Error())
 		return
+	}
+	projectRows := []uiHandoffRow{}
+	projectTotal := 0
+	if strings.TrimSpace(projectID) != "" {
+		if pRows, pTotal, pErr := s.queryOpenHandoffsBounded(ctx, projectID, maxUIHandoffBoardRows); pErr == nil {
+			projectRows = pRows
+			projectTotal = pTotal
+		}
 	}
 
 	// 24h message count digest
@@ -500,19 +510,25 @@ func (s *Server) handleUILoadHandoffs(req JSONRPCRequest, rawArgs json.RawMessag
 	}
 
 	payload := map[string]any{
-		"total_handoffs":          total,
-		"handoffs":                rows,
+		"project_id":              projectID,
+		"project_total":           projectTotal,
+		"project_handoffs":        projectRows,
+		"global_total":            globalTotal,
+		"global_handoffs":         globalRows,
+		"total_handoffs":          globalTotal,
+		"handoffs":                globalRows,
 		"digest":                  map[string]any{"total_messages": msg24h},
 		"sources":                 map[string]any{"tools": toolMatrix},
 		"approvals":               approvals,
 		"pending_approvals_count": pendingCount,
 	}
-	s.sendUIToolResult(req.ID, payload, fmt.Sprintf("Loaded %d/%d open handoffs and %d pending approval(s).", len(rows), total, pendingCount))
+	s.sendUIToolResult(req.ID, payload, fmt.Sprintf("Loaded %d project and %d global open handoff(s), %d pending approval(s).", projectTotal, globalTotal, pendingCount))
 }
 
 func (s *Server) handleUIHandoffAction(req JSONRPCRequest, rawArgs json.RawMessage) {
 	var args struct {
 		ProjectDir string `json:"project_dir"`
+		Scope      string `json:"scope"`
 		Action     string `json:"action"`
 		ID         string `json:"id"`
 	}
@@ -527,6 +543,12 @@ func (s *Server) handleUIHandoffAction(req JSONRPCRequest, rawArgs json.RawMessa
 		return
 	}
 	ctx := context.Background()
+	projectID, _ := s.resolveUIMemoryProject(args.ProjectDir)
+	scope := strings.ToLower(strings.TrimSpace(args.Scope))
+	bulkProject := ""
+	if scope == "project" && projectID != "" {
+		bulkProject = projectID
+	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	var msg string
 
@@ -544,8 +566,9 @@ func (s *Server) handleUIHandoffAction(req JSONRPCRequest, rawArgs json.RawMessa
 		msg = fmt.Sprintf("Resolved handoff %s.", id)
 	case "resolve_stale":
 		res, err := s.store.ResolveHandoffs(ctx, store.HandoffBulkFilter{
-			StaleOnly: true,
-			Now:       time.Now().UTC(),
+			ProjectSel: bulkProject,
+			StaleOnly:  true,
+			Now:        time.Now().UTC(),
 		})
 		if err != nil {
 			s.sendUIToolError(req.ID, map[string]any{"error": err.Error()}, err.Error())
@@ -554,7 +577,8 @@ func (s *Server) handleUIHandoffAction(req JSONRPCRequest, rawArgs json.RawMessa
 		msg = fmt.Sprintf("Resolved %d stale handoff(s).", res.Updated)
 	case "prune":
 		res, err := s.store.PruneExpiredHandoffs(ctx, store.HandoffBulkFilter{
-			Now: time.Now().UTC(),
+			ProjectSel: bulkProject,
+			Now:        time.Now().UTC(),
 		})
 		if err != nil {
 			s.sendUIToolError(req.ID, map[string]any{"error": err.Error()}, err.Error())
@@ -567,11 +591,24 @@ func (s *Server) handleUIHandoffAction(req JSONRPCRequest, rawArgs json.RawMessa
 		return
 	}
 
-	rows, total, _ := s.queryOpenHandoffsBounded(ctx, "", maxUIHandoffBoardRows)
+	globalRows, globalTotal, _ := s.queryOpenHandoffsBounded(ctx, "", maxUIHandoffBoardRows)
+	projectRows := []uiHandoffRow{}
+	projectTotal := 0
+	if projectID != "" {
+		if pRows, pTotal, pErr := s.queryOpenHandoffsBounded(ctx, projectID, maxUIHandoffBoardRows); pErr == nil {
+			projectRows = pRows
+			projectTotal = pTotal
+		}
+	}
 	s.sendUIToolResult(req.ID, map[string]any{
-		"message":        msg,
-		"total_handoffs": total,
-		"handoffs":       rows,
+		"message":          msg,
+		"project_id":       projectID,
+		"project_total":    projectTotal,
+		"project_handoffs": projectRows,
+		"global_total":     globalTotal,
+		"global_handoffs":  globalRows,
+		"total_handoffs":   globalTotal,
+		"handoffs":         globalRows,
 	}, msg)
 }
 
