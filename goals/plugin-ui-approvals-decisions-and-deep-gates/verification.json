@@ -1,0 +1,62 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "plugin-ui-approvals-decisions-and-deep-gates",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "eb8b2276d64b36bbb1ecbee44ed7f441cbacd13ac3b8958d915110b227951ca0",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "e780a7ee19450930056066a7ece362cf9ccd1f0ec2eb7a571749bc89fb9b5fa8",
+    "paths": [
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/mcp/ui/card.html",
+        "kind": "file",
+        "hash": "ea008ab0837a7333c072d8d7de52e405c7b2d688d794230b1cebd8139ac9fd22"
+      },
+      {
+        "path": "internal/mcp/ui/goals.html",
+        "kind": "file",
+        "hash": "b94836a426c159201663159efb9bcafbb931d119dcf86871499bdb078b89fa56"
+      },
+      {
+        "path": "internal/mcp/ui_governance.go",
+        "kind": "file",
+        "hash": "5249d86ea9490fcbca43deefbb8c5497472977d54cba253d3d7ce4e5a8fb9fad"
+      },
+      {
+        "path": "internal/mcp/ui_governance_test.go",
+        "kind": "file",
+        "hash": "a0c52d271c39ac5a17164ab9b97c47eeca7bbbb21fd74fd082eb8546e2a8cd19"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+a933c14",
+    "bwrap": "bubblewrap 0.12.0"
+  },
+  "verified_at": "2026-12-29T07:20:43Z"
+}

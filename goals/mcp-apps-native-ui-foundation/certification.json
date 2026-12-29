@@ -1,0 +1,22 @@
+{
+  "goal_slug": "mcp-apps-native-ui-foundation",
+  "certified_at": "2026-12-29T07:20:42.986713382Z",
+  "certified_by": "verifier",
+  "evidence_file": "goals/mcp-apps-native-ui-foundation/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "35fabeae4244c53da3297923c2277c75c54213c5",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

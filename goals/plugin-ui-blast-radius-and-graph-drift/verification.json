@@ -1,0 +1,62 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "plugin-ui-blast-radius-and-graph-drift",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "3614d4847d0af4b5b59e98c27a98b046bd191908e9ac53c3f4836ea27bef51f1",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "cef260de9df0c50d5b1279fe0ecd4f63caefe7893fcf2672f483cbccef466be4",
+    "paths": [
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/mcp/ui/card.html",
+        "kind": "file",
+        "hash": "ea008ab0837a7333c072d8d7de52e405c7b2d688d794230b1cebd8139ac9fd22"
+      },
+      {
+        "path": "internal/mcp/ui/goals.html",
+        "kind": "file",
+        "hash": "b94836a426c159201663159efb9bcafbb931d119dcf86871499bdb078b89fa56"
+      },
+      {
+        "path": "internal/mcp/ui_graph.go",
+        "kind": "file",
+        "hash": "d9dd804e7d38704b60b464b2ab4bb0f42965083e4cc7e7395c4242c514da80c7"
+      },
+      {
+        "path": "internal/mcp/ui_graph_test.go",
+        "kind": "file",
+        "hash": "9211cac550da3ead18664161428593c5e5f8d34f0437f67c324d64b1b8161485"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+a933c14",
+    "bwrap": "bubblewrap 0.12.0"
+  },
+  "verified_at": "2026-12-29T07:20:43Z"
+}

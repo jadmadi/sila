@@ -13,3 +13,5 @@
 
 ## Git Pin Points
 - goal claimed: `7fa0a7b`
+- goal first verification passed: `b37b671`
+- goal last verification passed: `b37b671`

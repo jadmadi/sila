@@ -1,0 +1,22 @@
+{
+  "goal_slug": "antigravity-plugin-package-and-hooks-consolidation",
+  "certified_at": "2026-12-29T07:20:44.901790562Z",
+  "certified_by": "verifier",
+  "evidence_file": "goals/antigravity-plugin-package-and-hooks-consolidation/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "b37b6711b51cb9894921d9c3e0e5eec010a24bd8",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

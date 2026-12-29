@@ -1,0 +1,22 @@
+{
+  "goal_slug": "plugin-ui-slsa-skills-and-edge-inbox",
+  "certified_at": "2026-12-29T07:20:44.540588713Z",
+  "certified_by": "verifier",
+  "evidence_file": "goals/plugin-ui-slsa-skills-and-edge-inbox/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "7fa0a7b5510b8eca6f763afce171c36ab71e262c",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

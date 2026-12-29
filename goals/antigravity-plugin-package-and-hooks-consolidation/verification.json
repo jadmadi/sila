@@ -1,0 +1,102 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "antigravity-plugin-package-and-hooks-consolidation",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "21150e5bbc385029b312fe1d1348ef4bef7ffb7f757f55012c1131e4cff5ad00",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "b5630c07d39b7e3577ee5a18e78894327a766ff63f69ee3a6b8b35541665fd95",
+    "paths": [
+      {
+        "path": "cmd/sila/install.go",
+        "kind": "file",
+        "hash": "77bbdb5908707b5f2a77212a3ce13a05d98cf2521f38fed01a230503693d83af"
+      },
+      {
+        "path": "cmd/sila/install_hygiene_test.go",
+        "kind": "file",
+        "hash": "d38287ed24b9bf70e2e1bc8ae6646a1e60ea7c407c7d5bdb1392d2d9d29fe74c"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "plugins/sila/README.md",
+        "kind": "file",
+        "hash": "2ff7d00129e8b5ffa779739531540c19a56c444e1ee20747e70f1087a1b7f9a1"
+      },
+      {
+        "path": "plugins/sila/agents",
+        "kind": "dir",
+        "hash": "3d368297af4e9db40874dac601377490465f2502fb04027b3799e50b9a8a0299"
+      },
+      {
+        "path": "plugins/sila/assets/logo.png",
+        "kind": "file",
+        "hash": "ff54f614de3f448eacbae71386f46f1aa367455dc5ccae46780ebecb42a6112f"
+      },
+      {
+        "path": "plugins/sila/assets/mascot.png",
+        "kind": "file",
+        "hash": "8fbece312f80cd1e4f7a33db86fe67f80578f7d2a2a235191443b5c42195cd28"
+      },
+      {
+        "path": "plugins/sila/hooks.json",
+        "kind": "file",
+        "hash": "4b0bdf7068445a12662eb66ea9f0a1a0f1ce115839d8157037f8ce7f8e083599"
+      },
+      {
+        "path": "plugins/sila/mcp_config.json",
+        "kind": "file",
+        "hash": "192a5747d99b6d390c36dd9a7d61ba4879a54a3cd5733110b9a7d251114c27ee"
+      },
+      {
+        "path": "plugins/sila/plugin.json",
+        "kind": "file",
+        "hash": "74025eb5fd66a6db6bd955df6f1e551690f4af594de51d2be588ed836adb35f5"
+      },
+      {
+        "path": "plugins/sila/rules",
+        "kind": "dir",
+        "hash": "30c316aff634c40db2e5a876cd225c304309461ba9e9d081fa32e4ada3855cfe"
+      },
+      {
+        "path": "plugins/sila/sidecars/sila-sync/sidecar.json",
+        "kind": "file",
+        "hash": "66fa7e8e4cda25feffe6b7dc197957c9a81564e2d89e58bb6284eb03923cb48a"
+      },
+      {
+        "path": "plugins/sila/skills",
+        "kind": "dir",
+        "hash": "1349988fb53fa6cc694163220aab90057c6c74768fac4d54df71b5f00ba9b293"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+a933c14",
+    "bwrap": "bubblewrap 0.12.0"
+  },
+  "verified_at": "2026-12-29T07:20:44Z"
+}

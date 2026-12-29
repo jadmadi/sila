@@ -1,0 +1,57 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "plugin-ui-personas-audits-and-fleet",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "c0bb6b4807d3b2b89a4d422b2e14fcf996a2261e7f7fe6a28515f3092642e8a9",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "ce06b70d30bc4f0a68c6e66ea07cfe8b4b2570cd7f99fce27317aa8b57016512",
+    "paths": [
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/mcp/ui/goals.html",
+        "kind": "file",
+        "hash": "b94836a426c159201663159efb9bcafbb931d119dcf86871499bdb078b89fa56"
+      },
+      {
+        "path": "internal/mcp/ui_fleet.go",
+        "kind": "file",
+        "hash": "6ab1e73aefe962cacb26704071f583207a3edb6f328786b847d04324ae4f42b6"
+      },
+      {
+        "path": "internal/mcp/ui_fleet_test.go",
+        "kind": "file",
+        "hash": "096df0e9d3f4776e2045c0af42044a6f4e37a44222891d416667d62e3b8c6979"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+a933c14",
+    "bwrap": "bubblewrap 0.12.0"
+  },
+  "verified_at": "2026-12-29T07:20:44Z"
+}

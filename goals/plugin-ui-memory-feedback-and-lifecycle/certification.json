@@ -1,0 +1,22 @@
+{
+  "goal_slug": "plugin-ui-memory-feedback-and-lifecycle",
+  "certified_at": "2026-12-29T07:20:43.265466544Z",
+  "certified_by": "verifier",
+  "evidence_file": "goals/plugin-ui-memory-feedback-and-lifecycle/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "9b1dbac3a3751079a45c41be3ba1822c76cf3617",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "mcp-apps-native-ui-foundation",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "b7f9ca456b36890d8f000e94aab5bb867a42e0acd296b4aeb9e65d7d42aafc83",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "7153f844057beca18ba39e562717b4c6a19e278bf20725f0327811a9f058eef7",
+    "paths": [
+      {
+        "path": "cmd/sila/mcp.go",
+        "kind": "file",
+        "hash": "bc5ef0b5aa9e65f44cfac257a5e9297317cb855a835671104e258bd20c4500ca"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/mcp/resources.go",
+        "kind": "file",
+        "hash": "fb6a1adee59881e0a8c2e186ba55ead667c0a1ab9b8b20d076506c0034d8033a"
+      },
+      {
+        "path": "internal/mcp/server.go",
+        "kind": "file",
+        "hash": "7fd668c7c0b62eb75c7d9ea2205496f372282fea3b9c91dd1243ee371e5ca005"
+      },
+      {
+        "path": "internal/mcp/ui/card.html",
+        "kind": "file",
+        "hash": "ea008ab0837a7333c072d8d7de52e405c7b2d688d794230b1cebd8139ac9fd22"
+      },
+      {
+        "path": "internal/mcp/ui/goals.html",
+        "kind": "file",
+        "hash": "b94836a426c159201663159efb9bcafbb931d119dcf86871499bdb078b89fa56"
+      },
+      {
+        "path": "internal/mcp/ui_apps.go",
+        "kind": "file",
+        "hash": "73d812be0e746439d8cc0e31bc7764f3cb533cae157019fa8cf08b7a8c5ee783"
+      },
+      {
+        "path": "internal/mcp/ui_apps_test.go",
+        "kind": "file",
+        "hash": "035ddc5f99d1d91dda5906d052db0fd6b6c5586fff15a0d015f653e1d16d0d65"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+a933c14",
+    "bwrap": "bubblewrap 0.12.0"
+  },
+  "verified_at": "2026-12-29T07:20:43Z"
+}

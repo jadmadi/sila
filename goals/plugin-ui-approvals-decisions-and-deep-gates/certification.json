@@ -1,0 +1,22 @@
+{
+  "goal_slug": "plugin-ui-approvals-decisions-and-deep-gates",
+  "certified_at": "2026-12-29T07:20:43.86028959Z",
+  "certified_by": "verifier",
+  "evidence_file": "goals/plugin-ui-approvals-decisions-and-deep-gates/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "a772d2c2a1d2ea5d9671a5735372aea43c01c9e4",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

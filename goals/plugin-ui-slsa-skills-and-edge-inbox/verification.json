@@ -1,0 +1,57 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "plugin-ui-slsa-skills-and-edge-inbox",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "5359d76871ab20c80b910c74b9ae75f302dca68d5245db8d2d4fe915cf153b05",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "507482e86a794436b4893981a78585232da8a50be5c9736f2d48b930d602a03a",
+    "paths": [
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "6ed9457352767cc07f562a2e450ac8c4a11e2d14c18aab1efd7588a6401fe537"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "9c2a4564896f4f34f7883766def02900e1472d661bbef36d9d275dc502066273"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/mcp/ui/goals.html",
+        "kind": "file",
+        "hash": "b94836a426c159201663159efb9bcafbb931d119dcf86871499bdb078b89fa56"
+      },
+      {
+        "path": "internal/mcp/ui_ecosystem.go",
+        "kind": "file",
+        "hash": "180891cdff001c6fd966cc0d77681990d69adac66e259cb533bbab7339e299da"
+      },
+      {
+        "path": "internal/mcp/ui_ecosystem_test.go",
+        "kind": "file",
+        "hash": "9394098cda6f16442d2d2e6d7c9702eaad24f155a7e6c8449635066dcea46163"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "dev+a933c14",
+    "bwrap": "bubblewrap 0.12.0"
+  },
+  "verified_at": "2026-12-29T07:20:44Z"
+}
