@@ -178,7 +178,10 @@ func isUIToolName(name string) bool {
 		"ui_approval_action",
 		"ui_load_decisions",
 		"ui_decision_action",
-		"ui_load_health_and_gates":
+		"ui_load_health_and_gates",
+		"ui_goal_audit_and_squad",
+		"ui_load_fleet_and_upstreams",
+		"ui_toggle_upstream":
 		return true
 	default:
 		return false
@@ -304,6 +307,7 @@ func (s *Server) uiToolDefinitions() []Tool {
 	tools = append(tools, s.uiMemoryToolDefinitions()...)
 	tools = append(tools, s.uiGraphToolDefinitions()...)
 	tools = append(tools, s.uiGovernanceToolDefinitions()...)
+	tools = append(tools, s.uiFleetToolDefinitions()...)
 	return tools
 }
 
@@ -414,6 +418,9 @@ func (s *Server) handleUIToolCall(req JSONRPCRequest, name string, rawArgs json.
 			return
 		}
 		if s.handleUIGovernanceToolCall(req, name, rawArgs) {
+			return
+		}
+		if s.handleUIFleetToolCall(req, name, rawArgs) {
 			return
 		}
 		s.sendError(req.ID, -32601, "Tool not found", fmt.Sprintf("Unknown UI tool %q", name))
