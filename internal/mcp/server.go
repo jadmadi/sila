@@ -106,6 +106,8 @@ type Server struct {
 	uiAppsEnabled        bool
 	portfolioMu          sync.Mutex
 	portfolioCache       *uiPortfolioCache
+	uiCloudClientFn      func(scope, project string) any
+	uiFeedbackEndpoint   string
 }
 
 // SetUIApps enables or disables embedded SEP-1865 MCP Apps UI resources and tools.
