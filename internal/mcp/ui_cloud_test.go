@@ -122,3 +122,51 @@ func TestUICloudConfigAdapterSaveTestAndSecretRedaction(t *testing.T) {
 		t.Fatalf("unexpected cloud test result: %v", testObj)
 	}
 }
+
+func TestValidateCloudEndpointURLSecurityHardening(t *testing.T) {
+	bad := []string{
+		"http://remote.example.com",
+		"https://user:secret@worker.example.com",
+		"https://user@worker.example.com",
+		"https://worker.example.com?token=abc",
+		"https://worker.example.com#frag",
+		"https://worker.example.com/\r\nX-Inject: 1",
+		"https://worker.example.com/\tpath",
+		"javascript:alert(1)",
+	}
+	for _, raw := range bad {
+		if got, err := validateCloudEndpointURL(raw); err == nil {
+			t.Errorf("validateCloudEndpointURL(%q) = %q, want error", raw, got)
+		}
+	}
+	good := map[string]string{
+		"":                       "",
+		"https://edge.sila.dev/": "https://edge.sila.dev",
+		"http://127.0.0.1:8787/": "http://127.0.0.1:8787",
+		"http://localhost:8787":  "http://localhost:8787",
+		"http://[::1]:8787/":     "http://[::1]:8787",
+	}
+	for in, want := range good {
+		got, err := validateCloudEndpointURL(in)
+		if err != nil || got != want {
+			t.Errorf("validateCloudEndpointURL(%q) = (%q, %v), want (%q, nil)", in, got, err, want)
+		}
+	}
+}
+
+func FuzzValidateCloudEndpointURL(f *testing.F) {
+	f.Add("https://worker.example.com")
+	f.Add("https://user:pass@worker.example.com")
+	f.Add("http://127.0.0.1:8787")
+	f.Add("https://worker.example.com/\t/evil")
+	f.Add("https://worker.example.com?a=1")
+	f.Fuzz(func(t *testing.T, raw string) {
+		got, err := validateCloudEndpointURL(raw)
+		if err != nil || got == "" {
+			return
+		}
+		if strings.ContainsAny(got, "\r\n\t\x00?#@") {
+			t.Fatalf("accepted unsafe chars in %q -> %q", raw, got)
+		}
+	})
+}

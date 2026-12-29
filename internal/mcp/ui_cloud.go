@@ -116,9 +116,20 @@ func validateCloudEndpointURL(raw string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < 0x20 || trimmed[i] == 0x7f {
+			return "", errors.New("cloud endpoint URL must not contain control characters")
+		}
+	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Host == "" {
 		return "", fmt.Errorf("enter a valid URL starting with https:// (got %q)", trimmed)
+	}
+	if parsed.User != nil {
+		return "", errors.New("cloud endpoint URL must not contain embedded credentials; enter your token in the token field instead")
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New("cloud endpoint URL must not contain query parameters or fragments")
 	}
 	host := strings.ToLower(parsed.Hostname())
 	isLoopback := host == "127.0.0.1" || host == "localhost" || host == "::1"

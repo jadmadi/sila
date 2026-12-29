@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -140,29 +139,52 @@ func (m *uiJobManager) Start(kind, projectDir string, fn func(ctx context.Contex
 	}
 
 	go func() {
-		defer cancel()
-		receipt, err := fn(ctx, logf, setStage)
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		rec.finishedAt = time.Now().UTC()
-		rec.receipt = receipt
-		switch {
-		case errors.Is(ctx.Err(), context.Canceled):
-			rec.state = "cancelled"
-			rec.stage = "cancelled"
-			rec.errMsg = "cancelled by user"
-		case err != nil:
-			rec.state = "failed"
-			rec.stage = "failed"
-			rec.errMsg = err.Error()
-		default:
-			rec.state = "succeeded"
-			rec.stage = "done"
-		}
-		if m.running > 0 {
-			m.running--
-		}
-		m.pruneLocked()
+		var (
+			receipt  *uiGateReceipt
+			err      error
+			panicVal any
+		)
+		defer func() {
+			ctxErr := ctx.Err()
+			cancel()
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			rec.finishedAt = time.Now().UTC()
+			rec.receipt = receipt
+			switch {
+			case panicVal != nil:
+				rec.state = "failed"
+				rec.stage = "failed"
+				rec.errMsg = fmt.Sprintf("internal panic: %v", panicVal)
+			case errors.Is(ctxErr, context.Canceled):
+				rec.state = "cancelled"
+				rec.stage = "cancelled"
+				rec.errMsg = "cancelled by user"
+			case errors.Is(ctxErr, context.DeadlineExceeded):
+				rec.state = "failed"
+				rec.stage = "timed_out"
+				rec.errMsg = "gate job timed out"
+			case err != nil:
+				rec.state = "failed"
+				rec.stage = "failed"
+				rec.errMsg = err.Error()
+			default:
+				rec.state = "succeeded"
+				rec.stage = "done"
+			}
+			if m.running > 0 {
+				m.running--
+			}
+			m.pruneLocked()
+		}()
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					panicVal = r
+				}
+			}()
+			receipt, err = fn(ctx, logf, setStage)
+		}()
 	}()
 
 	return id, nil
@@ -207,13 +229,12 @@ func (m *uiJobManager) Status(id string) (uiJobSnapshot, bool) {
 func (m *uiJobManager) List() []uiJobSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]uiJobSnapshot, 0, len(m.jobs))
-	for _, rec := range m.jobs {
-		out = append(out, m.snapshotLocked(rec, false))
+	out := make([]uiJobSnapshot, 0, len(m.order))
+	for _, id := range m.order {
+		if rec, ok := m.jobs[id]; ok && rec != nil {
+			out = append(out, m.snapshotLocked(rec, false))
+		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].StartedAt > out[j].StartedAt
-	})
 	return out
 }
 
@@ -223,6 +244,11 @@ func (m *uiJobManager) Cancel(id string) (uiJobSnapshot, bool) {
 	if !ok {
 		m.mu.Unlock()
 		return uiJobSnapshot{}, false
+	}
+	if rec.state != "running" {
+		snap := m.snapshotLocked(rec, true)
+		m.mu.Unlock()
+		return snap, true
 	}
 	cancel := rec.cancel
 	m.mu.Unlock()

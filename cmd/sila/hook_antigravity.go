@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -25,12 +26,12 @@ var (
 	}
 	destructiveCommandPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\bgit\s+push\b[^\n]*\s(--force|-f|--force-with-lease)\b`),
-		regexp.MustCompile(`(?i)\bgit\s+push\s+origin\s+(main|master)\b`),
+		regexp.MustCompile(`(?i)\bgit\s+push\s+\S+\s+(\S+:)?\+?(main|master)(\s|$)`),
 		regexp.MustCompile(`(?i)\bgit\s+reset\s+--hard\b`),
-		regexp.MustCompile(`(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|~|\$HOME)(\s|$)`),
-		regexp.MustCompile(`(?i)\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+(/|~|\$HOME)(\s|$)`),
+		regexp.MustCompile(`(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(--\s+)?(/|~/?|\$HOME/?)(\s|$)`),
+		regexp.MustCompile(`(?i)\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+(--\s+)?(/|~/?|\$HOME/?)(\s|$)`),
 	}
-	shellMetaChars = []string{"&&", "||", ";", "|", "`", "$(", ">", "<", "\n", "\r"}
+	shellMetaChars = []string{"&", ";", "|", "`", "$(", ">", "<", "\n", "\r", "\x00"}
 )
 
 func extractCommandFromEnvelope(env *loaders.HookEnvelope) (toolName, cmd string) {
@@ -69,10 +70,44 @@ func extractCommandFromEnvelope(env *loaders.HookEnvelope) (toolName, cmd string
 	return toolName, cmd
 }
 
+func isTrustedSilaBinary(bin string) bool {
+	switch bin {
+	case "sila", "./sila", "./.bin/sila", "/usr/local/bin/sila", "/usr/bin/sila":
+		return true
+	}
+	if !filepath.IsAbs(bin) || strings.Contains(bin, "..") {
+		return false
+	}
+	clean := filepath.Clean(bin)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if clean == filepath.Join(home, ".local", "bin", "sila") || clean == filepath.Join(home, "go", "bin", "sila") {
+			return true
+		}
+	}
+	if exe, err := os.Executable(); err == nil && clean == filepath.Clean(exe) {
+		return true
+	}
+	return false
+}
+
+func allFlagsOnly(args []string) bool {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return false
+		}
+	}
+	return true
+}
+
 func isSafeReadOnlySilaCommand(cmd string) bool {
 	cmd = strings.TrimSpace(cmd)
 	if cmd == "" {
 		return false
+	}
+	for i := 0; i < len(cmd); i++ {
+		if cmd[i] < 0x20 && cmd[i] != '\t' && cmd[i] != ' ' {
+			return false
+		}
 	}
 	for _, meta := range shellMetaChars {
 		if strings.Contains(cmd, meta) {
@@ -83,23 +118,23 @@ func isSafeReadOnlySilaCommand(cmd string) bool {
 	if len(fields) < 2 {
 		return false
 	}
-	bin := fields[0]
-	if bin != "sila" && !strings.HasSuffix(bin, "/sila") {
+	if !isTrustedSilaBinary(fields[0]) {
 		return false
 	}
 	sub := fields[1]
 	rest := ""
-	if len(fields) >= 3 {
-		rest = fields[2]
+	tail := fields[2:]
+	if len(tail) >= 1 {
+		rest = tail[0]
 	}
 	switch sub {
 	case "status", "recall", "search", "standup", "digest", "recap", "prime", "salam",
 		"doctor", "version", "guide", "edit-check", "safe-delete", "man", "help":
 		return true
 	case "facts":
-		return rest == "verify" || rest == "list" || rest == "show" || strings.HasPrefix(rest, "-")
+		return rest == "verify" || rest == "list" || rest == "show" || (len(tail) > 0 && allFlagsOnly(tail))
 	case "goals":
-		if rest == "" || strings.HasPrefix(rest, "-") || rest == "list" || rest == "show" || rest == "status" {
+		if rest == "" || rest == "list" || rest == "show" || rest == "status" || allFlagsOnly(tail) {
 			return true
 		}
 		return false

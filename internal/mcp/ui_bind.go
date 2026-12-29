@@ -56,29 +56,48 @@ func isValidUIBindToken(token string) bool {
 	return true
 }
 
-func isPluginProtectedPath(dir string) bool {
-	clean := filepath.Clean(strings.TrimSpace(dir))
-	if clean == "" || clean == "." {
-		return false
-	}
+// resolvePathPrefixWithSymlinks resolves symlinks even when trailing path
+// segments do not yet exist by walking up to the deepest existing ancestor.
+func resolvePathPrefixWithSymlinks(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
 	if abs, err := filepath.Abs(clean); err == nil {
 		clean = abs
 	}
 	if real, err := filepath.EvalSymlinks(clean); err == nil {
-		clean = real
+		return real
 	}
+	var tail []string
+	cur := clean
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := make([]string, 0, len(tail)+1)
+			parts = append(parts, real)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Join(parts...)
+		}
+	}
+}
+
+func isPluginProtectedPath(dir string) bool {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" || filepath.Clean(trimmed) == "." {
+		return false
+	}
+	clean := resolvePathPrefixWithSymlinks(trimmed)
 	for _, envKey := range []string{"PLUGIN_ROOT", "PLUGIN_DATA", "SILA_PLUGIN_DATA"} {
 		v := strings.TrimSpace(os.Getenv(envKey))
 		if v == "" || strings.Contains(v, "${") {
 			continue
 		}
-		root := filepath.Clean(v)
-		if abs, err := filepath.Abs(root); err == nil {
-			root = abs
-		}
-		if real, err := filepath.EvalSymlinks(root); err == nil {
-			root = real
-		}
+		root := resolvePathPrefixWithSymlinks(v)
 		if clean == root || strings.HasPrefix(clean, root+string(filepath.Separator)) {
 			return true
 		}
@@ -201,6 +220,46 @@ func (b *uiBindStore) Wait(ctx context.Context, token string, timeout time.Durat
 	case <-ctx.Done():
 		return "pending", "", "", ctx.Err()
 	}
+}
+
+// SetUIApps enables or disables embedded SEP-1865 MCP Apps UI resources and tools.
+func (s *Server) SetUIApps(enabled bool) {
+	s.uiAppsEnabled = enabled
+}
+
+// UIAppsEnabled reports whether embedded MCP Apps UI resources and tools are enabled.
+func (s *Server) UIAppsEnabled() bool {
+	return s.uiAppsEnabled
+}
+
+// uiAppsActive reports whether MCP Apps UI resources and tools should be exposed
+// to the current client (explicitly enabled via --ui or advertised via
+// capabilities.extensions["io.modelcontextprotocol/ui"]).
+func (s *Server) uiAppsActive() bool {
+	return s.uiAppsEnabled || s.clientSupportsUI
+}
+
+// ClientSupportsUI reports whether the connected client advertised the
+// io.modelcontextprotocol/ui extension during initialize.
+func (s *Server) ClientSupportsUI() bool {
+	return s.clientSupportsUI
+}
+
+func detectClientUICapability(params json.RawMessage) bool {
+	var p struct {
+		Capabilities struct {
+			Extensions   map[string]any `json:"extensions"`
+			Experimental map[string]any `json:"experimental"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return false
+	}
+	if _, ok := p.Capabilities.Extensions["io.modelcontextprotocol/ui"]; ok {
+		return true
+	}
+	_, ok := p.Capabilities.Experimental["io.modelcontextprotocol/ui"]
+	return ok
 }
 
 func (s *Server) bindStore() *uiBindStore {

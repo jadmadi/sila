@@ -114,29 +114,6 @@ type Server struct {
 	uiConfigPath         string
 }
 
-// SetUIApps enables or disables embedded SEP-1865 MCP Apps UI resources and tools.
-func (s *Server) SetUIApps(enabled bool) {
-	s.uiAppsEnabled = enabled
-}
-
-// UIAppsEnabled reports whether embedded MCP Apps UI resources and tools are enabled.
-func (s *Server) UIAppsEnabled() bool {
-	return s.uiAppsEnabled
-}
-
-// uiAppsActive reports whether MCP Apps UI resources and tools should be exposed
-// to the current client (explicitly enabled via --ui or advertised via
-// capabilities.extensions["io.modelcontextprotocol/ui"]).
-func (s *Server) uiAppsActive() bool {
-	return s.uiAppsEnabled || s.clientSupportsUI
-}
-
-// ClientSupportsUI reports whether the connected client advertised the
-// io.modelcontextprotocol/ui extension during initialize.
-func (s *Server) ClientSupportsUI() bool {
-	return s.clientSupportsUI
-}
-
 // SetProfile sets the tool exposure profile (ProfileContinuity or ProfileFull).
 func (s *Server) SetProfile(profile string) {
 	s.profile = strings.ToLower(strings.TrimSpace(profile))
@@ -228,18 +205,10 @@ func (s *Server) handleRequest(req JSONRPCRequest) {
 			ClientInfo struct {
 				Name string `json:"name"`
 			} `json:"clientInfo"`
-			Capabilities struct {
-				Extensions   map[string]any `json:"extensions"`
-				Experimental map[string]any `json:"experimental"`
-			} `json:"capabilities"`
 		}
 		_ = json.Unmarshal(req.Params, &initParams)
 		s.clientName = initParams.ClientInfo.Name
-		if _, ok := initParams.Capabilities.Extensions["io.modelcontextprotocol/ui"]; ok {
-			s.clientSupportsUI = true
-		} else if _, ok := initParams.Capabilities.Experimental["io.modelcontextprotocol/ui"]; ok {
-			s.clientSupportsUI = true
-		}
+		s.clientSupportsUI = detectClientUICapability(req.Params)
 		s.agent = ResolveAgent(os.Getenv("SILA_AGENT"), configuredAgentIdentity(), s.clientName)
 		agentLabel := s.agent
 		if agentLabel == "" {

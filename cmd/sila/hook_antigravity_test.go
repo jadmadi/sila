@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,6 +12,11 @@ import (
 )
 
 func TestIsSafeReadOnlySilaCommand(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+	trustedHomeBin := filepath.Join(home, ".local", "bin", "sila")
 	cases := []struct {
 		cmd  string
 		want bool
@@ -18,7 +25,7 @@ func TestIsSafeReadOnlySilaCommand(t *testing.T) {
 		{"sila recall \"oauth\"", true},
 		{"sila goals --json", true},
 		{"sila facts verify", true},
-		{"/home/jad/.local/bin/sila standup last 24h", true},
+		{trustedHomeBin + " standup last 24h", true},
 		// Negative: mutating sila commands or shell chaining MUST be rejected.
 		{"sila goals archive my-goal", false},
 		{"sila goals claim my-goal", false},
@@ -27,6 +34,11 @@ func TestIsSafeReadOnlySilaCommand(t *testing.T) {
 		{"sila recall $(id)", false},
 		{"sila status | head", false},
 		{"sila status > out.txt", false},
+		{"sila status & rm -rf /tmp/x", false},
+		{"sila goals --project foo archive bar", false},
+		{"sila facts --json delete", false},
+		{"/tmp/attacker/sila status", false},
+		{"../evil/sila status", false},
 		{"git status", false},
 	}
 	for _, tc := range cases {
@@ -115,4 +127,38 @@ func TestRunPortableHookProtocol(t *testing.T) {
 	if resp["decision"] != "deny" || resp["reason"] == "" {
 		t.Fatalf("portable deny = %v, want decision=deny", resp)
 	}
+}
+
+func TestIsDestructiveShellCommandBypassVectors(t *testing.T) {
+	destructive := []string{
+		"git push --force origin feat",
+		"git push -f origin feat",
+		"git push origin main",
+		"git push origin +main",
+		"git push origin HEAD:main",
+		"git reset --hard HEAD~1",
+		"rm -rf /",
+		"rm -rf -- /",
+		"rm -rf ~/",
+	}
+	for _, cmd := range destructive {
+		if !isDestructiveShellCommand(cmd) {
+			t.Errorf("isDestructiveShellCommand(%q) = false, want true", cmd)
+		}
+	}
+}
+
+func FuzzIsSafeReadOnlySilaCommand(f *testing.F) {
+	f.Add("sila status")
+	f.Add("sila status & id")
+	f.Add("sila goals --json archive x")
+	f.Add("/tmp/evil/sila status")
+	f.Fuzz(func(t *testing.T, cmd string) {
+		if !isSafeReadOnlySilaCommand(cmd) {
+			return
+		}
+		if strings.ContainsAny(cmd, "&;|`<>$\n\r\x00") {
+			t.Fatalf("auto-approved command with shell metacharacter: %q", cmd)
+		}
+	})
 }

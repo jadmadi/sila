@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+const SAFE_VERSION_RE = /^[0-9A-Za-z._-]+$/;
 const UNEXPANDED_VAR_RE = /^\$\{[A-Za-z0-9_]+\}$/;
 const RENAME_RACE_CODES = new Set(['EEXIST', 'EACCES', 'EPERM', 'EBUSY']);
 
@@ -198,7 +199,9 @@ export function readPluginManifest(pluginRoot) {
   const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const name = String(parsed.name || 'sila').trim();
   const version = String(parsed.version || '').trim().replace(/^v/, '');
-  if (!version) throw new Error(`Missing version in ${manifestPath}`);
+  if (!version || !SAFE_VERSION_RE.test(version) || version.includes('..')) {
+    throw new Error(`Invalid version in ${manifestPath}: ${version}`);
+  }
   const repoRaw = typeof parsed.repository === 'string' ? parsed.repository : parsed.repository?.url || '';
   const match = repoRaw.replace(/\.git$/i, '').match(/github\.com\/([^/\s]+)\/([^/\s]+)/i);
   if (!match) throw new Error(`Invalid GitHub repository URL in ${manifestPath}: ${repoRaw}`);
@@ -230,10 +233,17 @@ export async function resolveBinary({ pluginRoot, manifest, env = process.env, p
   if (onPath) return onPath;
 
   // 3. Version-matched cached binary inside writable PLUGIN_DATA/bin.
+  const cleanVersion = String(manifest.version || '').trim().replace(/^v/, '');
+  if (!cleanVersion || !SAFE_VERSION_RE.test(cleanVersion) || cleanVersion.includes('..')) {
+    throw new Error(`Invalid plugin version: ${manifest.version}`);
+  }
   const { cacheDir } = resolveCacheDir({ pluginName: manifest.name, env, platform });
   fs.mkdirSync(cacheDir, { recursive: true });
-  const cachedFilename = `sila-v${manifest.version}-${target.osName}-${target.archName}${target.ext}`;
-  const cachedPath = path.join(cacheDir, cachedFilename);
+  const cachedFilename = `sila-v${cleanVersion}-${target.osName}-${target.archName}${target.ext}`;
+  const cachedPath = path.resolve(cacheDir, cachedFilename);
+  if (path.dirname(cachedPath) !== path.resolve(cacheDir)) {
+    throw new Error(`Refused cached binary path outside cache directory: ${cachedPath}`);
+  }
   if (isExecutableFile(cachedPath, platform)) {
     pruneOldVersions(cacheDir, cachedFilename);
     return cachedPath;
@@ -261,6 +271,9 @@ export async function resolveBinary({ pluginRoot, manifest, env = process.env, p
   try {
     logErr(`Downloading ${assetName} (v${manifest.version}) into ${cacheDir}`);
     const res = await fetchOrThrow(`${baseUrl}/${assetName}`, { fetchImpl });
+    if (!res.body) {
+      throw new Error(`Empty response body downloading ${assetName}`);
+    }
     const hash = crypto.createHash('sha256');
     fd = fs.openSync(tmpPath, 'wx', 0o600);
     for await (const chunk of res.body) {
