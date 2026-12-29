@@ -1,0 +1,35 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+  "hooks": {
+    "SessionStart": [
+      {
+        "command": "sila",
+        "args": ["hook", "portable"]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "command": "sila",
+        "args": ["hook", "portable"]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "command": "sila",
+        "args": ["hook", "portable"]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "command": "sila",
+        "args": ["hook", "portable"]
+      }
+    ],
+    "Stop": [
+      {
+        "command": "sila",
+        "args": ["hook", "portable"]
+      }
+    ]
+  }
+}

@@ -273,6 +273,9 @@ func runHookWithOptions(ui render.UI, dbPath, project, eventFlag, agentFlag, ses
 		}
 		runHookServe(ui, dbPath, port, spooler, drainFlag)
 		return
+	case "portable":
+		runPortableHook(dbPath, os.Stdin, os.Stdout)
+		return
 	}
 
 	// 1. Check if stdin has piped data
@@ -488,6 +491,12 @@ func runHookWithOptions(ui render.UI, dbPath, project, eventFlag, agentFlag, ses
 		if runPreflightGate(env, cwd) {
 			return
 		}
+		if agDecision, matched := evaluateAntigravityPreToolUse(env); matched {
+			if b, err := json.Marshal(agDecision); err == nil {
+				fmt.Fprintln(os.Stdout, string(b))
+				return
+			}
+		}
 		st, openErr := store.Open(dbPath)
 		handled := runHookPreToolUse(ui, st, env, opts, jsonOut)
 		if openErr == nil {
@@ -516,6 +525,11 @@ func runHookWithOptions(ui render.UI, dbPath, project, eventFlag, agentFlag, ses
 			}
 			switch env.Event {
 			case loaders.EventPostToolUse:
+				if runAntigravityPostToolUse(st, env, jsonOut) {
+					_, _ = spooler.Spool(clampEnvelopeForSpool(env))
+					drain()
+					return
+				}
 				if runHookFailureNudge(ui, st, env, jsonOut) {
 					_, _ = spooler.Spool(clampEnvelopeForSpool(env))
 					drain()
@@ -540,6 +554,14 @@ func runHookWithOptions(ui render.UI, dbPath, project, eventFlag, agentFlag, ses
 				}
 				return
 			case loaders.EventSessionEnd, loaders.EventStop:
+				if isAntigravityAgent(env.Agent) && isStopContinuationOrBusy(env.Payload) {
+					_, _ = spooler.Spool(clampEnvelopeForSpool(env))
+					drain()
+					if jsonOut {
+						fmt.Fprintln(os.Stdout, `{"decision":"allow"}`)
+					}
+					return
+				}
 				if env.Event == loaders.EventStop && runGoalContractGate(ui, st, env, envCwd, jsonOut) {
 					return
 				}
@@ -1309,7 +1331,7 @@ func runGoalContractGate(ui render.UI, st *store.Store, env *loaders.HookEnvelop
 		projectID = store.ProjectID(cwd)
 	}
 	payload := env.Payload
-	if active, ok := payload["stop_hook_active"].(bool); ok && active {
+	if isStopContinuationOrBusy(payload) {
 		return false
 	}
 	if strings.EqualFold(hookString(payload, "permission_mode", "mode"), "plan") {

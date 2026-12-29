@@ -2,7 +2,17 @@
   "mcpServers": {
     "core": {
       "command": "sila",
-      "args": ["mcp", "--ui"]
+      "args": ["mcp", "--ui"],
+      "env": {
+        "SILA_PLUGIN_DATA": "${PLUGIN_DATA}"
+      },
+      "timeoutSeconds": 300,
+      "tools": {
+        "prime_context": { "eager": true },
+        "recall": { "eager": true },
+        "open_goals_board": { "eager": true },
+        "show_blast_radius_card": { "eager": true }
+      }
     }
   }
 }

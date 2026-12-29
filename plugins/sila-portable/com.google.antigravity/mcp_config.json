@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "core": {
+      "timeoutSeconds": 300,
+      "tools": {
+        "prime_context": { "eager": true },
+        "recall": { "eager": true },
+        "open_goals_board": { "eager": true },
+        "show_blast_radius_card": { "eager": true }
+      }
+    }
+  }
+}

@@ -11,6 +11,8 @@ commandExecutionPolicy: off
 tools:
   - read_file
   - send_message
+skills:
+  - skills/sila-recall
 inheritMcp: true
 ---
 

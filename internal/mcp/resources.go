@@ -30,15 +30,21 @@ func (s *Server) handleResourcesList(req JSONRPCRequest) {
 		entries = append(entries,
 			resourceEntry{
 				URI:      uiGoalsResourceURI,
-				Name:     "Sila Command Center",
+				Name:     "Sila",
 				MimeType: uiResourceMIME,
-				Meta:     uiResourceMeta(),
+				Meta:     uiResourceMetaForURI(uiGoalsResourceURI),
 			},
 			resourceEntry{
 				URI:      uiCardResourceURI,
 				Name:     "Sila Inline Card",
 				MimeType: uiResourceMIME,
-				Meta:     uiResourceMeta(),
+				Meta:     uiResourceMetaForURI(uiCardResourceURI),
+			},
+			resourceEntry{
+				URI:      uiFileResourceURI,
+				Name:     "Sila Pack Viewer",
+				MimeType: uiResourceMIME,
+				Meta:     uiResourceMetaForURI(uiFileResourceURI),
 			},
 		)
 	}

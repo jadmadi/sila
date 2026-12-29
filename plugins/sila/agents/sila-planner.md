@@ -8,6 +8,8 @@ model: pro
 mainAgent: true
 subagent: true
 commandExecutionPolicy: sandbox
+skills:
+  - skills/sila-goals
 inheritMcp: true
 ---
 
@@ -21,5 +23,5 @@ Before designing a new goal:
    cases against live code.
 3. Scaffold discrete single-outcome goals under `goals/<slug>/` with explicit
    `depends_on`, verifiable commands, and concrete expected outputs.
-4. Open the Sila Goals board (`open_goals_board`) when finished so the user can
+4. Open the Sila board (`open_goals_board`) when finished so the user can
    review the new goal and its dependency chain in the side pane.

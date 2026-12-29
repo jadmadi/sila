@@ -436,6 +436,61 @@ func TestUIAppsEmptyArgsPrefersActiveSessionProject(t *testing.T) {
 	}
 }
 
+func TestUIAppsSilaBrandingAndFileViewer(t *testing.T) {
+	srv, _, _ := revisionServer(t)
+	srv.SetUIApps(true)
+
+	responses := runResourceRequests(t, srv, []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"ui://sila/card.html"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"ui://sila/file.html"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"open_sila_file","arguments":{"file":{"name":"pack.sila","resourceUri":"antigravity-file://123/pack.sila"}}}}`,
+	})
+	if len(responses) != 4 {
+		t.Fatalf("responses = %d, want 4", len(responses))
+	}
+	toolsList := responses[0]["result"].(map[string]any)["tools"].([]any)
+	var boardTool, fileTool map[string]any
+	for _, raw := range toolsList {
+		tm := raw.(map[string]any)
+		switch tm["name"] {
+		case "open_goals_board":
+			boardTool = tm
+		case "open_sila_file":
+			fileTool = tm
+		}
+	}
+	if boardTool == nil || boardTool["title"] != "Sila" {
+		t.Fatalf("open_goals_board title = %v, want Sila", boardTool["title"])
+	}
+	agMeta := boardTool["_meta"].(map[string]any)["com.google.antigravity/ui"].(map[string]any)
+	eps := agMeta["entrypoints"].([]any)
+	aux := eps[0].(map[string]any)
+	if aux["title"] != "Sila" || aux["hideFloatingComposer"] != true {
+		t.Fatalf("aux_pane entrypoint = %v, want title=Sila and hideFloatingComposer=true", aux)
+	}
+	if fileTool == nil {
+		t.Fatal("open_sila_file tool missing")
+	}
+	fileEps := fileTool["_meta"].(map[string]any)["com.google.antigravity/ui"].(map[string]any)["entrypoints"].([]any)
+	if fileEps[0].(map[string]any)["type"] != "file" {
+		t.Fatalf("open_sila_file entrypoint = %v, want type=file", fileEps[0])
+	}
+	cardContent := responses[1]["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)
+	cardAg := cardContent["_meta"].(map[string]any)["com.google.antigravity/ui"].(map[string]any)
+	if cardAg["scrollable"] != false {
+		t.Fatalf("card.html scrollable = %v, want false", cardAg["scrollable"])
+	}
+	fileHTML := responses[2]["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(fileHTML, "Sila Pack Viewer") {
+		t.Fatal("file.html missing Sila Pack Viewer markup")
+	}
+	fileSC := responses[3]["result"].(map[string]any)["structuredContent"].(map[string]any)["file"].(map[string]any)
+	if fileSC["name"] != "pack.sila" || fileSC["resourceUri"] != "antigravity-file://123/pack.sila" {
+		t.Fatalf("open_sila_file result = %v", fileSC)
+	}
+}
+
 func TestUIAppsNegativeCasesNoDiskWrites(t *testing.T) {
 	srv, _, _ := revisionServer(t)
 	srv.SetUIApps(true)

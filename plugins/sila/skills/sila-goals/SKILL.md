@@ -1,7 +1,7 @@
 ---
 name: sila-goals
 description: >-
-  Open the interactive 4-tab Sila Command Center (Goals & DAG, Handoffs &
+  Open the interactive 4-tab Sila workspace cockpit (Goals & DAG, Handoffs &
   Approvals, Memory & Graph Drift, Gates & Fleet) in the side pane.
 ---
 

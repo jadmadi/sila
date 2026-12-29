@@ -3,6 +3,7 @@ name: sila-doctor
 description: >-
   Run Sila's quality gate, scar-tissue check, local Go Report Card, rule drift,
   skill bloat, and Knowledge Graph / Fact Ledger health diagnostics.
+disable-model-invocation: true
 ---
 
 When the user asks to diagnose repository health or run quality gates:

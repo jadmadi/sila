@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "sila-portable",
+  "version": "1.2.9",
+  "description": "Portable Agent Plugins 1.1.0 bundle for Sila (Cross-Harness Continuity Engine) with Antigravity MCP overlay and portable lifecycle hooks.",
+  "extensions": {
+    "com.google.antigravity": {}
+  }
+}

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -172,4 +173,93 @@ func (s *Server) resolveActiveSessionProjectDir(projects []uiProjectEntry) strin
 		}
 	}
 	return ""
+}
+
+func (s *Server) handleOpenSilaFileUI(req JSONRPCRequest, rawArgs json.RawMessage) {
+	var args struct {
+		File struct {
+			Name        string `json:"name"`
+			ResourceURI string `json:"resourceUri"`
+		} `json:"file"`
+	}
+	if len(rawArgs) > 0 {
+		_ = json.Unmarshal(rawArgs, &args)
+	}
+	name := strings.TrimSpace(args.File.Name)
+	uri := strings.TrimSpace(args.File.ResourceURI)
+	if name == "" && uri != "" {
+		name = filepath.Base(uri)
+	}
+	if name == "" {
+		name = "pack.sila"
+	}
+	s.sendUIToolResult(req.ID, map[string]any{
+		"file": map[string]any{
+			"name":        name,
+			"resourceUri": uri,
+		},
+	}, fmt.Sprintf("Opened Sila Pack Viewer for %s.", name))
+}
+
+func uiResourceMeta() map[string]any {
+	return map[string]any{
+		"ui": map[string]any{
+			"prefersBorder": false,
+		},
+	}
+}
+
+func uiCardResourceMeta() map[string]any {
+	return map[string]any{
+		"ui": map[string]any{
+			"prefersBorder": false,
+		},
+		"com.google.antigravity/ui": map[string]any{
+			"scrollable": false,
+		},
+	}
+}
+
+func uiResourceMetaForURI(uri string) map[string]any {
+	if uri == uiCardResourceURI {
+		return uiCardResourceMeta()
+	}
+	return uiResourceMeta()
+}
+
+func uiResourceContents(uri, html string) map[string]any {
+	return map[string]any{
+		"contents": []map[string]any{{
+			"uri":      uri,
+			"mimeType": uiResourceMIME,
+			"text":     html,
+			"_meta":    uiResourceMetaForURI(uri),
+		}},
+	}
+}
+
+func readUIResourceHTML(uri string) (string, error) {
+	var filename string
+	switch uri {
+	case uiGoalsResourceURI:
+		filename = "goals.html"
+	case uiCardResourceURI:
+		filename = "card.html"
+	case uiFileResourceURI:
+		filename = "file.html"
+	default:
+		return "", fmt.Errorf("unknown UI resource %q", uri)
+	}
+	if overrideDir := strings.TrimSpace(os.Getenv("SILA_UI_DIR")); overrideDir != "" {
+		overridePath := filepath.Join(overrideDir, filename)
+		data, err := os.ReadFile(overridePath)
+		if err == nil && len(data) > 0 {
+			return string(data), nil
+		}
+	}
+	data, err := uiAssetsFS.ReadFile("ui/" + filename)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }

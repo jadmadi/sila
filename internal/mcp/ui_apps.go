@@ -15,13 +15,14 @@ import (
 	"github.com/jadmadi/sila/internal/store"
 )
 
-//go:embed ui/goals.html ui/card.html
+//go:embed ui/goals.html ui/card.html ui/file.html
 var uiAssetsFS embed.FS
 
 const (
 	uiResourceMIME       = "text/html;profile=mcp-app"
 	uiGoalsResourceURI   = "ui://sila/goals.html"
 	uiCardResourceURI    = "ui://sila/card.html"
+	uiFileResourceURI    = "ui://sila/file.html"
 	maxUIStructuredBytes = 512 * 1024
 	maxUICardBytes       = 128 * 1024
 	uiPortfolioCacheTTL  = 30 * time.Second
@@ -110,52 +111,10 @@ type uiPortfolioSummary struct {
 	Projects      []uiPortfolioProject `json:"projects"`
 }
 
-func uiResourceMeta() map[string]any {
-	return map[string]any{
-		"ui": map[string]any{
-			"prefersBorder": false,
-		},
-	}
-}
-
-func uiResourceContents(uri, html string) map[string]any {
-	return map[string]any{
-		"contents": []map[string]any{{
-			"uri":      uri,
-			"mimeType": uiResourceMIME,
-			"text":     html,
-			"_meta":    uiResourceMeta(),
-		}},
-	}
-}
-
-func readUIResourceHTML(uri string) (string, error) {
-	var filename string
-	switch uri {
-	case uiGoalsResourceURI:
-		filename = "goals.html"
-	case uiCardResourceURI:
-		filename = "card.html"
-	default:
-		return "", fmt.Errorf("unknown UI resource %q", uri)
-	}
-	if overrideDir := strings.TrimSpace(os.Getenv("SILA_UI_DIR")); overrideDir != "" {
-		overridePath := filepath.Join(overrideDir, filename)
-		data, err := os.ReadFile(overridePath)
-		if err == nil && len(data) > 0 {
-			return string(data), nil
-		}
-	}
-	data, err := uiAssetsFS.ReadFile("ui/" + filename)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
 func isUIToolName(name string) bool {
 	switch name {
 	case "open_goals_board",
+		"open_sila_file",
 		"load_project_goals",
 		"get_goal_detail",
 		"toggle_goal_task",
@@ -204,8 +163,8 @@ func (s *Server) uiToolDefinitions() []Tool {
 	tools := []Tool{
 		{
 			Name:        "open_goals_board",
-			Title:       "Sila Goals",
-			Description: "Open the interactive Sila Goals Command Center with goals, tasks, dependency DAG, and portfolio views.",
+			Title:       "Sila",
+			Description: "Open the interactive Sila workspace cockpit with goals, handoffs, memory recall, graph drift, quality gates, and fleet views.",
 			Category:    ToolCategoryRead,
 			InputSchema: InputSchema{
 				Type: "object",
@@ -220,8 +179,30 @@ func (s *Server) uiToolDefinitions() []Tool {
 				},
 				"com.google.antigravity/ui": map[string]any{
 					"entrypoints": []map[string]any{
-						{"type": "aux_pane", "title": "Sila Goals", "tabKey": "resourceUri"},
-						{"type": "global", "title": "Sila Goals"},
+						{"type": "aux_pane", "title": "Sila", "tabKey": "resourceUri", "hideFloatingComposer": true},
+						{"type": "global", "title": "Sila"},
+					},
+				},
+			},
+		},
+		{
+			Name:        "open_sila_file",
+			Title:       "Sila Pack Viewer",
+			Description: "Host-invoked custom file viewer and editor for .sila and .silagraph files.",
+			Category:    ToolCategoryRead,
+			InputSchema: InputSchema{
+				Type: "object",
+				Properties: map[string]PropertySchema{
+					"file": {Type: "object", Description: "Host file descriptor containing name and opaque resourceUri"},
+				},
+			},
+			Meta: map[string]any{
+				"ui": map[string]any{
+					"resourceUri": uiFileResourceURI,
+				},
+				"com.google.antigravity/ui": map[string]any{
+					"entrypoints": []map[string]any{
+						{"type": "file", "title": "Sila Pack Viewer", "extensions": []string{".sila", ".silagraph"}},
 					},
 				},
 			},
@@ -407,6 +388,8 @@ func (s *Server) handleUIToolCall(req JSONRPCRequest, name string, rawArgs json.
 	switch name {
 	case "open_goals_board", "load_project_goals":
 		s.handleOpenOrLoadGoalsBoard(req, rawArgs)
+	case "open_sila_file":
+		s.handleOpenSilaFileUI(req, rawArgs)
 	case "get_goal_detail":
 		s.handleGetGoalDetailUI(req, rawArgs)
 	case "toggle_goal_task":

@@ -269,6 +269,7 @@ func runHookSessionEndWithOptions(ui render.UI, st *store.Store, project, cwd, s
 		if jsonOut {
 			if isAntigravityAgent(agent) {
 				fmt.Fprintln(os.Stdout, `{"decision":"allow"}`)
+				return 0
 			} else {
 				emitJSON(map[string]any{"error": line, "status": "refused", "auto_handoff": false})
 			}
@@ -323,8 +324,8 @@ func runHookSessionEndWithOptions(ui render.UI, st *store.Store, project, cwd, s
 
 	if jsonOut {
 		if isAntigravityAgent(agent) {
-			// Antigravity Stop requires a decision field: "continue" blocks the
-			// stop, any other value allows it.
+			// Antigravity requires exit 0 with valid JSON for Stop policy
+			// decisions; non-zero exits are logged as hook errors and fail open.
 			if gate.Verdict == "block" {
 				payload := map[string]any{
 					"decision": "continue",
@@ -336,7 +337,7 @@ func runHookSessionEndWithOptions(ui render.UI, st *store.Store, project, cwd, s
 			} else {
 				fmt.Fprintln(os.Stdout, `{"decision":"allow"}`)
 			}
-			return sentry.StopGateExitCode(gate)
+			return 0
 		}
 		emitJSON(map[string]any{
 			"schema":           gate.Schema,

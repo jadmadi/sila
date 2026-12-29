@@ -2,7 +2,7 @@
 
 ![Sila Mascot](./assets/mascot.png)
 
-Full local-first continuity suite for [Sila](https://github.com/jadmadi/sila) inside Google Antigravity, powered natively by `sila mcp --ui` (`sila_core`).
+Cross-Harness Continuity Engine for [Sila](https://github.com/jadmadi/sila) inside Google Antigravity, powered natively by `sila mcp --ui` (`sila_core`).
 
 ## Prerequisite
 
@@ -14,17 +14,24 @@ curl -fsSL https://raw.githubusercontent.com/jadmadi/sila/main/install.sh | sh
 
 ## Included components
 
-- Native MCP App Command Center (`sila mcp --ui`, `aux_pane` + `global`):
-  - Goals tab: live task checklists, Claim/Release/Note/Create/Archive actions, dependency flow graph, Certification & Audit receipt viewer (L0-L4) with 31-persona squad recommender, background chat launch (`target: new`), and All-Projects Portfolio view.
+- Native MCP App (`sila mcp --ui`, titled `Sila` in side pane and left sidebar, with `hideFloatingComposer: true` and `tabKey: "resourceUri"`):
+  - Goals tab: live task checklists, active-session auto-detection, safe Undo toast and 2-step confirms, dependency flow graph, Certification & Audit receipt viewer (L0-L4) with 31-persona squad recommender, background chat launch (`target: new`), and All-Projects Portfolio view.
   - Handoffs tab: bounded open handoffs across all projects, Approval Desk (one-click Approve/Reject), Decision Log (`D#`) & MADR ADRs, 13-harness activity matrix, and opt-in Cloudflare D1 Edge Inbox.
-  - Memory tab: active recall + omni-search with thumbs-up/down relevance feedback, quick Memo/Lesson capture, 24h reversible archive/restore, redacted Claude/Codex/Grok import, Knowledge Graph Doctor, SHA-256 Fact Drift explorer, and topbar Privacy Pause toggle.
-  - Gates tab: Pre-Commit, Scoped (`-race`), Scar Tissue, Report Card, Rule Drift & Skill Bloat, repo-only safe cache clean, read-only Fleet & Upstream MCP toggles, and local SLSA Skills browser with prompt-injection sentry.
-- Inline chat receipt cards: `show_recall_card`, `show_blast_radius_card`, `show_gate_card`, and `show_handoff_card`.
-- Bundled lifecycle hooks (`hooks.json`): 6 native Antigravity events (`SessionStart`, `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) running `sila hook <event> --json`.
-- Bundled agents (4): `sila-auditor` (read-only Mystery Auditor), `sila-planner`, `sila-archaeologist` (read-only `flash`), and `sila-skill-author`.
-- Bundled skills (7): `/sila`, `/sila-goals`, `/sila-handoff`, `/sila-recall`, `/sila-standup`, `/sila-blast-radius`, `/sila-doctor`.
-- Bundled rules (2): lean `rules/AGENTS.md` plus glob-scoped `rules/sila-goals.md` (`goals/**/*.md, goals/**/work-package.json`).
-- Bundled sidecar: `sila-sync` scheduled every 30 minutes to keep local `sila.db` fresh across all 13 harnesses.
+  - Memory tab: active recall + omni-search with relevance feedback, quick Memo/Lesson capture, 24h reversible archive/restore, redacted Claude/Codex/Grok import, Knowledge Graph Doctor, SHA-256 Fact Drift explorer, and topbar Privacy Pause toggle.
+  - Gates tab: Pre-Commit, Scoped (`-race`), Scar Tissue, Report Card, Rule Drift & Skill Bloat, repo-only safe cache clean, Fleet & Upstream MCP toggles, and local SLSA Skills browser with prompt-injection sentry.
+- Custom file viewer & editor (`open_sila_file`, `ui://sila/file.html`): opens `.sila` and `.silagraph` files in a host-themed visual inspector and read/write JSON editor (`com.google.antigravity/resources/write`).
+- Inline chat receipt cards (`ui://sila/card.html`, `scrollable: false`): `show_recall_card`, `show_blast_radius_card`, `show_gate_card`, and `show_handoff_card`.
+- Tuned MCP config (`mcp_config.json`): `${PLUGIN_DATA}` wiring, 300s timeout, and `eager: true` on hot tools (`prime_context`, `recall`, `open_goals_board`, `show_blast_radius_card`).
+- Smart lifecycle hooks (`hooks.json`): 6 native Antigravity events (`SessionStart`, `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) with `auto_approve` on safe read-only `sila` queries, `force_ask` on destructive shell commands, `PostToolUse` secret redaction and in-band `[Sila Recall]` error nudges via `overwriteResult`, and loop-safe `Stop` continuation guards.
+- Bundled agents (4) with preloaded companion skills: `sila-auditor` (Mystery Auditor with sandboxed `run_command`), `sila-planner`, `sila-archaeologist` (read-only `flash`), and `sila-skill-author`.
+- Bundled skills (7): `/sila`, `/sila-goals`, `/sila-handoff`, `/sila-recall`, `/sila-standup` (`disable-model-invocation: true`), `/sila-blast-radius`, `/sila-doctor` (`disable-model-invocation: true`), plus `skills/sila/references/hook-matrix.md`.
+- Bundled rules (4) covering all Antigravity trigger modes: `rules/AGENTS.md` (`always_on`), `rules/sila-goals.md` (`glob`), `rules/sila-safety.md` (`model_decision`), and `rules/sila-release.md` (`manual`, invoke with `@sila-release`).
+- Bundled sidecars (2): `sila-sync` (30m 13-harness session sync) and `sila-daily-brief` (weekday 9am `agentapi` read-only standup & drift brief with workspace picker and scoped read-only `agent_permissions`).
+- Portable bundle: see sibling `plugins/sila-portable/` for the Agent Plugins 1.1.0 distribution (`mcp.json`, `com.google.antigravity/mcp_config.json` overlay, and portable `hooks.json`).
+
+## Remote Agents & Mobile (Cloudflare Edge MCP)
+
+To use Sila in Antigravity Remote Agents or Antigravity Mobile (where local stdio binaries do not exist), connect your deployed `sila-edge-bridge` Cloudflare Worker (`https://<your-worker>/mcp`) as a remote Streamable HTTP MCP server with automatic OAuth 2.1 DCR/PKCE.
 
 ## Author
 

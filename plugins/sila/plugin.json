@@ -3,10 +3,10 @@
   "name": "sila",
   "displayName": "Sila",
   "version": "1.2.9",
-  "description": "Local-first continuity suite for Antigravity: Goals & DAG cockpit, handoffs, memory recall, blast radius, quality gates, subagents, and sync.",
+  "description": "Cross-Harness Continuity Engine for Antigravity: interactive Sila cockpit, .sila file viewer, smart hooks, subagents, memory recall, gates, and sync.",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
-    "Open the Sila Command Center for this workspace",
+    "Open Sila for this workspace",
     "Recall prior Sila lessons and fixes before I debug this issue",
     "Check AST blast radius and run the Sila quality gate"
   ],

@@ -10,8 +10,11 @@ subagent: true
 commandExecutionPolicy: sandbox
 tools:
   - read_file
+  - run_command
   - search_web
   - send_message
+skills:
+  - skills/sila-doctor
 inheritMcp: true
 ---
 

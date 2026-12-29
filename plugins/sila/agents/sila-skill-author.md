@@ -8,6 +8,8 @@ model: pro
 mainAgent: true
 subagent: true
 commandExecutionPolicy: sandbox
+skills:
+  - skills/sila
 inheritMcp: true
 ---
 
