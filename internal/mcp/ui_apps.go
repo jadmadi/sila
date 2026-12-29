@@ -23,6 +23,7 @@ const (
 	uiGoalsResourceURI   = "ui://sila/goals.html"
 	uiCardResourceURI    = "ui://sila/card.html"
 	maxUIStructuredBytes = 512 * 1024
+	maxUICardBytes       = 128 * 1024
 	uiPortfolioCacheTTL  = 30 * time.Second
 )
 
@@ -159,7 +160,14 @@ func isUIToolName(name string) bool {
 		"get_goal_detail",
 		"toggle_goal_task",
 		"goal_action",
-		"load_portfolio":
+		"load_portfolio",
+		"show_recall_card",
+		"ui_search_memory",
+		"ui_memory_feedback",
+		"ui_memory_capture",
+		"ui_memory_lifecycle",
+		"ui_import_memories",
+		"ui_capture_pause":
 		return true
 	default:
 		return false
@@ -175,7 +183,7 @@ func appOnlyMeta() map[string]any {
 }
 
 func (s *Server) uiToolDefinitions() []Tool {
-	return []Tool{
+	tools := []Tool{
 		{
 			Name:        "open_goals_board",
 			Title:       "Sila Goals",
@@ -282,6 +290,8 @@ func (s *Server) uiToolDefinitions() []Tool {
 			Meta: appOnlyMeta(),
 		},
 	}
+	tools = append(tools, s.uiMemoryToolDefinitions()...)
+	return tools
 }
 
 func validateUIGoalSlug(raw string) (string, error) {
@@ -384,6 +394,9 @@ func (s *Server) handleUIToolCall(req JSONRPCRequest, name string, rawArgs json.
 	case "load_portfolio":
 		s.handleLoadPortfolioUI(req, rawArgs)
 	default:
+		if s.handleUIMemoryToolCall(req, name, rawArgs) {
+			return
+		}
 		s.sendError(req.ID, -32601, "Tool not found", fmt.Sprintf("Unknown UI tool %q", name))
 	}
 }
