@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jadmadi/sila/internal/goals"
+	"github.com/jadmadi/sila/internal/store"
 )
 
 func seedUIGoalsRepo(t *testing.T) string {
@@ -353,6 +355,84 @@ func TestUIAppsEmptyFallbackAndInProcessHandlers(t *testing.T) {
 	p2 := responses[5]["result"].(map[string]any)["structuredContent"].(map[string]any)
 	if p1["cached"] != false || p2["cached"] != true {
 		t.Fatalf("expected cached false then true, got %v then %v", p1["cached"], p2["cached"])
+	}
+}
+
+func TestUIAppsEmptyArgsPrefersActiveSessionProject(t *testing.T) {
+	srv, st, _ := revisionServer(t)
+	srv.SetUIApps(true)
+
+	bigRepo := t.TempDir()
+	for _, slug := range []string{"g-one", "g-two", "g-three"} {
+		dir := filepath.Join(bigRepo, "goals", slug)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "goal.md"), []byte("# Goal: "+slug+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activeRepo := t.TempDir()
+	activeGoalDir := filepath.Join(activeRepo, "goals", "active-goal")
+	if err := os.MkdirAll(activeGoalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(activeGoalDir, "goal.md"), []byte("# Goal: Active Goal\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := st.EnsureProjectWithID(bigRepo, "big-repo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EnsureProjectWithID(activeRepo, "active-repo"); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	if err := st.UpsertAgentSession(store.AgentSession{
+		SessionID:  "sess-old-big",
+		ProjectID:  "big-repo",
+		Harness:    "antigravity",
+		Agent:      "antigravity",
+		Source:     "test",
+		StartedAt:  now.Add(-2 * time.Hour),
+		LastSeenAt: now.Add(-1 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertAgentSession(store.AgentSession{
+		SessionID:  "sess-current-active",
+		ProjectID:  "active-repo",
+		Harness:    "antigravity",
+		Agent:      "antigravity",
+		Source:     "test",
+		StartedAt:  now.Add(-5 * time.Minute),
+		LastSeenAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate global plugin MCP server launched with cwd outside any project.
+	pluginDir := t.TempDir()
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(pluginDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	responses := runResourceRequests(t, srv, []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"open_goals_board","arguments":{}}}`,
+	})
+	if len(responses) != 1 {
+		t.Fatalf("responses = %d, want 1", len(responses))
+	}
+	sc := responses[0]["result"].(map[string]any)["structuredContent"].(map[string]any)
+	board := sc["board"].(map[string]any)
+	if got := board["project_dir"]; got != activeRepo {
+		t.Fatalf("open_goals_board {} picked %q, want active session repo %q", got, activeRepo)
 	}
 }
 
